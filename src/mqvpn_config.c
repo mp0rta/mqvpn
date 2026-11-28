@@ -8,6 +8,7 @@
  */
 
 #include "libmqvpn.h"
+#include "addr_pool.h"
 #include "mqvpn_internal.h"
 #include "mqvpn_sched_names.h"
 #include "redundant_tx.h"
@@ -293,9 +294,11 @@ mqvpn_config_load_json(mqvpn_config_t *cfg, const char *json_text)
     json_copy_str(yyjson_obj_get(root, "tls_cert"), cfg->tls_cert, sizeof(cfg->tls_cert));
     json_copy_str(yyjson_obj_get(root, "tls_key"), cfg->tls_key, sizeof(cfg->tls_key));
 
-    if (json_get_int(yyjson_obj_get(root, "max_clients"), &iv) == 0) {
-        cfg->max_clients = iv;
-    }
+    /* A mistyped value is skipped; an out-of-range number fails the call, as
+     * for the range-checked keys below. */
+    if (json_get_int(yyjson_obj_get(root, "max_clients"), &iv) == 0 &&
+        mqvpn_config_set_max_clients(cfg, iv) != MQVPN_OK)
+        goto out;
 
     v = yyjson_obj_get(root, "insecure");
     if (yyjson_is_bool(v)) cfg->insecure = yyjson_get_bool(v);
@@ -648,7 +651,7 @@ mqvpn_config_set_tls_cert(mqvpn_config_t *cfg, const char *cert, const char *key
 int
 mqvpn_config_set_max_clients(mqvpn_config_t *cfg, int max)
 {
-    if (!cfg) return MQVPN_ERR_INVALID_ARG;
+    if (!cfg || max < 1 || max > MQVPN_ADDR_POOL_MAX) return MQVPN_ERR_INVALID_ARG;
     cfg->max_clients = max;
     return MQVPN_OK;
 }

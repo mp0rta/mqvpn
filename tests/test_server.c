@@ -3290,9 +3290,9 @@ TEST(server_max_clients_config)
     mqvpn_config_set_max_clients(cfg, 1);
     ASSERT_EQ(cfg->max_clients, 1);
 
-    /* Setter stores value as-is (no clamp) */
-    mqvpn_config_set_max_clients(cfg, 0);
-    ASSERT_EQ(cfg->max_clients, 0);
+    /* Out of range is refused and the value is kept */
+    ASSERT_EQ(mqvpn_config_set_max_clients(cfg, 0), MQVPN_ERR_INVALID_ARG);
+    ASSERT_EQ(cfg->max_clients, 1);
 
     mqvpn_config_free(cfg);
 }

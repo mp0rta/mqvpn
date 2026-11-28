@@ -484,6 +484,12 @@ TEST(api_json_skip_vs_hard_error)
     ASSERT_EQ(mqvpn_config_load_json(cfg, "{\"mtu\":1.4e3}"), MQVPN_ERR_INVALID_ARG);
     ASSERT_EQ(mqvpn_config_load_json(cfg, "{\"init_max_path_id\":-1}"),
               MQVPN_ERR_INVALID_ARG);
+
+    /* out of range: a hard error, like the other range-checked keys */
+    ASSERT_EQ(mqvpn_config_load_json(cfg, "{\"max_clients\":255}"),
+              MQVPN_ERR_INVALID_ARG);
+    ASSERT_EQ(mqvpn_config_load_json(cfg, "{\"max_clients\":0}"), MQVPN_ERR_INVALID_ARG);
+    ASSERT_EQ(cfg->max_clients, 7);
     mqvpn_config_free(cfg);
 }
 
@@ -935,6 +941,15 @@ TEST(config_set_max_clients)
     ASSERT_EQ(mqvpn_config_set_max_clients(cfg, 128), MQVPN_OK);
     ASSERT_EQ(cfg->max_clients, 128);
     ASSERT_EQ(mqvpn_config_set_max_clients(NULL, 128), MQVPN_ERR_INVALID_ARG);
+
+    /* 1..254 (the address pool size); anything else is refused, value kept */
+    ASSERT_EQ(mqvpn_config_set_max_clients(cfg, 1), MQVPN_OK);
+    ASSERT_EQ(mqvpn_config_set_max_clients(cfg, 254), MQVPN_OK);
+    ASSERT_EQ(cfg->max_clients, 254);
+    ASSERT_EQ(mqvpn_config_set_max_clients(cfg, 255), MQVPN_ERR_INVALID_ARG);
+    ASSERT_EQ(mqvpn_config_set_max_clients(cfg, 0), MQVPN_ERR_INVALID_ARG);
+    ASSERT_EQ(mqvpn_config_set_max_clients(cfg, -1), MQVPN_ERR_INVALID_ARG);
+    ASSERT_EQ(cfg->max_clients, 254);
     mqvpn_config_free(cfg);
 }
 

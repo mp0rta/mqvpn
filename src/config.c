@@ -10,6 +10,7 @@
  * are hand-written in both parsers.
  */
 #include "config.h"
+#include "addr_pool.h"
 #include "json_util.h"
 #include "user_spec.h"
 #include "libmqvpn.h"
@@ -466,6 +467,12 @@ cfgk_int_positive(int v)
 }
 
 static int
+cfgk_int_max_clients(int v)
+{
+    return v >= 1 && v <= MQVPN_ADDR_POOL_MAX;
+}
+
+static int
 cfgk_int_mtu(int v)
 {
     return v == 0 || (v >= MQVPN_MTU_MIN && v <= MQVPN_MTU_MAX);
@@ -596,7 +603,8 @@ static const cfg_key_desc_t cfg_keys[] = {
     CFG_STR(SEC_AUTH, NULL, "auth_key", auth_key),
     CFG_STR_POST(SEC_AUTH, NULL, "server_auth_key", server_auth_key,
                  cfgk_post_warn_server_auth_key),
-    CFG_INT_FB(SEC_AUTH, "MaxClients", "max_clients", max_clients, cfgk_int_positive, 64),
+    CFG_INT_FB(SEC_AUTH, "MaxClients", "max_clients", max_clients, cfgk_int_max_clients,
+               64),
     /* [Control] */
     CFG_STR(SEC_CONTROL, "Listen", "control_listen", control_listen),
     /* [Multipath] */
