@@ -340,21 +340,6 @@ svr_compute_egress_fd_budget(uint32_t configured_max)
     return budget;
 }
 
-static int64_t
-now_ms_mono(void)
-{
-#ifdef _WIN32
-    LARGE_INTEGER freq, cnt;
-    QueryPerformanceFrequency(&freq);
-    QueryPerformanceCounter(&cnt);
-    return (int64_t)(cnt.QuadPart * 1000 / freq.QuadPart);
-#else
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-#endif
-}
-
 #ifndef _MSC_VER
 static void server_log(mqvpn_server_t *s, mqvpn_log_level_t level, const char *fmt, ...)
     __attribute__((format(printf, 3, 4)));
@@ -442,14 +427,14 @@ svr_send_icmp(mqvpn_server_t *s, mqvpn_tun_output_fn cb, void *ctx, uint8_t ip_v
         memcpy(&dst.s_addr, pkt + 16, 4);
         if (mqvpn_addr_pool_is_broadcast(&s->pool, &dst)) return 0;
         mqvpn_addr_pool_server_addr(&s->pool, &srv);
-        return mqvpn_icmp_send_v4(cb, ctx, &s->err_bucket, now_ms_mono(),
+        return mqvpn_icmp_send_v4(cb, ctx, &s->err_bucket, mqvpn_clock_mono_ms(),
                                   (const uint8_t *)&srv.s_addr, type, code, 0, pkt,
                                   len) == MQVPN_ICMP_SENT;
     }
     struct in6_addr srv6;
     mqvpn_addr_pool_server_addr6(&s->pool, &srv6);
-    return mqvpn_icmp_send_v6(cb, ctx, &s->err_bucket, now_ms_mono(), srv6.s6_addr, type,
-                              code, 0, pkt, len) == MQVPN_ICMP_SENT;
+    return mqvpn_icmp_send_v6(cb, ctx, &s->err_bucket, mqvpn_clock_mono_ms(),
+                              srv6.s6_addr, type, code, 0, pkt, len) == MQVPN_ICMP_SENT;
 }
 
 /* ─── Thin wrapper: send ICMP packet via MASQUE datagram to client ─── */
@@ -2867,16 +2852,17 @@ mqvpn_server_on_tun_packet(mqvpn_server_t *s, const uint8_t *pkt, size_t len)
         if (ip_ver == 4) {
             struct in_addr srv;
             mqvpn_addr_pool_server_addr(&s->pool, &srv);
-            sent = mqvpn_rgate_send_ptb(&s->ptb_bucket, now_ms_mono(), 4, /*addr_ok=*/1,
-                                        (const uint8_t *)&srv.s_addr, ptb_mtu,
-                                        s->cbs.tun_output, s->user_ctx, pkt, len);
+            sent =
+                mqvpn_rgate_send_ptb(&s->ptb_bucket, mqvpn_clock_mono_ms(), 4,
+                                     /*addr_ok=*/1, (const uint8_t *)&srv.s_addr, ptb_mtu,
+                                     s->cbs.tun_output, s->user_ctx, pkt, len);
         } else {
             struct in6_addr srv6;
             mqvpn_addr_pool_server_addr6(&s->pool, &srv6);
             /* addr_ok: an IPv6 packet gets here only with an IPv6 pool */
-            sent = mqvpn_rgate_send_ptb(&s->ptb_bucket, now_ms_mono(), 6, /*addr_ok=*/1,
-                                        srv6.s6_addr, ptb_mtu, s->cbs.tun_output,
-                                        s->user_ctx, pkt, len);
+            sent = mqvpn_rgate_send_ptb(&s->ptb_bucket, mqvpn_clock_mono_ms(), 6,
+                                        /*addr_ok=*/1, srv6.s6_addr, ptb_mtu,
+                                        s->cbs.tun_output, s->user_ctx, pkt, len);
         }
         if (sent) {
             if (rv == MQVPN_RGATE_DROP_REORDER_MTU) {
