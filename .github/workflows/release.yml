@@ -169,6 +169,7 @@ jobs:
           STAGING="mqvpn_${VERSION}_${{ matrix.arch }}"
           mkdir -p "$STAGING"/{bin,lib/mqvpn,systemd,etc/mqvpn}
           cp build/mqvpn "$STAGING/bin/"
+          cp scripts/mqvpn-server-info.sh "$STAGING/bin/mqvpn-server-info"
           cp build/libmqvpn.so* "$STAGING/lib/" 2>/dev/null || true
           cp third_party/xquic/build/libxquic.so "$STAGING/lib/"
           cp scripts/mqvpn-server-nat.sh "$STAGING/lib/mqvpn/"
@@ -209,7 +210,7 @@ jobs:
         run: |
           set -e
           tarball=$(ls mqvpn_*.tar.gz)
-          for f in lib/mqvpn/mqvpn-server-nat.sh lib/mqvpn/mqvpn-nat-config \
+          for f in bin/mqvpn-server-info lib/mqvpn/mqvpn-server-nat.sh lib/mqvpn/mqvpn-nat-config \
                    systemd/mqvpn-server.service etc/mqvpn/server.conf.example; do
             if ! tar tzf "$tarball" | grep -qxF "./$f"; then
               echo "::error::tarball is missing $f (install.sh needs it)"

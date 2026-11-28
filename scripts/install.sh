@@ -120,6 +120,7 @@ do_uninstall() {
 
     info "Removing files..."
     rm -f "$INSTALL_PREFIX/bin/mqvpn"
+    rm -f "$INSTALL_PREFIX/bin/mqvpn-server-info"
     rm -f "$INSTALL_PREFIX/lib/libmqvpn.so"*
     rm -f "$INSTALL_PREFIX/lib/libxquic.so"
     rm -rf "$INSTALL_PREFIX/lib/mqvpn"
@@ -221,6 +222,7 @@ $missing
 Install them first (libevent: apt-get install libevent-2.1-7t64, or libevent-2.1-7 on older releases)"
 
 install -m 755 bin/mqvpn "$INSTALL_PREFIX/bin/mqvpn"
+install -m 755 bin/mqvpn-server-info "$INSTALL_PREFIX/bin/mqvpn-server-info"
 shopt -s nullglob
 libmqvpn_files=(lib/libmqvpn.so.*)
 shopt -u nullglob
@@ -430,3 +432,7 @@ else
     echo "    sudo systemctl enable --now mqvpn-server"
     echo ""
 fi
+
+# Connection link and QR code. PATH is set so mqvpn is found even when sudo
+# strips /usr/local/bin.
+PATH="$INSTALL_PREFIX/bin:$PATH" "$INSTALL_PREFIX/bin/mqvpn-server-info" || true
