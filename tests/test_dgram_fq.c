@@ -159,6 +159,51 @@ test_drop_from_fattest(void)
     mqvpn_dgram_fq_free(q);
 }
 
+/* A send that drains the same queue again (xquic calling dgram_write_notify
+ * inside a datagram send) must not send the held head packet twice or pop
+ * a packet nobody sent: the nested drain is a no-op, the outer one goes on. */
+typedef struct {
+    sink_t sink;
+    mqvpn_dgram_fq_t *q;
+    size_t nested;
+} reenter_t;
+
+static int
+reenter_send(void *ctx, uint32_t flow_hash, const uint8_t *frame, size_t len)
+{
+    reenter_t *r = ctx;
+    int rc = sink_send(&r->sink, flow_hash, frame, len);
+    r->nested += mqvpn_dgram_fq_drain(r->q, reenter_send, r);
+    return rc;
+}
+
+static void
+test_reentrant_drain(void)
+{
+    mqvpn_dgram_fq_t *q = mqvpn_dgram_fq_new(100 * PKT, PKT);
+    for (int i = 0; i < 3; i++)
+        put(q, 1, (uint8_t)i);
+    put(q, 2, 0);
+    reenter_t r;
+    sink_init(&r.sink);
+    r.q = q;
+    r.nested = 0;
+    assert(mqvpn_dgram_fq_drain(q, reenter_send, &r) == 4);
+    assert(r.nested == 0);
+    assert(r.sink.n == 4);
+    int seen1 = 0;
+    for (int i = 0; i < r.sink.n; i++)
+        if (r.sink.flow[i] == 1) assert(r.sink.seq[i] == seen1++);
+    assert(seen1 == 3);
+    assert(mqvpn_dgram_fq_empty(q));
+    assert(mqvpn_dgram_fq_dropped(q) == 0);
+    /* the flag is clear again: a later drain works */
+    put(q, 1, 9);
+    sink_init(&r.sink);
+    assert(mqvpn_dgram_fq_drain(q, sink_send, &r.sink) == 1);
+    mqvpn_dgram_fq_free(q);
+}
+
 /* AGAIN stops the drain and keeps the packet; the next drain resumes with it. */
 static void
 test_again_keeps_packet(void)
@@ -258,6 +303,7 @@ main(void)
     RUN(test_flow_returns);
     RUN(test_key_not_hint);
     RUN(test_free_nonempty);
+    RUN(test_reentrant_drain);
     printf("%d tests passed\n", g_run);
     return 0;
 }

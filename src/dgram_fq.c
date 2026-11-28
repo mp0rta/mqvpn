@@ -36,6 +36,7 @@ struct mqvpn_dgram_fq_s {
     size_t bytes;
     size_t packets;
     uint64_t dropped;
+    int draining; /* inside mqvpn_dgram_fq_drain */
 };
 
 mqvpn_dgram_fq_t *
@@ -190,7 +191,10 @@ size_t
 mqvpn_dgram_fq_drain(mqvpn_dgram_fq_t *q, mqvpn_dgram_fq_send_fn send, void *ctx)
 {
     size_t sent = 0;
-    if (!q || !send) return 0;
+    /* A send can make xquic call dgram_write_notify, which drains again while
+     * this call still holds the head packet: the outer loop goes on anyway. */
+    if (!q || !send || q->draining) return 0;
+    q->draining = 1;
     while (q->rr_head >= 0) {
         int i = q->rr_head;
         fq_bucket_t *b = &q->buckets[i];
@@ -217,5 +221,6 @@ mqvpn_dgram_fq_drain(mqvpn_dgram_fq_t *q, mqvpn_dgram_fq_send_fn send, void *ctx
         }
         free(p);
     }
+    q->draining = 0;
     return sent;
 }

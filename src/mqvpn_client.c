@@ -4360,7 +4360,8 @@ tun_send_datagram(mqvpn_client_t *c, cli_conn_t *conn, const uint8_t *pkt, size_
         return MQVPN_ERR_ENGINE;
     }
 
-    if (redundant) {
+    /* behind packets already queued, a redundant copy would overtake them */
+    if (redundant && !(conn->dgram_fq && !mqvpn_dgram_fq_empty(conn->dgram_fq))) {
         int rr = tun_send_redundant(c, conn, frame_buf, frame_written);
         if (rr != 0) {
             if (frame_buf != stack_buf) free(frame_buf);

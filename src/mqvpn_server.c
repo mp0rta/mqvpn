@@ -847,6 +847,7 @@ svr_session_release(mqvpn_server_t *s, svr_conn_t *conn)
     /* packets queued for this tunnel must not reach a later one */
     mqvpn_dgram_fq_free(conn->dgram_fq);
     conn->dgram_fq = NULL;
+    conn->dgram_fq_dropped_logged = 0;
 
     /* Tunnel-generation fence for the reorder shim: free the engines with the
      * session so packets buffered under the old tunnel (possibly a re-assigned
