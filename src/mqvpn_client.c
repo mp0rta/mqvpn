@@ -81,7 +81,7 @@ static void cli_conn_destroy(mqvpn_client_t *c);
 
 /* Map a non-200 CONNECT-IP :status to a pre-establishment failure reason.
  * Forward-declared here because the mqvpn_client_test_* wrapper cluster
- * (~:648) and cli_connect_ip_on_headers (:1492) both call it ahead of its
+ * and cli_connect_ip_on_headers both call it ahead of its
  * definition (above cb_h3_conn_close). */
 static mqvpn_error_t cli_classify_status(int status);
 /* Forward-declared for the mqvpn_client_test_* wrapper cluster only (their
@@ -2799,7 +2799,7 @@ activate_via_xquic_classify(mqvpn_client_t *c, const path_entry_t *p, int reques
  * A backup path (client_path_is_backup) is created in STANDBY (path_status=1):
  * xquic's backup_fec scheduler routes only FEC repair symbols to it, and the
  * failover one no data while an AVAILABLE path works. Per xquic's public
- * API: 1 = STANDBY, anything else = AVAILABLE (xquic.h L2210). */
+ * API: 1 = STANDBY, anything else = AVAILABLE (xqc_conn_create_path() in xquic.h). */
 static int
 client_activate_path(mqvpn_client_t *c, path_entry_t *p, int idx)
 {
@@ -4621,7 +4621,7 @@ tick_drive_retry_timer(mqvpn_client_t *c, path_entry_t *p, int idx, uint64_t now
 
 /* Detect xquic-side path validation completion. xquic does not expose a
  * callback for "path validated" — server-side mqvpn already polls
- * paths_info[].path_state (mqvpn_server.c:1605 derive_mp_state_label); we
+ * paths_info[].path_state (derive_mp_state_label() in mqvpn_server.c); we
  * mirror that here for the client side. Called once per tick before the
  * per-slot loop so the xqc_conn_get_stats result is shared across all
  * VALIDATING slots.

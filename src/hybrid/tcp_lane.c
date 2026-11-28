@@ -520,7 +520,7 @@ mqvpn_tcp_lane_tick(mqvpn_tcp_lane_t *lane, uint64_t now_us)
                  * This 1 Hz sweep is the guaranteed third retry driver —
                  * same retry-then-resume-drain idiom as the pump's paused
                  * branch above (tcp_lane_downlink_pump_status,
-                 * ~line 699). */
+                 * in this file). */
                 tcp_lane_flow_status_t st = tcp_lane_downlink_stash_retry(f);
                 if (st == TCP_LANE_FLOW_LIVE && !f->downlink_paused &&
                     f->state == TCP_FLOW_ACTIVE && f->h3_request && f->pcb) {
@@ -635,18 +635,18 @@ tcp_lane_downlink_stash_free(mqvpn_tcp_flow_t *f)
  * can be in here (ESTABLISHED / CLOSE_WAIT / SYN_RCVD), a FIN-enqueue
  * allocation failure NEVER surfaces at this call site —
  * tcp_close_shutdown_fin swallows tcp_send_fin's ERR_MEM into ERR_OK and
- * latches TF_CLOSEPEND instead (tcp.c:449-457). The pending FIN is then
- * retried by tcp_fasttmr's "send pending FIN" pass (tcp.c:1522-1526; runs
- * on every tcp_tmr, tcp.c:237 — i.e. within one ~250 ms tick of our manual
+ * latches TF_CLOSEPEND instead (tcp.c). The pending FIN is then
+ * retried by tcp_fasttmr's "send pending FIN" pass (tcp.c; runs
+ * on every tcp_tmr — i.e. within one ~250 ms tick of our manual
  * cadence, lwip_glue.c) and opportunistically by tcp_handle_closepend when
- * pcb allocation fails (tcp.c:1840-1842, called from tcp_alloc,
- * tcp.c:1864-1865). Net: under memory pressure the FIN is silently
+ * pcb allocation fails (tcp.c, called from
+ * tcp_alloc). Net: under memory pressure the FIN is silently
  * DEFERRED, not delivered-or-errored — we set fin_received_from_h3 and move
  * on with no detection hook, an accepted OOM-adjacent edge (bounded by the
  * timer retry; worst case the peer's read blocks until the FIN lands or its
  * own timeout fires). The only real non-OK return reachable here is
- * ERR_CONN (pcb no longer in a shutdown-eligible state — tcp.c:537-549, or
- * LISTEN, tcp.c:521-523): that FIN can never be sent, so it routes to
+ * ERR_CONN (pcb no longer in a shutdown-eligible state — tcp_shutdown() in tcp.c, or
+ * LISTEN): that FIN can never be sent, so it routes to
  * on_relay_error (returns -1). The route covers ANY non-OK return as cheap
  * future-proofing against vendored-lwIP changes.
  *
@@ -1185,9 +1185,9 @@ tcp_lane_finish_clean_close(mqvpn_tcp_flow_t *f)
      * reached CLOSE_WAIT, when tcp_shutdown ran) — either way PAST
      * SYN_RCVD/ESTABLISHED/CLOSE_WAIT. tcp_close() here is therefore a
      * proven no-op status-wise: tcp_close_shutdown's forced-RST-on-
-     * unacked-data branch only fires for ESTABLISHED/CLOSE_WAIT (tcp.c:352,
+     * unacked-data branch only fires for ESTABLISHED/CLOSE_WAIT (tcp.c,
      * already left by construction), and tcp_close_shutdown_fin's switch
-     * has no case for FIN_WAIT_1/LAST_ACK (tcp.c:414-440 — falls to
+     * has no case for FIN_WAIT_1/LAST_ACK (tcp.c — falls to
      * "already closed, do nothing"). It still unconditionally sets
      * TF_RXCLOSED first (tcp.c's tcp_close, before delegating) — a pure
      * field write, and a safety net against any straggling data silently

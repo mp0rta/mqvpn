@@ -402,7 +402,7 @@ mqvpn_client_test_get_reconnect_scheduled_us(const mqvpn_client_t *c);
  *
  * mp_state is the raw xquic xqc_conn_stats_t.mp_state — populated by
  * xqc_conn_path_metrics_print() in xqc_multipath.c and documented in
- * xquic.h:1617-1623 as taking values:
+ * xquic.h as taking values:
  *   0  no multipath attempted (create_path_count <= 1)
  *   1  multipath established and validated (>1 paths, >1 validated)
  *   2  multipath attempted but not validated (>1 paths, <=1 validated)
