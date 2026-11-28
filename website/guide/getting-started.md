@@ -134,6 +134,7 @@ The link and the QR code contain the auth key. Treat them like a password: do no
 - With the certificate that the install generated, the link includes a `pin`. The client then trusts only a server that holds that key; it does not check the certificate's name, expiry or issuer, so the certificate's expiry date does not matter. The link also keeps working if the certificate is re-issued with the same key. If the server's key is replaced, clients need the new link.
 - With a certificate from a certificate authority (such as Let's Encrypt), the link has no `pin`. The host is the certificate's first DNS name (or the one you give with `--host`), and the client checks the certificate as usual.
 - The address in the link is the server's own address. If that address is a private one (as on AWS, GCP and similar clouds, or behind a home router), `mqvpn-server-info` asks an external service (`ifconfig.me`) once for the server's public address. If the server's address is public on its own interface (most VPS providers), nothing is asked. To set the address yourself, and to ask nothing, use `sudo mqvpn-server-info --host ADDR[:PORT]`. If the lookup fails, it prints a hint to do this.
+- The link carries the server's shared auth key (`[Auth] Key`). If each user has their own key (`User = NAME:KEY`), make one link per user with `sudo mqvpn-server-info --user NAME`; the pin is the same for every user. This works for users in the config file, not for users added only through the control API.
 - The QR code is a convenient way to carry the link: any QR reader shows the `mqvpn://…` text. The Android and iOS apps do not read it yet.
 
 ### Without a link
@@ -174,6 +175,7 @@ mqvpn --mode client|server [options]
   --pin PIN              Server public-key pin, 43 characters (client)
   --show-link            Print a connection link and QR code, then exit (server)
   --host ADDR[:PORT]     Address clients use to reach this server (with --show-link)
+  --link-user NAME       Put this user's key in the link (with --show-link)
   --path IFACE           Multipath interface (repeatable)
   --auth-key KEY         PSK authentication
   --user NAME:KEY[:IP]   Per-user PSK; IP fixes the user's VPN address (repeatable, server)

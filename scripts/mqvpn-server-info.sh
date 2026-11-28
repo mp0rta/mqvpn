@@ -6,10 +6,11 @@
 # and subnets, then the connection link and QR code.
 #
 # Usage:
-#   sudo mqvpn-server-info [--host ADDR[:PORT]]
+#   sudo mqvpn-server-info [--host ADDR[:PORT]] [--user NAME]
 #
 # --host sets the public address in the link. Without it the address is looked
 # up once, only when the server's own address is not public.
+# --user puts that user's key in the link instead of the global auth key.
 
 set -euo pipefail
 
@@ -17,16 +18,18 @@ CONF=/etc/mqvpn/server.conf
 
 err() { echo "mqvpn-server-info: $*" >&2; exit 1; }
 
-usage() { echo "usage: mqvpn-server-info [--host ADDR[:PORT]]" >&2; exit 2; }
+usage() { echo "usage: mqvpn-server-info [--host ADDR[:PORT]] [--user NAME]" >&2; exit 2; }
 
 HOST=""
+LINK_ARGS=()
 while [ $# -gt 0 ]; do
     case "$1" in
-        --host)   [ $# -ge 2 ] || usage; HOST=$2; shift 2 ;;
-        --host=*) HOST=${1#--host=}; shift ;;
+        --host)   [ $# -ge 2 ] && [ -n "$2" ] || usage; HOST=$2; shift 2 ;;
+        --host=*) HOST=${1#--host=}; [ -n "$HOST" ] || usage; shift ;;
+        --user)   [ $# -ge 2 ] && [ -n "$2" ] || usage; LINK_ARGS=(--link-user "$2"); shift 2 ;;
+        --user=*) [ -n "${1#--user=}" ] || usage; LINK_ARGS=(--link-user "${1#--user=}"); shift ;;
         *)        usage ;;
     esac
-    [ -n "$HOST" ] || usage
 done
 
 [ "$(id -u)" -eq 0 ] || err "run as root (use sudo): $CONF is readable only by root"
@@ -67,9 +70,10 @@ if [ -n "$tmp_err" ]; then trap 'rm -f "$tmp_err"' EXIT; fi
 show_link() { # $1 = public address (optional); stderr goes to $tmp_err
     local rc=0
     if [ -n "${1:-}" ]; then
-        mqvpn --show-link --config "$CONF" --host "$1" 2>"${tmp_err:-/dev/null}" || rc=$?
+        mqvpn --show-link --config "$CONF" "${LINK_ARGS[@]}" --host "$1" \
+            2>"${tmp_err:-/dev/null}" || rc=$?
     else
-        mqvpn --show-link --config "$CONF" 2>"${tmp_err:-/dev/null}" || rc=$?
+        mqvpn --show-link --config "$CONF" "${LINK_ARGS[@]}" 2>"${tmp_err:-/dev/null}" || rc=$?
     fi
     return "$rc"
 }
@@ -107,6 +111,10 @@ if [ "$link_rc" -ne 0 ]; then
     if [ "$link_rc" -ne 3 ] && [ -n "$tmp_err" ] && [ -s "$tmp_err" ]; then
         cat "$tmp_err" >&2
     fi
-    echo "  Connection link: not shown. Run: sudo mqvpn-server-info --host <public address>"
+    if [ -z "$AUTH_KEY" ] && [ ${#LINK_ARGS[@]} -eq 0 ]; then
+        echo "  Connection link: not shown. There is no shared auth key; run: sudo mqvpn-server-info --user NAME"
+    else
+        echo "  Connection link: not shown. Run: sudo mqvpn-server-info --host <public address>"
+    fi
     echo ""
 fi

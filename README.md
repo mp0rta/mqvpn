@@ -819,6 +819,7 @@ mqvpn [--config PATH] --mode client|server [options]
   --pin PIN              Server public-key pin (client)
   --show-link            Print a connection link and QR code, then exit (server)
   --host ADDR[:PORT]     Address clients use to reach this server (with --show-link)
+  --link-user NAME       Put this user's key in the link (with --show-link)
   --path IFACE           Multipath interface (repeatable)
   --backup-path IFACE    Backup interface for --scheduler failover (repeatable)
   --auth-key KEY         PSK authentication

@@ -58,7 +58,21 @@ expect_error 'invalid pin' --config "$tmp/pin.json"
 expect_error 'error: --host requires --show-link' --host 192.0.2.7
 expect_error 'error: --show-link cannot be used with --connect' --show-link --connect "$LINK"
 expect_error 'error: --show-link cannot be used with --mode client' --show-link --mode client
-expect_error 'error: --show-link needs a global auth key' --show-link --host 192.0.2.7
+expect_error 'error: --show-link needs an auth key' --show-link --host 192.0.2.7
+# --link-user picks one user's key for the link.
+CERT="$(dirname "$0")/certs/show_no_san.pem"
+expect_error 'error: --link-user requires --show-link' --link-user alice
+expect_error "error: --link-user: no user named 'bob'" \
+    --show-link --host 192.0.2.7 --cert "$CERT" --user alice:SECRETKEY --link-user bob
+expect_error 'error: --show-link needs an auth key' \
+    --show-link --host 192.0.2.7 --cert "$CERT" --user alice:SECRETKEY
+"$MQVPN" --show-link --host 192.0.2.7 --cert "$CERT" --auth-key GLOBALKEY \
+    --user alice:ALICEKEY --user carol:CAROLKEY --link-user carol >"$tmp/out"
+if ! grep -q '^mqvpn://192\.0\.2\.7:443?key=CAROLKEY\(&pin=.*\)\?$' "$tmp/out"; then
+    cat "$tmp/out" >&2
+    echo "FAIL: --link-user did not put the user's key in the link" >&2
+    exit 1
+fi
 # A pin together with insecure mode (either from the command line or the file) is refused.
 PIN_INSECURE='error: a server pin cannot be used with insecure mode: remove --insecure / Insecure, or remove the pin'
 printf '[Server]\nAddress=h:443\nInsecure=true\nPin=%s\n[Auth]\nKey=k\n' "$PIN" >"$tmp/both.ini"

@@ -68,6 +68,8 @@ usage(const char *prog)
         "                            server and exit (server mode)\n"
         "  --host ADDR[:PORT]        Address clients use to reach this server\n"
         "                            (with --show-link)\n"
+        "  --link-user NAME          Put this user's key in the link instead of the\n"
+        "                            global auth key (with --show-link)\n"
         "  --auth-key KEY            PSK for authentication\n"
         "  --user NAME:KEY[:IP]      Add a server user credential; IP fixes the user's "
         "VPN address (repeatable)\n"
@@ -175,6 +177,7 @@ main(int argc, char *argv[])
         {"pin", required_argument, NULL, 0x111},
         {"show-link", no_argument, NULL, 0x112},
         {"host", required_argument, NULL, 0x113},
+        {"link-user", required_argument, NULL, 0x114},
         {"auth-key", required_argument, NULL, 'a'},
         {"user", required_argument, NULL, 'u'},
         {"genkey", no_argument, NULL, 'G'},
@@ -221,6 +224,7 @@ main(int argc, char *argv[])
     const char *cli_pin = NULL;
     int show_link = 0;
     const char *host_str = NULL;
+    const char *link_user = NULL;
     char cli_user_names[MQVPN_CONFIG_MAX_USERS][64];
     char cli_user_keys[MQVPN_CONFIG_MAX_USERS][256];
     char cli_user_ips[MQVPN_CONFIG_MAX_USERS][16];
@@ -354,6 +358,7 @@ main(int argc, char *argv[])
         case 0x111: cli_pin = optarg; break;
         case 0x112: show_link = 1; break;
         case 0x113: host_str = optarg; break;
+        case 0x114: link_user = optarg; break;
         case 0x105: allow_client_sched = 1; break;
         case 0x106: request_server_sched = 1; break;
         case 'X':
@@ -371,6 +376,10 @@ main(int argc, char *argv[])
 
     if (host_str && !show_link) {
         fprintf(stderr, "error: --host requires --show-link\n");
+        return 1;
+    }
+    if (link_user && !show_link) {
+        fprintf(stderr, "error: --link-user requires --show-link\n");
         return 1;
     }
     if (show_link) {
@@ -545,9 +554,23 @@ main(int argc, char *argv[])
     /* --show-link: print the link for this server's config and exit; the
      * server is not started. */
     if (show_link) {
-        if (!eff_auth_key || eff_auth_key[0] == '\0') {
-            fprintf(stderr, "error: --show-link needs a global auth key (--auth-key or "
-                            "[Auth] Key); per-user keys cannot be put in a link\n");
+        const char *link_key = eff_auth_key;
+        if (link_user) {
+            link_key = NULL;
+            for (int i = 0; i < eff_n_users; i++) {
+                if (strcmp(eff_user_names[i], link_user) == 0) {
+                    link_key = eff_user_keys[i];
+                    break;
+                }
+            }
+            if (!link_key) {
+                fprintf(stderr, "error: --link-user: no user named '%s'\n", link_user);
+                return 1;
+            }
+        }
+        if (!link_key || link_key[0] == '\0') {
+            fprintf(stderr, "error: --show-link needs an auth key: set --auth-key or "
+                            "[Auth] Key, or pick a user with --link-user NAME\n");
             return 1;
         }
         char bind_addr[256] = "0.0.0.0";
@@ -556,8 +579,7 @@ main(int argc, char *argv[])
                             "listen") < 0) {
             return 1;
         }
-        return show_link_run(bind_addr, bind_port, eff_cert, eff_auth_key, host_str,
-                             stdout);
+        return show_link_run(bind_addr, bind_port, eff_cert, link_key, host_str, stdout);
     }
 #endif
 
