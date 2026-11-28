@@ -292,6 +292,14 @@ mqvpn_config_load_json(mqvpn_config_t *cfg, const char *json_text)
     v = yyjson_obj_get(root, "insecure");
     if (yyjson_is_bool(v)) cfg->insecure = yyjson_get_bool(v);
 
+    /* Strict: a malformed pin must never silently become an unpinned config. */
+    v = yyjson_obj_get(root, "pin");
+    if (v) {
+        if (!yyjson_is_str(v) || strlen(yyjson_get_str(v)) != MQVPN_PIN_STR_LEN ||
+            mqvpn_config_set_server_pin(cfg, yyjson_get_str(v)) != MQVPN_OK)
+            goto out;
+    }
+
     v = yyjson_obj_get(root, "multipath");
     if (yyjson_is_bool(v)) cfg->multipath = yyjson_get_bool(v);
 

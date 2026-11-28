@@ -595,6 +595,7 @@ main(int argc, char *argv[])
             .tls_server_name = eff_tls_name,
             .tun_name = eff_tun_name,
             .insecure = eff_insecure,
+            .server_pin = file_cfg.server_pin[0] ? file_cfg.server_pin : NULL,
             .log_level = log_level,
             .n_paths = n_paths,
             .scheduler = scheduler,
