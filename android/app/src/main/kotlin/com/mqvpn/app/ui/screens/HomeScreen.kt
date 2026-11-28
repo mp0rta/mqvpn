@@ -125,7 +125,10 @@ fun HomeScreen(
     // (the tunnel must work without it).
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
-    ) { _ -> startConnectFlow() }
+    ) { _ ->
+        // singleTask: an incoming link closes the permission dialog; don't connect under the link prompt.
+        if (settingsVm.linkPrompt.value != null) vm.abortConnect() else startConnectFlow()
+    }
 
     val isOn = state is MqvpnState.Connected
     val isConnecting = state is MqvpnState.Connecting || pending

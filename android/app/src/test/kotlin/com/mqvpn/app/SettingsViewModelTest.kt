@@ -39,6 +39,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -630,6 +631,8 @@ class SettingsViewModelTest {
         coEvery { mockRepository.save(any()) } throws IOException("SENTINEL")
         offerOk()
 
+        val before = viewModel.draft.value
+
         viewModel.confirmLink()
         advanceUntilIdle()
 
@@ -637,11 +640,28 @@ class SettingsViewModelTest {
             confirmPrompt().copy(busy = false, error = "Couldn't save the server. Try again."),
             viewModel.linkPrompt.value,
         )
+        assertEquals(before, viewModel.draft.value)
 
         coEvery { mockRepository.save(any()) } returns Unit
         viewModel.confirmLink()
         advanceUntilIdle()
         assertNull(viewModel.linkPrompt.value)
+        assertNotEquals(before, viewModel.draft.value)
+    }
+
+    @Test
+    fun `cancelling after a failed save leaves the settings as they were`() = runTest(testDispatcher) {
+        advanceUntilIdle()
+        coEvery { mockRepository.save(any()) } throws IOException("SENTINEL")
+        offerOk()
+        val before = viewModel.draft.value
+
+        viewModel.confirmLink()
+        advanceUntilIdle()
+        viewModel.dismissLink()
+
+        assertNull(viewModel.linkPrompt.value)
+        assertEquals(before, viewModel.draft.value)
     }
 
     @Test

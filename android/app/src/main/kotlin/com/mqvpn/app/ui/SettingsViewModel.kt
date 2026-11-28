@@ -31,7 +31,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
-/** Backs the settings screen; scoped to the settings NavBackStackEntry. */
+/** Backs the settings screen; activity-scoped (MainActivity gets it with `by viewModels()`). */
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     private val repository: SettingsRepository,
@@ -226,6 +226,7 @@ class SettingsViewModel @Inject constructor(
             _linkPrompt.value = shown.copy(error = "Fix this in Settings first: " + next.fieldErrors().values.first())
             return
         }
+        val before = draft
         if (!update { next }) {
             _linkPrompt.value = shown.copy(error = "Disconnect first")
             return
@@ -239,6 +240,9 @@ class SettingsViewModel @Inject constructor(
                 pendingLink = null
                 _linkPrompt.value = null
             } else {
+                // Put the pre-apply draft back without queuing a save: a failed save changes nothing.
+                _draft.value = before
+                _fieldErrors.value = before.fieldErrors()
                 // Fixed text: saveError interpolates an exception message.
                 _linkPrompt.value = shown.copy(busy = false, error = "Couldn't save the server. Try again.")
             }

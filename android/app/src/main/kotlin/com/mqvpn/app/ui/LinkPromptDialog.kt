@@ -38,7 +38,7 @@ fun LinkPromptDialog(prompt: LinkPrompt, current: String?, canApply: Boolean, on
                     InfoRow("Security", if (prompt.pinned) "Server key pinned" else "Verified by certificate")
                     if (current != null) Text("This replaces your current server ($current).", color = c.t2, fontSize = 12.sp, lineHeight = 17.sp)
                     if (!canApply) Text("Disconnect first", color = c.orange, fontSize = 12.sp)
-                    prompt.error?.let { Text(it, color = c.red, fontSize = 12.sp) }
+                    prompt.error?.takeIf { it != "Disconnect first" }?.let { Text(it, color = c.red, fontSize = 12.sp) }
                 }
             },
             confirmButton = {
