@@ -3,7 +3,7 @@
 # Copyright (c) 2026 mp0rta and mqvpn contributors
 # run_udp_gso_config_test.sh — E2E test for the [Advanced] UdpGso and
 # UdpGro config keys. Filename kept as `udp_gso` on purpose even though
-# it now covers both offload knobs: .github/workflows/ci.yml:385 and
+# it now covers both offload knobs: .github/workflows/ci.yml (its "E2E UdpGso config test (netns)" step) and
 # several bench-script comments reference this path, and a rename would
 # spread diff noise for no functional gain.
 #
@@ -166,7 +166,7 @@ if [[ "$EUID" -ne 0 ]]; then
     exit 2
 fi
 
-# bench_check_test_deps (benchmarks/bench_env_setup.sh:101-118): verifies
+# bench_check_test_deps (benchmarks/bench_env_setup.sh): verifies
 # $MQVPN exists and resolves it to a realpath; verifies each named dep is
 # on PATH. openssl is the only external dep this script needs (used
 # transitively by bench_start_vpn_server for cert generation).
@@ -193,7 +193,7 @@ run_test() {
 
 # --- Client launcher with extra-flags support ---
 #
-# bench_start_vpn_client (benchmarks/bench_env_setup.sh:312-340) only takes
+# bench_start_vpn_client (benchmarks/bench_env_setup.sh) only takes
 # a --path list, not arbitrary extra flags, so -C can't go through it. This
 # mirrors run_reinjection_test.sh's start_client_with_auth_key /
 # run_control_api_test.sh's client launcher: SAME flag set as
@@ -349,7 +349,7 @@ run_arm() {
     bench_cleanup
     bench_setup_netns
 
-    # bench_start_vpn_server (benchmarks/bench_env_setup.sh:276-310): rolls
+    # bench_start_vpn_server (benchmarks/bench_env_setup.sh): rolls
     # a fresh PSK + self-signed cert into $_BENCH_PSK / $_BENCH_WORK_DIR,
     # then launches the server with $extra_flags appended raw. start_client
     # (above) reads the SAME $_BENCH_PSK immediately after — no re-roll
@@ -370,7 +370,7 @@ run_arm() {
         return 1
     fi
 
-    # bench_wait_tunnel (benchmarks/bench_env_setup.sh:342-358): polls
+    # bench_wait_tunnel (benchmarks/bench_env_setup.sh): polls
     # ping to $TUNNEL_SERVER_IP from $NS_CLIENT up to the given timeout.
     if ! bench_wait_tunnel 15; then
         echo "  --- server log ---"
