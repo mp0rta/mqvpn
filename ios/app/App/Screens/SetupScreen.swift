@@ -64,6 +64,7 @@ struct SetupScreen: View {
         }
         .padding(.horizontal, 24).padding(.top, 24).padding(.bottom, 20)
         .background(mq.win.ignoresSafeArea())
+        .onChange(of: form.inputEpoch) { _ in typedAddress = nil; typedKey = nil }
     }
 
     private var keyBinding: Binding<Bool> {

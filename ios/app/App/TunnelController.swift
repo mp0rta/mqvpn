@@ -48,6 +48,7 @@ final class TunnelController: ObservableObject {
         settings = SettingsCore(store: store)
         store.owner = self
         settings.editable = { [weak self] in self?.canEditSettings ?? false }
+        settings.parseLink = LinkParser.parse
         settings.onChange = { [weak self] in self?.objectWillChange.send() }
         live.onFacts = { [weak self] in self?.facts = $0 }
     }

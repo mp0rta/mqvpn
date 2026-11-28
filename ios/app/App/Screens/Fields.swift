@@ -133,7 +133,7 @@ struct SettingsForm {
     /// Two-way binding into one draft field.
     func binding<T>(_ kp: WritableKeyPath<AppDraft, T>) -> Binding<T> {
         let current = draft[keyPath: kp]
-        let update = update
+        let update: ((inout AppDraft) -> Void) -> Void = self.update
         return Binding(get: { current }, set: { v in update { $0[keyPath: kp] = v } })
     }
 }

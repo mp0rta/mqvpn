@@ -63,12 +63,12 @@ struct LinkPromptCard: View {
 
 /// Shows the card whenever the prompt is set and settings are loaded. Applied on both the tab shell
 /// and the setup cover content: the one under the cover is hidden by it.
-struct LinkPromptHost: ViewModifier {
+@MainActor struct LinkPromptHost: ViewModifier {
     @ObservedObject var controller: TunnelController
 
     private var loaded: Bool { controller.state == .absent || controller.state == .loaded }
 
-    func body(content: Content) -> some View {
+    @ViewBuilder func body(content: Content) -> some View {
         let settings = controller.settings
         content.overlay {
             if loaded, let prompt = settings.linkPrompt {
