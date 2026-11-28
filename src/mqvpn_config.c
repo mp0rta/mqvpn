@@ -12,6 +12,7 @@
 #include "mqvpn_sched_names.h"
 #include "redundant_tx.h"
 #include "json_util.h"
+#include "mqvpn_pin.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -574,6 +575,22 @@ mqvpn_config_set_cert_verifier(mqvpn_config_t *cfg, mqvpn_cert_verify_fn fn, voi
     cfg->cert_verify_fn = fn;
     cfg->cert_verify_ctx =
         fn ? ctx : NULL; /* no dangling ctx behind a cleared verifier */
+    return MQVPN_OK;
+}
+
+int
+mqvpn_config_set_server_pin(mqvpn_config_t *cfg, const char *pin)
+{
+    if (!cfg) return MQVPN_ERR_INVALID_ARG;
+    if (!pin || !pin[0]) {
+        cfg->has_server_pin = 0;
+        memset(cfg->server_pin, 0, sizeof(cfg->server_pin));
+        return MQVPN_OK;
+    }
+    uint8_t raw[MQVPN_PIN_LEN];
+    if (mqvpn_pin_decode(pin, raw) != 0) return MQVPN_ERR_INVALID_ARG;
+    memcpy(cfg->server_pin, raw, sizeof(raw));
+    cfg->has_server_pin = 1;
     return MQVPN_OK;
 }
 

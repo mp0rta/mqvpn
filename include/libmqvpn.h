@@ -888,11 +888,23 @@ MQVPN_API int mqvpn_config_set_clock(mqvpn_config_t *cfg, mqvpn_clock_fn clock_f
  * takes precedence over a verifier (a WARN is logged at client creation).
  * Passing fn=NULL restores library-side verification (ctx is ignored). ctx
  * must stay valid until the client is destroyed (the config is copied at
- * client creation). */
+ * client creation). When a server pin is set (mqvpn_config_set_server_pin),
+ * the verifier is not called: the pin is the sole judge (hostname, expiry and
+ * issuer are not looked at). The pin is checked on every full handshake;
+ * whoever adds session resumption must not skip the check on a pinned
+ * connection. */
 typedef int (*mqvpn_cert_verify_fn)(const uint8_t *const certs[], const size_t cert_len[],
                                     size_t n_certs, const char *hostname, void *ctx);
 MQVPN_API int mqvpn_config_set_cert_verifier(mqvpn_config_t *cfg, mqvpn_cert_verify_fn fn,
                                              void *ctx);
+
+/* Client only. Pin the server by its public key: pin is the 43-character
+ * base64url SHA-256 of the server leaf certificate's SubjectPublicKeyInfo.
+ * NULL or "" clears it. A malformed pin returns MQVPN_ERR_INVALID_ARG and
+ * changes nothing: the caller MUST check the result and not create a client,
+ * or the connection is unpinned. Precedence: insecure > pin > verifier > root
+ * store. See mqvpn_config_set_cert_verifier for what a pin replaces. */
+MQVPN_API int mqvpn_config_set_server_pin(mqvpn_config_t *cfg, const char *pin);
 
 /* Server-only config */
 MQVPN_API int mqvpn_config_set_listen(mqvpn_config_t *cfg, const char *addr, int port);

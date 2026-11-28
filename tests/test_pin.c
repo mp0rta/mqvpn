@@ -13,6 +13,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "libmqvpn.h"
+#include "mqvpn_internal.h"
 #include "mqvpn_pin.h"
 
 #define SELFSIGNED_PIN "I7FvtHlDziB1xdZGyn_LS3mEDKTQoCGvgGp4_4HRzvM"
@@ -120,9 +122,38 @@ test_pin_from_cert_rejects_garbage(void)
     assert(mqvpn_pin_from_cert_der(NULL, 10, pin) == -1);
 }
 
+static void
+test_set_server_pin(void)
+{
+    mqvpn_config_t *cfg = mqvpn_config_new();
+    assert(cfg && !cfg->has_server_pin);
+    assert(mqvpn_config_set_server_pin(NULL, SELFSIGNED_PIN) == MQVPN_ERR_INVALID_ARG);
+
+    assert(mqvpn_config_set_server_pin(cfg, SELFSIGNED_PIN) == MQVPN_OK);
+    assert(cfg->has_server_pin == 1);
+    uint8_t want[MQVPN_PIN_LEN];
+    assert(mqvpn_pin_decode(SELFSIGNED_PIN, want) == 0);
+    assert(memcmp(cfg->server_pin, want, MQVPN_PIN_LEN) == 0);
+
+    /* a malformed pin changes nothing: the earlier good pin stays */
+    assert(mqvpn_config_set_server_pin(cfg, "short") == MQVPN_ERR_INVALID_ARG);
+    assert(mqvpn_config_set_server_pin(cfg, SELFSIGNED_PIN "A") == MQVPN_ERR_INVALID_ARG);
+    assert(cfg->has_server_pin == 1);
+    assert(memcmp(cfg->server_pin, want, MQVPN_PIN_LEN) == 0);
+
+    assert(mqvpn_config_set_server_pin(cfg, NULL) == MQVPN_OK);
+    assert(cfg->has_server_pin == 0);
+    assert(mqvpn_config_set_server_pin(cfg, OTHER_PIN) == MQVPN_OK);
+    assert(cfg->has_server_pin == 1);
+    assert(mqvpn_config_set_server_pin(cfg, "") == MQVPN_OK);
+    assert(cfg->has_server_pin == 0);
+    mqvpn_config_free(cfg);
+}
+
 int
 main(void)
 {
+    test_set_server_pin();
     test_pin_from_cert_matches_openssl();
     test_pin_roundtrip();
     test_pin_decode_rejects();
