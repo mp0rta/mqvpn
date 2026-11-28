@@ -3,6 +3,7 @@
 
 package com.mqvpn.app
 
+import com.mqvpn.app.data.ConnectGate
 import com.mqvpn.app.data.DemoSettings
 import com.mqvpn.app.service.MyVpnService
 import com.mqvpn.app.ui.LogEvent
@@ -34,6 +35,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -66,12 +68,14 @@ class MqvpnViewModelTest {
     private var fakeNanos = 0L
     private val fakeNanoClock: () -> Long = { fakeNanos }
 
+    private val gate = ConnectGate()
+
     private lateinit var viewModel: MqvpnViewModel
 
     @Before
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
-        viewModel = MqvpnViewModel(mockManager, mockAvailability, fixedClock, fakeNanoClock)
+        viewModel = MqvpnViewModel(mockManager, mockAvailability, gate, fixedClock, fakeNanoClock)
     }
 
     @After
@@ -360,7 +364,7 @@ class MqvpnViewModelTest {
     @Test
     fun `reorder history lossPct and elapsed follow eager flows and clear on disconnect`() = tickerTest {
         var now = 1_000L
-        val vm = MqvpnViewModel(mockManager, mockAvailability, { now }, fakeNanoClock)
+        val vm = MqvpnViewModel(mockManager, mockAvailability, gate, { now }, fakeNanoClock)
         runCurrent()
         stateFlow.value = MqvpnState.Connected(connectedInfo())
         runCurrent() // connectedAt = 1000
@@ -384,7 +388,7 @@ class MqvpnViewModelTest {
     @Test
     fun `elapsed is anchored at the transition into Connected not at each emission`() = tickerTest {
         var now = 1_000L
-        val vm = MqvpnViewModel(mockManager, mockAvailability, { now }, fakeNanoClock)
+        val vm = MqvpnViewModel(mockManager, mockAvailability, gate, { now }, fakeNanoClock)
         runCurrent()
         stateFlow.value = MqvpnState.Connected(connectedInfo())
         runCurrent()
@@ -402,9 +406,57 @@ class MqvpnViewModelTest {
         // the time since the replay.
         stateFlow.value = MqvpnState.Connected(connectedInfo().copy(connectedAtMs = 4_000L))
         var now = 10_000L
-        val vm = MqvpnViewModel(mockManager, mockAvailability, { now }, fakeNanoClock)
+        val vm = MqvpnViewModel(mockManager, mockAvailability, gate, { now }, fakeNanoClock)
         runCurrent()
         now += 1_000; fakeNanos += 1_000_000_000L; advanceTimeBy(1_000); runCurrent()
         assertEquals(7L, vm.elapsedSec.value) // (11_000 - 4_000) / 1000
+    }
+
+    // -- connect gate ------------------------------------------------------
+
+    @Test
+    fun `beginConnect closes the gate and connect opens it after the handoff`() = runTest(testDispatcher) {
+        viewModel.beginConnect()
+        assertTrue(gate.requested.value)
+
+        viewModel.connect(testSettings)
+        advanceUntilIdle()
+
+        assertFalse(gate.requested.value)
+        verify(exactly = 1) { mockManager.connect(any(), MyVpnService::class.java) }
+    }
+
+    @Test
+    fun `the gate opens when connect throws`() = runTest(testDispatcher) {
+        every { mockManager.connect(any(), any()) } throws IllegalArgumentException("boom")
+        viewModel.beginConnect()
+
+        viewModel.connect(testSettings)
+        advanceUntilIdle()
+
+        assertFalse(gate.requested.value)
+        assertEquals("Connect failed: boom", viewModel.connectError.value)
+    }
+
+    @Test
+    fun `abortConnect opens the gate`() = runTest(testDispatcher) {
+        viewModel.beginConnect()
+        assertTrue(gate.requested.value)
+
+        viewModel.abortConnect()
+
+        assertFalse(gate.requested.value)
+    }
+
+    @Test
+    fun `the gate opens when toMqvpnConfig throws`() = runTest(testDispatcher) {
+        viewModel.beginConnect()
+
+        viewModel.connect(testSettings.copy(redundantEnabled = true, redundantPorts = "abc"))
+        advanceUntilIdle()
+
+        assertFalse(gate.requested.value)
+        assertTrue(viewModel.connectError.value!!.startsWith("Connect failed"))
+        verify(exactly = 0) { mockManager.connect(any(), any()) }
     }
 }

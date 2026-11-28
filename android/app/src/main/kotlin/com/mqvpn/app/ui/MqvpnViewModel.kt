@@ -6,6 +6,7 @@ package com.mqvpn.app.ui
 import android.content.Intent
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mqvpn.app.data.ConnectGate
 import com.mqvpn.app.data.DemoSettings
 import com.mqvpn.app.service.MyVpnService
 import com.mqvpn.sdk.core.MqvpnManager
@@ -31,6 +32,7 @@ import javax.inject.Inject
 class MqvpnViewModel(
     private val manager: MqvpnManager,
     transportAvailability: TransportAvailability,
+    private val gate: ConnectGate,
     private val clock: () -> Long,
     private val nanoClock: () -> Long,
 ) : ViewModel() {
@@ -49,7 +51,8 @@ class MqvpnViewModel(
     @Inject constructor(
         manager: MqvpnManager,
         transportAvailability: TransportAvailability,
-    ) : this(manager, transportAvailability, System::currentTimeMillis, System::nanoTime)
+        gate: ConnectGate,
+    ) : this(manager, transportAvailability, gate, System::currentTimeMillis, System::nanoTime)
 
     /** Transports with a connected network now; valid with or without a tunnel. */
     val availableTransports: StateFlow<Set<PathType>> = transportAvailability.available
@@ -173,6 +176,12 @@ class MqvpnViewModel(
         }
     }
 
+    /** The Connect tap: locks the settings until [connect] hands over or [abortConnect]. */
+    fun beginConnect() = gate.begin()
+
+    /** The attempt ended before [connect] (permission refused, nothing to connect). */
+    fun abortConnect() = gate.end()
+
     fun connect(settings: DemoSettings) {
         if (_connectPending.value) return
         _connectPending.value = true
@@ -187,6 +196,7 @@ class MqvpnViewModel(
                 _connectError.value = "Connect failed: ${t.message}"
             } finally {
                 _connectPending.value = false
+                gate.end()
             }
         }
     }
