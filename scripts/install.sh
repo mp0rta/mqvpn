@@ -398,8 +398,6 @@ if [ "$START" -eq 1 ]; then
 
     sleep 1
     if systemctl is-active --quiet mqvpn-server; then
-        SERVER_IP=$(curl -fsSL -4 --max-time 5 ifconfig.me 2>/dev/null || hostname -I | awk '{print $1}')
-
         echo ""
         ok "mqvpn server is running"
         echo ""
@@ -407,10 +405,6 @@ if [ "$START" -eq 1 ]; then
         echo "  Port:      ${PORT}/udp"
         echo "  Subnet:    $SUBNET"
         [ -n "${SUBNET6:-}" ] && echo "  Subnet6:   $SUBNET6"
-        echo ""
-        echo "  Client:"
-        echo "    sudo mqvpn --mode client --server ${SERVER_IP}:${PORT} \\"
-        echo "        --auth-key \"$AUTH_KEY\" --insecure"
         echo ""
     else
         err "mqvpn-server failed to start. Check: journalctl -u mqvpn-server"
