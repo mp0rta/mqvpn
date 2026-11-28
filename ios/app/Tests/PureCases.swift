@@ -871,5 +871,199 @@ func runSettingsCoreCases() async -> Int {
         c.update { $0.addressText = "example.net" }
         check(await c.flush() && st.persisted.count == 1, "post-skip valid edit autosaves")
     }
+    failures += await runLinkPromptCases()
+    return failures
+}
+
+// MARK: - SettingsCore link prompt
+
+@MainActor
+private func runLinkPromptCases() async -> Int {
+    var failures = 0
+    func check(_ cond: Bool, _ msg: String) { if !cond { failures += 1; print("FAIL: \(msg)") } }
+    let PIN = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    let link = ConnectLink(host: "203.0.113.5", port: 8443, authKey: "newkey", pin: PIN)
+    let OK = LinkParse.ok(link)
+    let confirmUnbusy = LinkPrompt.confirm(server: "203.0.113.5:8443", pinned: true, busy: false, error: nil)
+    func base() -> AppDraft { var d = AppDraft(); d.addressText = "example.net:443"; d.authKey = "oldkey"; return d }
+    func make(_ parsed: LinkParse = OK, persisted: Bool = true) -> (SettingsCore, FakeDraftStore) {
+        let st = FakeDraftStore()
+        let c = SettingsCore(store: st)
+        c.load(initial: base(), persisted: persisted)
+        c.parseLink = { _ in parsed }
+        return (c, st)
+    }
+
+    // 1: pinned link prompts, confirm applies and saves once
+    do {
+        let (c, st) = make()
+        var calls = 0; c.onChange = { calls += 1 }
+        c.offerLink("mqvpn://x")
+        check(c.linkPrompt == confirmUnbusy && c.draft == base() && c.inputEpoch == 0 && calls > 0, "1: offer prompts, draft untouched")
+        await c.confirmLink()
+        check(c.draft == base().withLink(link) && st.persisted == [c.draft], "1: applied and saved once")
+        check(c.linkPrompt == nil && c.inputEpoch == 1 && c.lastPersisted == c.draft, "1: prompt cleared, epoch 0 -> 1")
+    }
+    // 2: no pin -> pinned false, clears stored pin
+    do {
+        var d = base(); d.serverPin = PIN
+        let st = FakeDraftStore(); let c = SettingsCore(store: st); c.load(initial: d, persisted: true)
+        c.parseLink = { _ in .ok(ConnectLink(host: "203.0.113.5", port: 8443, authKey: "k2", pin: "")) }
+        c.offerLink("l")
+        check(c.linkPrompt == .confirm(server: "203.0.113.5:8443", pinned: false, busy: false, error: nil), "2: pinned false")
+        await c.confirmLink()
+        check(c.draft.serverPin == "" && c.draft.authKey == "k2", "2: stored pin cleared")
+    }
+    // 3, 4: rejections touch nothing and echo nothing
+    do {
+        let (c, st) = make(.invalid)
+        c.offerLink("mqvpn://secret-text-123")
+        check(c.linkPrompt == .rejected("This is not a valid mqvpn link"), "3: invalid message")
+        if case .rejected(let m)? = c.linkPrompt { check(!m.contains("secret-text-123"), "3: no offered text") }
+        check(c.draft == base() && st.persisted.isEmpty && c.inputEpoch == 0, "3: untouched")
+        let (c2, _) = make(.unusableKey)
+        c2.offerLink("l")
+        check(c2.linkPrompt == .rejected("This link's access key can't be used in the app"), "4: unusable key message")
+    }
+    // 5: trimmed before parsing
+    do {
+        let (c, _) = make()
+        var seen: String?
+        c.parseLink = { seen = $0; return OK }
+        c.offerLink("  \n mqvpn://x \t\n")
+        check(seen == "mqvpn://x", "5: trimmed")
+    }
+    // 6: dismiss changes nothing
+    do {
+        let (c, st) = make()
+        c.offerLink("l"); c.dismissLink()
+        check(c.linkPrompt == nil && c.draft == base() && st.persisted.isEmpty && c.inputEpoch == 0, "6: dismiss")
+        await c.confirmLink()
+        check(c.draft == base() && st.persisted.isEmpty, "6: nothing pending after dismiss")
+    }
+    // 7: second offer while confirm shows is ignored
+    do {
+        let (c, _) = make()
+        c.offerLink("a")
+        c.parseLink = { _ in .ok(ConnectLink(host: "198.51.100.1", port: 1, authKey: "other", pin: "")) }
+        c.offerLink("b")
+        check(c.linkPrompt == confirmUnbusy, "7: prompt unchanged")
+        await c.confirmLink()
+        check(c.draft.authKey == "newkey" && c.draft.serverPin == PIN, "7: first link applied")
+    }
+    // 8: offer while a rejection shows is ignored
+    do {
+        let (c, _) = make(.invalid)
+        c.offerLink("a"); c.parseLink = { _ in OK }; c.offerLink("b")
+        check(c.linkPrompt == .rejected("This is not a valid mqvpn link"), "8: rejection kept")
+    }
+    // 9: locked -> Disconnect first; pre-connect flush still saves
+    do {
+        let (c, st) = make()
+        c.offerLink("l")
+        c.editable = { false }
+        await c.confirmLink()
+        check(c.linkPrompt == .confirm(server: "203.0.113.5:8443", pinned: true, busy: false, error: "Disconnect first"), "9: disconnect first")
+        check(c.draft == base() && st.persisted.isEmpty && c.inputEpoch == 0, "9: untouched")
+        let (c2, st2) = make()
+        c2.update { $0.insecure = true }
+        c2.editable = { false }
+        check(await c2.flush() && st2.persisted.last?.insecure == true, "9: flush saves while locked")
+    }
+    // 10: another invalid field
+    do {
+        var d = base(); d.reorder.enabled = true
+        let st = FakeDraftStore(); let c = SettingsCore(store: st); c.load(initial: d, persisted: true)
+        c.parseLink = { _ in OK }
+        c.offerLink("l"); await c.confirmLink()
+        check(c.linkPrompt == .confirm(server: "203.0.113.5:8443", pinned: true, busy: false,
+                                       error: "Fix this in Settings first: " + AppDraft.errReorderPorts), "10: names the field")
+        check(c.draft == d && st.persisted.isEmpty && c.inputEpoch == 0, "10: untouched")
+    }
+    // 11: first-run setup, autosave off
+    do {
+        let (c, st) = make(OK, persisted: false)
+        c.autosave = false
+        c.offerLink("l"); await c.confirmLink()
+        check(c.draft.serverPin == PIN && st.persisted.isEmpty && c.linkPrompt == nil && c.inputEpoch == 1, "11: applied, not saved")
+        check(await c.commitFirst() && st.persisted.last?.serverPin == PIN, "11: commitFirst saves the pin")
+    }
+    // 12: failing store
+    do {
+        let (c, st) = make()
+        var seen: [String] = []
+        c.onChange = {
+            if let e = c.saveError { seen.append(e) }
+            if case .confirm(_, _, _, let e)? = c.linkPrompt, let e { seen.append(e) }
+        }
+        c.offerLink("l")
+        st.failNext = true
+        await c.confirmLink()
+        let msg = "Couldn't save the server. Try again."
+        check(c.draft == base() && c.saveError == nil && c.inputEpoch == 2, "12: rolled back, epoch twice")
+        check(c.linkPrompt == .confirm(server: "203.0.113.5:8443", pinned: true, busy: false, error: msg), "12: retry prompt")
+        check(seen.allSatisfy { $0 == msg || $0 == "Disconnect first" } && !seen.contains { $0.contains("Save failed") || $0.contains("Boom") }, "12: no store error published")
+        check(c.lastPersisted == base() && st.persisted.isEmpty && c.fieldErrors.isEmpty, "12: lastPersisted untouched, no save queued")
+        await c.confirmLink()
+        check(c.draft == base().withLink(link) && c.linkPrompt == nil && c.inputEpoch == 3, "12: retry applies")
+        let (c2, st2) = make()
+        c2.offerLink("l"); st2.failNext = true; await c2.confirmLink(); c2.dismissLink()
+        check(c2.draft == base() && c2.linkPrompt == nil, "12: dismiss after failure keeps pre-apply draft")
+    }
+    // 13: offer before load
+    do {
+        let st = FakeDraftStore(); let c = SettingsCore(store: st)
+        c.parseLink = { _ in OK }
+        c.offerLink("l")
+        check(c.linkPrompt == confirmUnbusy, "13: offer kept before load")
+        await c.confirmLink()
+        check(c.linkPrompt == confirmUnbusy && st.persisted.isEmpty && c.inputEpoch == 0 && c.draft == AppDraft(), "13: confirm no-op before load")
+        c.load(initial: base(), persisted: true)
+        await c.confirmLink()
+        check(c.draft == base().withLink(link) && c.linkPrompt == nil, "13: applies after load")
+    }
+    // 14: pin survives ordinary updates
+    do {
+        let (c, _) = make()
+        c.offerLink("l"); await c.confirmLink()
+        c.update { $0.addressText = "other.net:9" }
+        c.update { $0.authKey = "k9" }
+        c.update { $0.insecure = false; $0.hybrid = $0.hybrid }
+        check(c.draft.serverPin == PIN, "14: pin survives")
+        c.update { $0.serverPin = "" }
+        check(c.draft.serverPin == "" && c.draft.authKey == "k9" && c.draft.addressText == "other.net:9", "14: only the pin cleared")
+    }
+    // 15: update(inputAt:)
+    do {
+        let (c, st) = make()
+        c.update(inputAt: 0) { $0.addressText = "a.net:1" }
+        check(c.draft.addressText == "a.net:1", "15: current epoch edits")
+        c.offerLink("l"); await c.confirmLink()
+        let applied = c.draft; let n = st.persisted.count
+        c.update(inputAt: 0) { $0.addressText = "stale.net:1" }
+        check(c.draft == applied && st.persisted.count == n, "15: stale after apply ignored")
+        let (r, rs) = make()
+        r.offerLink("l"); rs.failNext = true; await r.confirmLink()
+        check(r.inputEpoch == 2, "15: epoch 2 after rollback")
+        r.update(inputAt: 1) { $0.addressText = "stale.net:1" }
+        check(r.draft == base() && rs.persisted.isEmpty, "15: between-epoch ignored")
+        r.update(inputAt: 2) { $0.addressText = "fresh.net:1" }
+        check(r.draft.addressText == "fresh.net:1", "15: fresh epoch applied")
+        r.editable = { false }
+        r.update(inputAt: 2) { $0.addressText = "locked.net:1" }
+        check(r.draft.addressText == "fresh.net:1", "15: editable still honoured")
+    }
+    // 16: withLink replaces only the server part
+    do {
+        var d = base()
+        d.insecure = true; d.tlsServerName = "sni.example"
+        d.reorder.enabled = true; d.reorder.portsText = "443"
+        d.paths = PathPolicy(wifi: true, cellular: false)
+        let n = d.withLink(link)
+        var expect = d
+        expect.addressText = "203.0.113.5:8443"; expect.authKey = "newkey"; expect.serverPin = PIN
+        expect.insecure = false; expect.tlsServerName = ""
+        check(n == expect, "16: only server fields differ")
+    }
     return failures
 }

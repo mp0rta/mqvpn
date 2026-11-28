@@ -17,6 +17,8 @@ final class TunnelController: ObservableObject {
         didSet { recomputeAutosave() }
     }
     @Published private(set) var status: NEVPNStatus = .invalid
+    /// True from the Connect tap until start()'s async work has ended (pre-connect save, tunnel start).
+    @Published private(set) var connectRequested = false
     /// Last disconnect / start / save error; cleared once the tunnel leaves .disconnected.
     @Published private(set) var surfacedError: String?
     /// Stored server config unreadable; cleared by the next successful save.
@@ -45,7 +47,7 @@ final class TunnelController: ObservableObject {
         let store = ManagerDraftStore()
         settings = SettingsCore(store: store)
         store.owner = self
-        settings.editable = { [weak self] in self?.isEditable ?? false }
+        settings.editable = { [weak self] in self?.canEditSettings ?? false }
         settings.onChange = { [weak self] in self?.objectWillChange.send() }
         live.onFacts = { [weak self] in self?.facts = $0 }
     }
@@ -57,6 +59,8 @@ final class TunnelController: ObservableObject {
     var isEditable: Bool {
         state == .absent || (state == .loaded && status == .disconnected)
     }
+    /// What settings.editable and the UI use. isEditable stays lock-free: persistDraft checks it.
+    var canEditSettings: Bool { isEditable && !connectRequested }
     /// A pending or failed autosave does not block Connect: start() flushes first.
     var isConnectable: Bool {
         state == .loaded && status == .disconnected && settings.isValid
@@ -171,8 +175,10 @@ final class TunnelController: ObservableObject {
 
     /// Connect: flush pending edits first; a failed flush aborts and shows the save error.
     func start() {
-        guard isConnectable else { return }
+        guard isConnectable, !connectRequested else { return }
+        connectRequested = true
         Task { @MainActor in
+            defer { connectRequested = false }
             guard await settings.flush() else {
                 surfacedError = settings.saveError ?? "Settings could not be saved"
                 return
