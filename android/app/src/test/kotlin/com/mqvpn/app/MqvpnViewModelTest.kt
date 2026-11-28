@@ -420,6 +420,7 @@ class MqvpnViewModelTest {
         assertTrue(gate.requested.value)
 
         viewModel.connect(testSettings)
+        assertTrue(gate.requested.value)
         advanceUntilIdle()
 
         assertFalse(gate.requested.value)
@@ -436,6 +437,16 @@ class MqvpnViewModelTest {
 
         assertFalse(gate.requested.value)
         assertEquals("Connect failed: boom", viewModel.connectError.value)
+    }
+
+    @Test
+    fun `clearing the view model opens the gate`() {
+        viewModel.beginConnect()
+        val onCleared = androidx.lifecycle.ViewModel::class.java.getDeclaredMethod("onCleared")
+        onCleared.isAccessible = true
+        onCleared.invoke(viewModel)
+
+        assertFalse(gate.requested.value)
     }
 
     @Test

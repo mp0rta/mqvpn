@@ -207,5 +207,9 @@ class MqvpnViewModel(
 
     fun prepareVpn(): Intent? = manager.prepareVpn()
 
-    // No onCleared teardown: the service outlives this ViewModel.
+    // Only the process-wide gate is released here, so a finished activity cannot leave it closed;
+    // the service and manager are not torn down: they outlive this ViewModel.
+    override fun onCleared() {
+        gate.end()
+    }
 }

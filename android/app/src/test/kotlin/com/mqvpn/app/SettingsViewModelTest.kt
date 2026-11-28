@@ -421,6 +421,7 @@ class SettingsViewModelTest {
             viewModel.dismissLink()
         }
         assertEquals(testSettings, viewModel.draft.value)
+        coVerify(exactly = 0) { mockRepository.save(any()) }
     }
 
     @Test
@@ -515,6 +516,8 @@ class SettingsViewModelTest {
     @Test
     fun `confirm during a connect request changes nothing`() = runTest(testDispatcher) {
         advanceUntilIdle()
+        viewModel.editAddress("typed.example.com:1")
+        advanceUntilIdle()
         viewModel.toggleKeyShown()
         offerOk()
         gate.begin()
@@ -522,11 +525,12 @@ class SettingsViewModelTest {
         viewModel.confirmLink()
 
         assertEquals(confirmPrompt().copy(error = "Disconnect first"), viewModel.linkPrompt.value)
-        assertEquals(testSettings, viewModel.draft.value)
-        assertNull(viewModel.addressText.value)
+        assertEquals("typed.example.com:1", viewModel.addressText.value)
         assertTrue(viewModel.keyShown.value)
         advanceUntilIdle()
-        coVerify(exactly = 0) { mockRepository.save(any()) }
+        assertEquals("typed.example.com", viewModel.draft.value!!.serverAddress)
+        assertEquals("", viewModel.draft.value!!.serverPin)
+        coVerify(exactly = 0) { mockRepository.save(match { it.serverPin == PIN }) }
     }
 
     @Test
@@ -542,12 +546,14 @@ class SettingsViewModelTest {
         advanceUntilIdle()
         offerOk()
         gate.begin()
+        advanceUntilIdle()
+        assertFalse(viewModel.isEditable.value)
         gate.end()
 
         viewModel.confirmLink()
+        advanceUntilIdle()
 
         assertEquals(testSettings.withLink(link), viewModel.draft.value)
-        advanceUntilIdle()
         assertNull(viewModel.linkPrompt.value)
     }
 
