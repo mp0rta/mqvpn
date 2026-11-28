@@ -10,10 +10,12 @@ import com.mqvpn.sdk.core.model.MqvpnState
 import com.mqvpn.sdk.core.model.TunnelInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.shadows.ShadowLog
 
 @RunWith(RobolectricTestRunner::class)
 class ResolveConfigTest {
@@ -30,6 +32,12 @@ class ResolveConfigTest {
 
     private fun start(c: MqvpnConfig) =
         Intent().putExtra(MqvpnManager.EXTRA_CONFIG_JSON, c.toJson())
+
+    @Test
+    fun unreadableConfig_logsNoJson() {
+        assertNull(svc.resolve(Intent().putExtra(MqvpnManager.EXTRA_CONFIG_JSON, """{"serverAddress":"h","authKey":"SENTINELKEY","serverPin":"SENTINELPIN","serverPort":"x"}""")))
+        assertTrue(ShadowLog.getLogs().none { (it.msg + it.throwable).contains("SENTINEL") })
+    }
 
     @Test
     fun aStickyRestart_getsTheLastStartedConfig() {
