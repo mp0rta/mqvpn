@@ -73,6 +73,17 @@ main(void)
         char small[8];
         assert(mqvpn_link_format("h", 1, "k", NULL, small, sizeof(small)) == -1);
         assert(mqvpn_link_format("h", 0, "k", NULL, buf, sizeof(buf)) == -1);
+
+        /* never produce a link that mqvpn_link_parse() rejects */
+        assert(mqvpn_link_format("[::1]", 443, "k", NULL, buf, sizeof(buf)) == -1);
+        assert(mqvpn_link_format("h", 443, "", NULL, buf, sizeof(buf)) == -1);
+        char longkey[257];
+        memset(longkey, 'a', 256);
+        longkey[256] = '\0';
+        char big[2048];
+        assert(mqvpn_link_format("h", 443, longkey, NULL, big, sizeof(big)) == -1);
+        longkey[255] = '\0';
+        assert(mqvpn_link_format("h", 443, longkey, NULL, big, sizeof(big)) > 0);
     }
 
     bad("https://h?key=k");

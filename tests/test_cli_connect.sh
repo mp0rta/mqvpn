@@ -54,4 +54,9 @@ printf '[Server]\nAddress=h:443\nPin=abc\n' >"$tmp/pin.ini"
 expect_error 'invalid [Server] Pin' --config "$tmp/pin.ini"
 printf '{"server":"h:443","pin":123}' >"$tmp/pin.json"
 expect_error 'invalid pin' --config "$tmp/pin.json"
+# --host is only for --show-link; --show-link is a server command.
+expect_error 'error: --host requires --show-link' --host 192.0.2.7
+expect_error 'error: --show-link cannot be used with --connect' --show-link --connect "$LINK"
+expect_error 'error: --show-link cannot be used with --mode client' --show-link --mode client
+expect_error 'error: --show-link needs a global auth key' --show-link --host 192.0.2.7
 echo 'PASS: --connect and --pin diagnostics'

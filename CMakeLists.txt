@@ -274,9 +274,9 @@ set_source_files_properties(third_party/yyjson/yyjson.c PROPERTIES
     COMPILE_FLAGS "${YYJSON_WARN_FLAGS}"
     COMPILE_DEFINITIONS "YYJSON_DISABLE_FILE;YYJSON_DISABLE_UTILS;YYJSON_DISABLE_INCR_READER;YYJSON_READER_DEPTH_LIMIT=32")
 
-# The only library files that call BoringSSL directly: xquic exports neither a
+# The only files that call BoringSSL directly (show_link.c is CLI-only): xquic exports neither a
 # random source, a MAC nor a SPKI parser.
-set_source_files_properties(src/mqvpn_engine_keys.c src/mqvpn_pin.c PROPERTIES
+set_source_files_properties(src/mqvpn_engine_keys.c src/mqvpn_pin.c src/show_link.c PROPERTIES
     COMPILE_FLAGS "-I\"${CMAKE_SOURCE_DIR}/third_party/xquic/third_party/boringssl/include\"")
 
 # ---------- bundled transport implementations (NOT part of the sans-I/O core) ----------
@@ -501,6 +501,7 @@ add_executable(mqvpn
     src/config.c
     src/compat/getopt.c
     src/qr_term.c
+    src/show_link.c
     third_party/qrcodegen/qrcodegen.c
 )
 
@@ -875,6 +876,7 @@ add_executable(mqvpn
     src/platform/posix/dns_common.c
     src/config.c
     src/qr_term.c
+    src/show_link.c
     third_party/qrcodegen/qrcodegen.c
 )
 
@@ -1380,6 +1382,18 @@ if(BUILD_TESTING)
     target_include_directories(test_link PRIVATE ${CMAKE_SOURCE_DIR}/src ${XQUIC_INCLUDE_DIR})
     set_target_properties(test_link PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/tests)
     add_test(NAME test_link COMMAND test_link)
+
+    # --show-link: includes src/show_link.c itself (see the test) to replace its
+    # route probe, so the unit is not in the source list. BoringSSL headers are
+    # explicit (SYSTEM) so the test cannot pick up a system OpenSSL.
+    add_executable(test_show_link tests/test_show_link.c src/qr_term.c third_party/qrcodegen/qrcodegen.c)
+    target_link_libraries(test_show_link mqvpn_lib ${XQUIC_LIB} ${SSL_LIB} ${CRYPTO_LIB} dl m stdc++)
+    target_include_directories(test_show_link PRIVATE ${CMAKE_SOURCE_DIR}/src ${XQUIC_INCLUDE_DIR})
+    target_include_directories(test_show_link SYSTEM PRIVATE
+        ${CMAKE_SOURCE_DIR}/third_party/xquic/third_party/boringssl/include)
+    target_compile_definitions(test_show_link PRIVATE TEST_CERT_DIR="${CMAKE_SOURCE_DIR}/tests/certs")
+    set_target_properties(test_show_link PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/tests)
+    add_test(NAME test_show_link COMMAND test_show_link)
 
     add_executable(test_cert_decision tests/test_cert_decision.c)
     target_link_libraries(test_cert_decision mqvpn_lib ${XQUIC_LIB} ${SSL_LIB} ${CRYPTO_LIB} dl m stdc++)

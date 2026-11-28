@@ -13,6 +13,9 @@
 #include "user_spec.h"
 #include "cli_connect.h"
 #include "mqvpn_pin.h"
+#if !defined(__APPLE__)
+#  include "show_link.h"
+#endif
 
 #include <xquic/xquic.h> /* for XQC_ENABLE_* compile-time defines */
 
@@ -61,6 +64,10 @@ usage(const char *prog)
         "                            The link alone decides how the server is checked\n"
         "  --pin PIN                 Server public-key pin, 43 base64url characters\n"
         "                            (client mode)\n"
+        "  --show-link               Print a connection link and QR code for this\n"
+        "                            server and exit (server mode)\n"
+        "  --host ADDR[:PORT]        Address clients use to reach this server\n"
+        "                            (with --show-link)\n"
         "  --auth-key KEY            PSK for authentication\n"
         "  --user NAME:KEY[:IP]      Add a server user credential; IP fixes the user's "
         "VPN address (repeatable)\n"
@@ -166,6 +173,8 @@ main(int argc, char *argv[])
         {"insecure", no_argument, NULL, 'i'},
         {"connect", required_argument, NULL, 0x110},
         {"pin", required_argument, NULL, 0x111},
+        {"show-link", no_argument, NULL, 0x112},
+        {"host", required_argument, NULL, 0x113},
         {"auth-key", required_argument, NULL, 'a'},
         {"user", required_argument, NULL, 'u'},
         {"genkey", no_argument, NULL, 'G'},
@@ -210,6 +219,8 @@ main(int argc, char *argv[])
     const char *auth_key = NULL;
     const char *connect_str = NULL;
     const char *cli_pin = NULL;
+    int show_link = 0;
+    const char *host_str = NULL;
     char cli_user_names[MQVPN_CONFIG_MAX_USERS][64];
     char cli_user_keys[MQVPN_CONFIG_MAX_USERS][256];
     char cli_user_ips[MQVPN_CONFIG_MAX_USERS][16];
@@ -341,6 +352,8 @@ main(int argc, char *argv[])
         case 0x104: tls_server_name = optarg; break;
         case 0x110: connect_str = optarg; break;
         case 0x111: cli_pin = optarg; break;
+        case 0x112: show_link = 1; break;
+        case 0x113: host_str = optarg; break;
         case 0x105: allow_client_sched = 1; break;
         case 0x106: request_server_sched = 1; break;
         case 'X':
@@ -354,6 +367,24 @@ main(int argc, char *argv[])
         case 'h': usage(argv[0]); return 0;
         default: usage(argv[0]); return 1;
         }
+    }
+
+    if (host_str && !show_link) {
+        fprintf(stderr, "error: --host requires --show-link\n");
+        return 1;
+    }
+    if (show_link) {
+        /* --show-link is a server command, as --connect is a client one. */
+        if (connect_str || (mode && strcmp(mode, "client") == 0)) {
+            fprintf(stderr, "error: --show-link cannot be used with %s\n",
+                    connect_str ? "--connect" : "--mode client");
+            return 1;
+        }
+#if defined(__APPLE__)
+        fprintf(stderr, "error: server mode is not supported on macOS yet\n");
+        return 1;
+#endif
+        mode = "server";
     }
 
     /* --connect: the link replaces the whole server identity, so options that
@@ -509,6 +540,26 @@ main(int argc, char *argv[])
             return 1;
         }
     }
+
+#if !defined(__APPLE__)
+    /* --show-link: print the link for this server's config and exit; the
+     * server is not started. */
+    if (show_link) {
+        if (!eff_auth_key || eff_auth_key[0] == '\0') {
+            fprintf(stderr, "error: --show-link needs a global auth key (--auth-key or "
+                            "[Auth] Key); per-user keys cannot be put in a link\n");
+            return 1;
+        }
+        char bind_addr[256] = "0.0.0.0";
+        int bind_port = 443;
+        if (parse_host_port(eff_listen, bind_addr, sizeof(bind_addr), &bind_port,
+                            "listen") < 0) {
+            return 1;
+        }
+        return show_link_run(bind_addr, bind_port, eff_cert, eff_auth_key, host_str,
+                             stdout);
+    }
+#endif
 
     /* Set log level */
     mqvpn_log_level_t log_level = MQVPN_LOG_INFO;

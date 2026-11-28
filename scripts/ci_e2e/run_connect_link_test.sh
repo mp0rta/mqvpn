@@ -14,7 +14,13 @@
 #   4. --config with Pin(other) / Insecure=true / ServerName=wrong.example:
 #      wrong-pin link rejected; right-pin link works
 #   5. --server/--auth-key/--pin without a link: right pin works, the CLI pin
-#      beats a stale file Pin, wrong pin is rejected
+#      beats a stale file Pin, wrong pin is rejected, and a wrong file Pin
+#      alone is rejected (so the file's Pin is really applied)
+#   6. --show-link without --host: the address found is private -> exit code 3
+#   7. --show-link on a pseudo-terminal: link, QR code and the secret notice
+#
+# The case 1 link comes from "mqvpn --show-link", not from a hand-built string;
+# it is compared with the hand-built one as an independent check.
 #
 # "Rejected" = ping fails AND the client logs "TLS certificate verification
 # failed" AND the client process has exited (exit code 1 alone is not proof).
@@ -35,8 +41,6 @@ if [ ! -f "$MQVPN" ]; then
 fi
 
 MQVPN="$(realpath "$MQVPN")"
-WORK_DIR="$(mktemp -d)"
-
 SUBNET="10.0.0.0/24"
 IPTABLES_COMMENT="mqvpn-connlink-test:$$"
 NS_SVR="vpn-server-cl"
@@ -45,30 +49,6 @@ NS_EXT="vpn-external-cl"
 SERVER_ADDR="192.168.100.2:4433"
 TLS_MARK="TLS certificate verification failed"
 WAIT_SEC=15 # budget for a tunnel to come up; rejected cases get the same
-
-PSK=$("$MQVPN" --genkey 2>/dev/null)
-# In a link, + / = in the key must be percent-encoded (+ is not a space).
-PSK_ENC=$(printf '%s' "$PSK" | sed 's/+/%2B/g; s/\//%2F/g; s/=/%3D/g')
-
-# Two self-signed EC P-256 certs with different keys; the pin is the SHA-256
-# of the SubjectPublicKeyInfo as base64url without padding.
-for n in a b; do
-    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
-        -keyout "${WORK_DIR}/$n.key" -out "${WORK_DIR}/$n.crt" \
-        -days 365 -nodes -subj "/CN=mqvpn-connlink-$n" 2>/dev/null
-done
-pin_of() {
-    openssl x509 -in "$1" -pubkey -noout | openssl pkey -pubin -outform der \
-        | openssl dgst -sha256 -binary | basenc --base64url | tr -d '='
-}
-PIN_A=$(pin_of "${WORK_DIR}/a.crt")
-PIN_B=$(pin_of "${WORK_DIR}/b.crt")
-if [ "${#PIN_A}" -ne 43 ] || [ "${#PIN_B}" -ne 43 ] || [ "$PIN_A" = "$PIN_B" ]; then
-    echo "FAIL: pin computation: A=${PIN_A} B=${PIN_B}"
-    exit 1
-fi
-LINK_OK="mqvpn://${SERVER_ADDR}?key=${PSK_ENC}&pin=${PIN_A}"
-LINK_BAD="mqvpn://${SERVER_ADDR}?key=${PSK_ENC}&pin=${PIN_B}"
 
 SERVER_PID=""
 CLIENT_PID=""
@@ -98,7 +78,33 @@ cleanup() {
         exit 1
     fi
 }
+
+WORK_DIR="$(mktemp -d)"
 trap cleanup EXIT
+
+PSK=$("$MQVPN" --genkey 2>/dev/null)
+# In a link, + / = in the key must be percent-encoded (+ is not a space).
+PSK_ENC=$(printf '%s' "$PSK" | sed 's/+/%2B/g; s/\//%2F/g; s/=/%3D/g')
+
+# Two self-signed EC P-256 certs with different keys; the pin is the SHA-256
+# of the SubjectPublicKeyInfo as base64url without padding.
+for n in a b; do
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
+        -keyout "${WORK_DIR}/$n.key" -out "${WORK_DIR}/$n.crt" \
+        -days 365 -nodes -subj "/CN=mqvpn-connlink-$n" 2>/dev/null
+done
+pin_of() {
+    openssl x509 -in "$1" -pubkey -noout | openssl pkey -pubin -outform der \
+        | openssl dgst -sha256 -binary | basenc --base64url | tr -d '='
+}
+PIN_A=$(pin_of "${WORK_DIR}/a.crt")
+PIN_B=$(pin_of "${WORK_DIR}/b.crt")
+if [ "${#PIN_A}" -ne 43 ] || [ "${#PIN_B}" -ne 43 ] || [ "$PIN_A" = "$PIN_B" ]; then
+    echo "FAIL: pin computation: A=${PIN_A} B=${PIN_B}"
+    exit 1
+fi
+LINK_HAND="mqvpn://${SERVER_ADDR}?key=${PSK_ENC}&pin=${PIN_A}"
+LINK_BAD="mqvpn://${SERVER_ADDR}?key=${PSK_ENC}&pin=${PIN_B}"
 
 ip netns del "$NS_SVR" 2>/dev/null || true
 ip netns del "$NS_CLI" 2>/dev/null || true
@@ -234,7 +240,7 @@ expect_connect() {
 expect_reject() {
     local name="$1"
     shift
-    local ok=1 n rc=0 i
+    local ok=1 n rc=0 i ping_res=failed
     start_client "$@"
     wait_for_log "${WORK_DIR}/client.log" "$TLS_MARK" "$WAIT_SEC" || true
     for i in $(seq 1 "$WAIT_SEC"); do
@@ -249,6 +255,7 @@ expect_reject() {
     wait "$CLIENT_PID" 2>/dev/null || rc=$?
     CLIENT_PID=""
     n=$(grep -c "$TLS_MARK" "${WORK_DIR}/client.log" || true)
+    n=${n:-0}
     if [ "$n" -lt 1 ]; then
         echo "  '${TLS_MARK}' not in client log (count=$n, exit code=$rc)"
         ok=0
@@ -259,10 +266,11 @@ expect_reject() {
     fi
     if ip netns exec "$NS_CLI" ping -c 3 -W 1 172.16.0.2 >/dev/null 2>&1; then
         echo "  ping through the tunnel SUCCEEDED but must fail"
+        ping_res=succeeded
         ok=0
     fi
     check_no_tun || ok=0
-    echo "  rejected: ping=failed tls_log_count=$n exit_code=$rc"
+    echo "  rejected: ping=${ping_res} tls_log_count=$n exit_code=$rc"
     verdict "$name" "$ok"
 }
 
@@ -287,6 +295,28 @@ Insecure = true
 ServerName = wrong.example
 Pin = ${PIN_B}
 CONF
+
+# The server's config, as --show-link reads it (the running server uses the
+# same values on its command line).
+cat > "${WORK_DIR}/server_a.conf" <<CONF
+[Interface]
+Listen = ${SERVER_ADDR}
+
+[TLS]
+Cert = ${WORK_DIR}/a.crt
+Key = ${WORK_DIR}/a.key
+
+[Auth]
+Key = ${PSK}
+CONF
+# Piped, so stdout is not a terminal and the output is the single link line.
+LINK_OK=$(ip netns exec "$NS_SVR" "$MQVPN" --show-link --config "${WORK_DIR}/server_a.conf" \
+    --host "${SERVER_ADDR%:*}")
+if [ "$LINK_OK" != "$LINK_HAND" ]; then
+    echo "FAIL: --show-link printed a link that differs from the hand-built one"
+    echo "  lines: $(printf '%s\n' "$LINK_OK" | wc -l) pin_in_link: $([[ $LINK_OK == *"pin=${PIN_A}" ]] && echo yes || echo no)"
+    exit 1
+fi
 
 echo ""
 echo "=== Case 1: link with the right pin ==="
@@ -324,6 +354,53 @@ expect_connect "Case 5b (--pin right beats file Pin)" --mode client --config "$C
     --server "$SERVER_ADDR" --auth-key "$PSK" --pin "$PIN_A"
 expect_reject "Case 5c (--pin wrong)" --mode client --server "$SERVER_ADDR" \
     --auth-key "$PSK" --pin "$PIN_B"
+expect_reject "Case 5d (wrong file Pin, no --pin)" --mode client --config "$CONF_PIN" \
+    --server "$SERVER_ADDR" --auth-key "$PSK"
+
+echo ""
+echo "=== Case 6: --show-link without --host, private address ==="
+printf '[Interface]\nListen = 0.0.0.0:4433\n\n[TLS]\nCert = %s\nKey = %s\n\n[Auth]\nKey = %s\n' \
+    "${WORK_DIR}/a.crt" "${WORK_DIR}/a.key" "$PSK" > "${WORK_DIR}/server_any.conf"
+ok=1
+rc=0
+ip netns exec "$NS_SVR" "$MQVPN" --show-link --config "${WORK_DIR}/server_any.conf" \
+    > "${WORK_DIR}/show6.out" 2> "${WORK_DIR}/show6.err" || rc=$?
+if [ "$rc" -ne 3 ]; then
+    echo "  exit code $rc, expected 3"
+    ok=0
+fi
+if [ -s "${WORK_DIR}/show6.out" ]; then
+    echo "  a link was printed"
+    ok=0
+fi
+if ! grep -q -- "--host" "${WORK_DIR}/show6.err"; then
+    echo "  stderr does not tell the user to pass --host: $(cat "${WORK_DIR}/show6.err")"
+    ok=0
+fi
+if grep -qF "$PSK" "${WORK_DIR}/show6.err"; then
+    echo "  stderr contains the auth key"
+    ok=0
+fi
+verdict "Case 6 (private address, exit code 3)" "$ok"
+
+echo ""
+echo "=== Case 7: --show-link on a pseudo-terminal ==="
+ok=1
+script -qec "ip netns exec $NS_SVR $MQVPN --show-link --config ${WORK_DIR}/server_a.conf --host ${SERVER_ADDR%:*}" \
+    /dev/null > "${WORK_DIR}/show7.out" || true
+if ! grep -q "mqvpn://${SERVER_ADDR}?key=" "${WORK_DIR}/show7.out"; then
+    echo "  no mqvpn:// line"
+    ok=0
+fi
+if ! grep -q "█\|▀\|▄" "${WORK_DIR}/show7.out"; then
+    echo "  no QR block characters"
+    ok=0
+fi
+if ! grep -q "contain the auth key" "${WORK_DIR}/show7.out"; then
+    echo "  no secret notice line"
+    ok=0
+fi
+verdict "Case 7 (terminal output)" "$ok"
 
 echo ""
 if [ "$FAILED" -ne 0 ]; then
