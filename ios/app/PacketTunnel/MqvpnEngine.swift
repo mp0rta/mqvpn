@@ -197,6 +197,20 @@ final class MqvpnEngine: NSObject {
         mqvpn_config_set_cert_verifier(cfg, mqvpnCertVerify, nil)
         if !server.authKey.isEmpty { mqvpn_config_set_auth_key(cfg, server.authKey) }
         if server.insecure { mqvpn_config_set_insecure(cfg, 1) }
+        // A pin the core rejects (or one that cannot be combined with insecure) must not
+        // silently become "no pin": fail the start. Never call the setter with "" (it clears).
+        var pinOK = true
+        switch server.pinUse {
+        case .none: break
+        case .refuse: pinOK = false
+        case .use(let pin): pinOK = mqvpn_config_set_server_pin(cfg, pin) == Int32(MQVPN_OK.rawValue)
+        }
+        if !pinOK {
+            mqvpn_config_free(cfg)
+            startFailed = true
+            onStartFailed?(Int32(MQVPN_ERR_INVALID_ARG.rawValue))
+            return
+        }
         // Add rules FIRST, enable ONLY if >=1 landed. Never hand the core
         // mode-ON-with-zero-rules (it reorders ALL UDP under a global default,
         // ignoring the profile).

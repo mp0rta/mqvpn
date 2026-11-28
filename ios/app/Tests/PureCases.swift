@@ -633,6 +633,42 @@ func runPureCases() -> Int {
         check(st.accept(replyEpoch: eb, isUp: true, snapshot: snap(boot: 2, seq: 4, ts: 22, samples: [])) == .drop, "ingest: pre-session reply dropped")
     }
 
+    func runServerPinCases() {
+        let PIN = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        let srv = ServerSettings(host: "203.0.113.5", port: 8443, serverName: "", authKey: "k", insecure: false, pin: PIN)
+        let dict = srv.toProviderConfiguration()
+        check(dict["serverPin"] as? String == PIN, "pin written")
+        check(dict.values.allSatisfy { ($0 as? String) != "k" }, "key not in providerConfiguration")
+        check(ServerSettings(providerConfiguration: dict, authKey: "k") == srv, "pin read back")
+        var old = dict; old.removeValue(forKey: "serverPin")            // saved before the pin existed
+        check(ServerSettings(providerConfiguration: old, authKey: "k")?.pin == "", "absent key = no pin")
+        var wrong = dict; wrong["serverPin"] = NSNumber(value: 1)
+        check(ServerSettings(providerConfiguration: wrong, authKey: "k") == nil, "wrong-typed pin is corrupt")
+        for damaged in [" ", " " + PIN, PIN + "\n"] {                    // never trimmed into "no pin" or a clean pin
+            var d = dict; d["serverPin"] = damaged
+            check(ServerSettings(providerConfiguration: d, authKey: "k")?.pin == damaged, "pin kept as stored")
+            check(ServerSettings(providerConfiguration: d, authKey: "k")?.pinUse == .use(damaged), "damaged pin goes to the setter, which rejects it")
+        }
+        check(srv.pinUse == .use(PIN), "pin alone is used")
+        check(ServerSettings(host: "h", port: 443, serverName: "", authKey: "k", insecure: false).pinUse == .none, "no pin")
+        check(ServerSettings(host: "h", port: 443, serverName: "", authKey: "k", insecure: true, pin: PIN).pinUse == .refuse, "pin + insecure refused")
+        check(ServerSettings(host: "h", port: 443, serverName: "", authKey: "k", insecure: false, pin: "\u{0}" + PIN).pinUse == .refuse, "NUL-led pin refused, not read as empty")
+    }
+    func runDraftServerCases() {
+        let PIN = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        let srv = ServerSettings(host: "203.0.113.5", port: 8443, serverName: "", authKey: "k", insecure: false, pin: PIN)
+        var d = AppDraft(); d.setServer(srv)
+        check(d.serverPin == PIN && d.authKey == "k" && d.insecure == false && d.tlsServerName == "", "setServer copies the server part")
+        check(d.serverSettings() == srv, "draft -> server keeps the pin")
+        var back = AppDraft()        // draft -> ServerSettings -> providerConfiguration -> ServerSettings -> draft
+        back.setServer(ServerSettings(providerConfiguration: d.serverSettings()!.toProviderConfiguration(), authKey: d.authKey)!)
+        check(back.serverPin == PIN, "pin survives the stored form")
+        var e = AppDraft(); e.addressText = "not a host!!"
+        check(e.serverSettings() == nil, "unparsable address")
+    }
+    runServerPinCases()
+    runDraftServerCases()
+
     return failures
 }
 

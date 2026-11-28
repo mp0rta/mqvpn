@@ -17,6 +17,7 @@ struct AppDraft: Equatable {
     var tlsServerName = ""
     var authKey = ""
     var insecure = false
+    var serverPin = ""
     var reorder = ReorderDraft()
     var hybrid = HybridSettings.disabled
     var split = SplitSettings(scheduler: nil, redundantEnabled: false,
@@ -36,6 +37,19 @@ struct AppDraft: Equatable {
 
     /// nil = not a valid host[:port].
     var server: (host: String, port: Int)? { ServerAddressField.parse(addressText) }
+
+    /// The server part of this draft, or nil while the address does not parse.
+    func serverSettings() -> ServerSettings? {
+        guard let a = server else { return nil }
+        return ServerSettings(host: a.host, port: a.port, serverName: tlsServerName,
+                              authKey: authKey, insecure: insecure, pin: serverPin)
+    }
+
+    /// Copies the server part of `s` into the draft (address text, TLS name, key, insecure, pin).
+    mutating func setServer(_ s: ServerSettings) {
+        addressText = ServerAddressField.format(host: s.host, port: s.port)
+        tlsServerName = s.serverName; authKey = s.authKey; insecure = s.insecure; serverPin = s.pin
+    }
 
     /// The reorder ports that take effect: valid, unique, capped at maxRules.
     var reorderPorts: [Int] {

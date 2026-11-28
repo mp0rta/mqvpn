@@ -10,6 +10,7 @@ PURE_SOURCES=(
     "$SHARED/ServerAddressField.swift"
     "$SHARED/ReorderSettings.swift"
     "$SHARED/HybridSettings.swift"
+    "$SHARED/ServerSettings.swift"
     "$SHARED/TunnelPolicies.swift"
     "$SHARED/ProviderMessage.swift"
     "$SHARED/SampleRing.swift"

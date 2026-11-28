@@ -113,10 +113,7 @@ final class TunnelController: ObservableObject {
 
     static func draft(from pc: [String: Any]?, server: ServerSettings?) -> AppDraft {
         var d = AppDraft()
-        if let s = server {
-            d.addressText = ServerAddressField.format(host: s.host, port: s.port)
-            d.tlsServerName = s.serverName; d.authKey = s.authKey; d.insecure = s.insecure
-        }
+        if let s = server { d.setServer(s) }
         let r = ReorderSettings(providerConfiguration: pc) ?? .disabled
         d.reorder = ReorderDraft(enabled: r.enabled, profile: r.profile,
                                  portsText: r.ports.map(String.init).joined(separator: ","))
@@ -209,7 +206,7 @@ final class TunnelController: ObservableObject {
         if let e = saveGuard(isEditable: isEditable, hasManager: manager != nil || state == .absent) {
             throw e
         }
-        guard let addr = d.server else { throw SaveError.notReady }
+        guard let server = d.serverSettings() else { throw SaveError.notReady }
         let creating = (manager == nil)
         let m: NETunnelProviderManager
         let proto: NETunnelProviderProtocol
@@ -229,8 +226,6 @@ final class TunnelController: ObservableObject {
             m.localizedDescription = "mqvpn"
             m.isEnabled = true
         }
-        let server = ServerSettings(host: addr.host, port: addr.port, serverName: d.tlsServerName,
-                                    authKey: d.authKey, insecure: d.insecure)
         // Every providerConfiguration section the draft owns; a new setting adds one entry.
         let sections: [ProviderConfigSection] = [
             server,
