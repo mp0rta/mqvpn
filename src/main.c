@@ -497,6 +497,13 @@ struct eff_settings {
     const char *log_level_name;
     const char *scheduler_name;
     const char *cc_name;
+    /* set by resolve_names() */
+    mqvpn_log_level_t log_level;
+    int scheduler; /* mqvpn_scheduler_t */
+    int cc;        /* mqvpn_cc_t */
+    int reinjection;
+    uint16_t redundant_ports[MQVPN_REDUNDANT_MAX_PORTS];
+    int n_redundant_ports;
 };
 
 /* Fills *eff from the command line and the config file. Returns -1 after
@@ -629,6 +636,130 @@ pick_mode(const struct cli_args *cli, const mqvpn_file_config_t *f,
     return 0;
 }
 
+#if !defined(__APPLE__)
+/* --show-link: print the link for this server's config and exit; the
+ * server is not started. Returns the exit code. */
+static int
+show_server_link(const struct cli_args *cli, const struct eff_settings *eff)
+{
+    const char *link_key = eff->auth_key;
+    if (cli->link_user) {
+        link_key = NULL;
+        for (int i = 0; i < eff->n_users; i++) {
+            /* no break: a repeated name keeps its last key, as the server does */
+            if (strcmp(eff->user_names[i], cli->link_user) == 0)
+                link_key = eff->user_keys[i];
+        }
+        if (!link_key) {
+            /* the name is not echoed: NAME:KEY typed here would leak the key */
+            fprintf(stderr, "error: --link-user: no user with that name\n");
+            return 1;
+        }
+    }
+    if (!link_key || link_key[0] == '\0') {
+        fprintf(stderr, "error: --show-link needs an auth key: set --auth-key or "
+                        "[Auth] Key, or pick a user with --link-user NAME\n");
+        return 1;
+    }
+    char bind_addr[256] = "0.0.0.0";
+    int bind_port = 443;
+    if (parse_host_port(eff->listen, bind_addr, sizeof(bind_addr), &bind_port, "listen") <
+        0) {
+        return 1;
+    }
+    return show_link_run(bind_addr, bind_port, eff->cert, link_key, cli->host_str,
+                         stdout);
+}
+#endif
+
+/* Turns the names in *eff into the library's values and sets the log level.
+ * Returns -1 after printing the error for a scheduler or congestion control
+ * this build cannot run, or (client) a bad RedundantPorts list. */
+static int
+resolve_names(const mqvpn_file_config_t *f, struct eff_settings *eff)
+{
+    /* Set log level */
+    eff->log_level = MQVPN_LOG_INFO;
+    if (strcmp(eff->log_level_name, "debug") == 0)
+        eff->log_level = MQVPN_LOG_DEBUG;
+    else if (strcmp(eff->log_level_name, "info") == 0)
+        eff->log_level = MQVPN_LOG_INFO;
+    else if (strcmp(eff->log_level_name, "warn") == 0)
+        eff->log_level = MQVPN_LOG_WARN;
+    else if (strcmp(eff->log_level_name, "error") == 0)
+        eff->log_level = MQVPN_LOG_ERROR;
+    mqvpn_log_set_level(eff->log_level);
+
+    /* Parse scheduler. Name lookup is the shared table (mqvpn_sched_names.h);
+     * the backup_fec build-flag gate stays here — it's a CLI-surface-only
+     * policy, not a table fact (mqvpn_config.c's JSON path accepts
+     * "backup_fec" unconditionally; see that file's parse_scheduler_name). */
+    int sched_lookup = mqvpn_sched_from_name(eff->scheduler_name);
+    if (sched_lookup < 0) {
+        fprintf(stderr, "error: --scheduler must be 'minrtt', 'wlb', 'wlb_udp_pin', "
+                        "'failover', or 'backup_fec'\n");
+        return -1;
+    }
+    eff->scheduler = sched_lookup;
+    if (eff->scheduler == MQVPN_SCHED_BACKUP_FEC) {
+#if !(defined(XQC_ENABLE_FEC) && defined(XQC_ENABLE_XOR))
+        fprintf(stderr, "error: --scheduler 'backup_fec' requires rebuild with "
+                        "-DXQC_ENABLE_FEC=ON -DXQC_ENABLE_XOR=ON in xquic\n");
+        return -1;
+#endif
+    }
+
+    /* Parse congestion control. Same shared-table + site-gate split. */
+    int cc_lookup = mqvpn_cc_from_name(eff->cc_name);
+    if (cc_lookup < 0) {
+        fprintf(stderr, "error: --cc must be 'bbr2', 'bbr', 'cubic', or 'none'\n");
+        return -1;
+    }
+    eff->cc = cc_lookup;
+    if (eff->cc == MQVPN_CC_NONE) {
+#ifndef XQC_ENABLE_UNLIMITED
+        fprintf(stderr, "error: --cc 'none' requires rebuild with "
+                        "-DXQC_ENABLE_UNLIMITED=ON in xquic\n");
+        return -1;
+#endif
+    }
+
+    /* Parse reinjection mode. No CLI flag (config file/JSON only — YAGNI).
+     * Name lookup is the shared table (mqvpn_sched_names.h). Unlike the
+     * scheduler/cc CLI gates above, an unrecognized value here is a WARN +
+     * fallback to "off", not a fatal error: mqvpn_config.c's JSON surface is
+     * the hard-error surface for this key (see that file's parse_reinj_name
+     * call site). */
+    int reinj_lookup = mqvpn_reinj_from_name(f->reinjection);
+    eff->reinjection = MQVPN_REINJ_OFF;
+    if (reinj_lookup < 0) {
+        fprintf(stderr,
+                "warning: [Multipath] Reinjection '%s' not recognized "
+                "(expected 'off', 'deadline', or 'idle'); using 'off'\n",
+                f->reinjection);
+    } else {
+        eff->reinjection = reinj_lookup;
+    }
+
+    /* Redundant mode: a bad RedundantPorts list is fatal only when the mode is
+     * on; it never degrades to "all UDP". */
+    if (f->redundant && strcmp(eff->mode, "client") == 0) {
+        eff->n_redundant_ports =
+            f->redundant_ports_err
+                ? -1
+                : mqvpn_redundant_parse_ports(f->redundant_ports, eff->redundant_ports,
+                                              MQVPN_REDUNDANT_MAX_PORTS);
+        if (eff->n_redundant_ports < 0) {
+            fprintf(stderr,
+                    "error: [Multipath] RedundantPorts '%s' is not a comma-separated "
+                    "list of up to 16 ports (1-65535)\n",
+                    f->redundant_ports);
+            return -1;
+        }
+    }
+    return 0;
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -679,120 +810,10 @@ main(int argc, char *argv[])
     if (pick_mode(&cli, &file_cfg, &eff) < 0) return 1;
 
 #if !defined(__APPLE__)
-    /* --show-link: print the link for this server's config and exit; the
-     * server is not started. */
-    if (cli.show_link) {
-        const char *link_key = eff.auth_key;
-        if (cli.link_user) {
-            link_key = NULL;
-            for (int i = 0; i < eff.n_users; i++) {
-                /* no break: a repeated name keeps its last key, as the server does */
-                if (strcmp(eff.user_names[i], cli.link_user) == 0)
-                    link_key = eff.user_keys[i];
-            }
-            if (!link_key) {
-                /* the name is not echoed: NAME:KEY typed here would leak the key */
-                fprintf(stderr, "error: --link-user: no user with that name\n");
-                return 1;
-            }
-        }
-        if (!link_key || link_key[0] == '\0') {
-            fprintf(stderr, "error: --show-link needs an auth key: set --auth-key or "
-                            "[Auth] Key, or pick a user with --link-user NAME\n");
-            return 1;
-        }
-        char bind_addr[256] = "0.0.0.0";
-        int bind_port = 443;
-        if (parse_host_port(eff.listen, bind_addr, sizeof(bind_addr), &bind_port,
-                            "listen") < 0) {
-            return 1;
-        }
-        return show_link_run(bind_addr, bind_port, eff.cert, link_key, cli.host_str,
-                             stdout);
-    }
+    if (cli.show_link) return show_server_link(&cli, &eff);
 #endif
 
-    /* Set log level */
-    mqvpn_log_level_t log_level = MQVPN_LOG_INFO;
-    if (strcmp(eff.log_level_name, "debug") == 0)
-        log_level = MQVPN_LOG_DEBUG;
-    else if (strcmp(eff.log_level_name, "info") == 0)
-        log_level = MQVPN_LOG_INFO;
-    else if (strcmp(eff.log_level_name, "warn") == 0)
-        log_level = MQVPN_LOG_WARN;
-    else if (strcmp(eff.log_level_name, "error") == 0)
-        log_level = MQVPN_LOG_ERROR;
-    mqvpn_log_set_level(log_level);
-
-    /* Parse scheduler. Name lookup is the shared table (mqvpn_sched_names.h);
-     * the backup_fec build-flag gate stays here — it's a CLI-surface-only
-     * policy, not a table fact (mqvpn_config.c's JSON path accepts
-     * "backup_fec" unconditionally; see that file's parse_scheduler_name). */
-    int sched_lookup = mqvpn_sched_from_name(eff.scheduler_name);
-    if (sched_lookup < 0) {
-        fprintf(stderr, "error: --scheduler must be 'minrtt', 'wlb', 'wlb_udp_pin', "
-                        "'failover', or 'backup_fec'\n");
-        return 1;
-    }
-    int scheduler = sched_lookup;
-    if (scheduler == MQVPN_SCHED_BACKUP_FEC) {
-#if !(defined(XQC_ENABLE_FEC) && defined(XQC_ENABLE_XOR))
-        fprintf(stderr, "error: --scheduler 'backup_fec' requires rebuild with "
-                        "-DXQC_ENABLE_FEC=ON -DXQC_ENABLE_XOR=ON in xquic\n");
-        return 1;
-#endif
-    }
-
-    /* Parse congestion control. Same shared-table + site-gate split. */
-    int cc_lookup = mqvpn_cc_from_name(eff.cc_name);
-    if (cc_lookup < 0) {
-        fprintf(stderr, "error: --cc must be 'bbr2', 'bbr', 'cubic', or 'none'\n");
-        return 1;
-    }
-    int cc = cc_lookup;
-    if (cc == MQVPN_CC_NONE) {
-#ifndef XQC_ENABLE_UNLIMITED
-        fprintf(stderr, "error: --cc 'none' requires rebuild with "
-                        "-DXQC_ENABLE_UNLIMITED=ON in xquic\n");
-        return 1;
-#endif
-    }
-
-    /* Parse reinjection mode. No CLI flag (config file/JSON only — YAGNI).
-     * Name lookup is the shared table (mqvpn_sched_names.h). Unlike the
-     * scheduler/cc CLI gates above, an unrecognized value here is a WARN +
-     * fallback to "off", not a fatal error: mqvpn_config.c's JSON surface is
-     * the hard-error surface for this key (see that file's parse_reinj_name
-     * call site). */
-    int reinj_lookup = mqvpn_reinj_from_name(file_cfg.reinjection);
-    int reinjection = MQVPN_REINJ_OFF;
-    if (reinj_lookup < 0) {
-        fprintf(stderr,
-                "warning: [Multipath] Reinjection '%s' not recognized "
-                "(expected 'off', 'deadline', or 'idle'); using 'off'\n",
-                file_cfg.reinjection);
-    } else {
-        reinjection = reinj_lookup;
-    }
-
-    /* Redundant mode: a bad RedundantPorts list is fatal only when the mode is
-     * on; it never degrades to "all UDP". */
-    uint16_t redundant_ports[MQVPN_REDUNDANT_MAX_PORTS] = {0};
-    int n_redundant_ports = 0;
-    if (file_cfg.redundant && strcmp(eff.mode, "client") == 0) {
-        n_redundant_ports =
-            file_cfg.redundant_ports_err
-                ? -1
-                : mqvpn_redundant_parse_ports(file_cfg.redundant_ports, redundant_ports,
-                                              MQVPN_REDUNDANT_MAX_PORTS);
-        if (n_redundant_ports < 0) {
-            fprintf(stderr,
-                    "error: [Multipath] RedundantPorts '%s' is not a comma-separated "
-                    "list of up to 16 ports (1-65535)\n",
-                    file_cfg.redundant_ports);
-            return 1;
-        }
-    }
+    if (resolve_names(&file_cfg, &eff) < 0) return 1;
 
     if (strcmp(eff.mode, "client") == 0) {
         char host[256] = "";
@@ -826,9 +847,9 @@ main(int argc, char *argv[])
             .tun_name = eff.tun_name,
             .insecure = eff.insecure,
             .server_pin = eff.server_pin,
-            .log_level = log_level,
+            .log_level = eff.log_level,
             .n_paths = eff.n_paths,
-            .scheduler = scheduler,
+            .scheduler = eff.scheduler,
             .request_server_scheduler = eff.request_server_sched,
             .auth_key = eff.auth_key,
             .n_dns = eff.n_dns,
@@ -842,13 +863,13 @@ main(int argc, char *argv[])
             .tun_mtu = eff.tun_mtu,
             .path_mtu = eff.path_mtu,
             .pmtud = eff.pmtud,
-            .cc = cc,
-            .reinjection = reinjection,
+            .cc = eff.cc,
+            .reinjection = eff.reinjection,
             .reinj_srtt_factor_pct = file_cfg.reinjection_srtt_factor_pct,
             .reinj_hard_deadline_ms = file_cfg.reinjection_hard_deadline_ms,
             .reinj_deadline_lower_bound_ms = file_cfg.reinjection_deadline_lower_bound_ms,
             .redundant = file_cfg.redundant,
-            .n_redundant_ports = n_redundant_ports,
+            .n_redundant_ports = eff.n_redundant_ports,
             /* INI [Reorder]/[ReorderRule]; always valid (mqvpn_config_defaults
              * seeds mode OFF even with no [Reorder] section). No CLI flags in v1. */
             .reorder = file_cfg.reorder,
@@ -865,13 +886,13 @@ main(int argc, char *argv[])
             .tun_offload = file_cfg.tun_offload,
             .tun_gro = file_cfg.tun_gro,
         };
-        memcpy(cfg.redundant_ports, redundant_ports,
-               (size_t)n_redundant_ports * sizeof(redundant_ports[0]));
+        memcpy(cfg.redundant_ports, eff.redundant_ports,
+               (size_t)eff.n_redundant_ports * sizeof(eff.redundant_ports[0]));
         /* Backup paths: with no path marked, every path but the first is
          * one under the schedulers that use them, so a path keeps its role
          * when it is dropped and added again. */
-        int sched_backup =
-            scheduler == MQVPN_SCHED_FAILOVER || scheduler == MQVPN_SCHED_BACKUP_FEC;
+        int sched_backup = eff.scheduler == MQVPN_SCHED_FAILOVER ||
+                           eff.scheduler == MQVPN_SCHED_BACKUP_FEC;
         int n_backup = 0;
         for (int i = 0; i < eff.n_paths; i++)
             n_backup += eff.path_backup[i];
@@ -879,7 +900,7 @@ main(int argc, char *argv[])
             fprintf(stderr,
                     "warning: backup paths have no effect with --scheduler %s; "
                     "they are used like any other path\n",
-                    mqvpn_sched_to_name((mqvpn_scheduler_t)scheduler));
+                    mqvpn_sched_to_name((mqvpn_scheduler_t)eff.scheduler));
         if (n_backup && n_backup == eff.n_paths)
             fprintf(stderr, "warning: every path is a backup path; they are used "
                             "together\n");
@@ -922,8 +943,8 @@ main(int argc, char *argv[])
             .tun_name = eff.tun_name,
             .cert_file = eff.cert,
             .key_file = eff.key,
-            .log_level = log_level,
-            .scheduler = scheduler,
+            .log_level = eff.log_level,
+            .scheduler = eff.scheduler,
             .allow_client_scheduler = eff.allow_client_sched,
             .auth_key = eff.auth_key,
             .n_users = eff.n_users,
@@ -936,8 +957,8 @@ main(int argc, char *argv[])
             .tun_mtu = eff.tun_mtu,
             .path_mtu = eff.path_mtu,
             .pmtud = eff.pmtud,
-            .cc = cc,
-            .reinjection = reinjection,
+            .cc = eff.cc,
+            .reinjection = eff.reinjection,
             .reinj_srtt_factor_pct = file_cfg.reinjection_srtt_factor_pct,
             .reinj_hard_deadline_ms = file_cfg.reinjection_hard_deadline_ms,
             .reinj_deadline_lower_bound_ms = file_cfg.reinjection_deadline_lower_bound_ms,
