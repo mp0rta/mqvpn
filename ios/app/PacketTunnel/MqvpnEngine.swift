@@ -206,6 +206,7 @@ final class MqvpnEngine: NSObject {
         case .use(let pin): pinOK = mqvpn_config_set_server_pin(cfg, pin) == Int32(MQVPN_OK.rawValue)
         }
         if !pinOK {
+            log.error("[engine] server pin refused")
             mqvpn_config_free(cfg)
             startFailed = true
             onStartFailed?(Int32(MQVPN_ERR_INVALID_ARG.rawValue))

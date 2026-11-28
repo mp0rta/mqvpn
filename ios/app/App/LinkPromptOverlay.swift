@@ -85,7 +85,7 @@ struct LinkPromptCard: View {
 }
 
 extension View {
-    func linkPromptHost(_ controller: TunnelController) -> some View {
+    @MainActor func linkPromptHost(_ controller: TunnelController) -> some View {
         modifier(LinkPromptHost(controller: controller))
     }
 }
