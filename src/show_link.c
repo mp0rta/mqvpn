@@ -66,7 +66,9 @@ sl_console_begin(sl_console_t *c)
     c->h = GetStdHandle(STD_OUTPUT_HANDLE);
     if (c->h == INVALID_HANDLE_VALUE || c->h == NULL) return 0;
     if (!GetConsoleMode(c->h, &c->mode)) return 0;
-    if (!SetConsoleMode(c->h, c->mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING)) return 0;
+    if (!SetConsoleMode(c->h, c->mode | ENABLE_PROCESSED_OUTPUT |
+                                  ENABLE_VIRTUAL_TERMINAL_PROCESSING))
+        return 0;
     c->cp = GetConsoleOutputCP();
     if (!SetConsoleOutputCP(CP_UTF8)) {
         SetConsoleMode(c->h, c->mode);
@@ -409,6 +411,9 @@ show_link_run(const char *listen_host, int listen_port, const char *cert_path,
         fprintf(out, "This link and QR code contain the auth key: treat them like a "
                      "password.\n");
     }
-    fflush(out);
+    if (fflush(out) != 0 || ferror(out)) {
+        fprintf(stderr, "error: cannot write the link\n");
+        return 1;
+    }
     return 0;
 }

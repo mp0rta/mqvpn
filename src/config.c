@@ -840,7 +840,9 @@ cfg_key_apply_json(mqvpn_file_config_t *cfg, yyjson_val *root, yyjson_val *ro,
             break;
         case CFGK_PIN: {
             uint8_t raw[MQVPN_PIN_LEN];
-            if (!yyjson_is_str(v) || mqvpn_pin_decode(yyjson_get_str(v), raw) < 0) {
+            /* the length check also refuses an embedded NUL */
+            if (!yyjson_is_str(v) || yyjson_get_len(v) != MQVPN_PIN_STR_LEN ||
+                mqvpn_pin_decode(yyjson_get_str(v), raw) < 0) {
                 LOG_ERR("JSON: invalid %s%s; expected 43 base64url characters", scope,
                         d->json_key);
                 bad = 1;

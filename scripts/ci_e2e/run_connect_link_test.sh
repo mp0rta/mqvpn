@@ -387,7 +387,14 @@ echo ""
 echo "=== Case 7: --show-link on a pseudo-terminal ==="
 ok=1
 script -qec "ip netns exec $NS_SVR $MQVPN --show-link --config ${WORK_DIR}/server_a.conf --host ${SERVER_ADDR%:*}" \
-    /dev/null > "${WORK_DIR}/show7.out" || true
+    /dev/null > "${WORK_DIR}/show7.out" || {
+    echo "  --show-link exited with a non-zero status"
+    ok=0
+}
+if grep -qE "$_SANITIZER_RE" "${WORK_DIR}/show7.out"; then
+    echo "  sanitizer report in the --show-link output"
+    ok=0
+fi
 if ! grep -q "mqvpn://${SERVER_ADDR}?key=" "${WORK_DIR}/show7.out"; then
     echo "  no mqvpn:// line"
     ok=0

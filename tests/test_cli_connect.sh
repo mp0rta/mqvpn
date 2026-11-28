@@ -54,6 +54,8 @@ printf '[Server]\nAddress=h:443\nPin=abc\n' >"$tmp/pin.ini"
 expect_error 'invalid [Server] Pin' --config "$tmp/pin.ini"
 printf '{"server":"h:443","pin":123}' >"$tmp/pin.json"
 expect_error 'invalid pin' --config "$tmp/pin.json"
+printf '{"server":"h:443","pin":"%s\\u0000x"}' "$PIN" >"$tmp/pin_nul.json"
+expect_error 'invalid pin' --config "$tmp/pin_nul.json"
 # --host is only for --show-link; --show-link is a server command.
 expect_error 'error: --host requires --show-link' --host 192.0.2.7
 expect_error 'error: --show-link cannot be used with --connect' --show-link --connect "$LINK"
@@ -82,4 +84,10 @@ expect_error "$PIN_INSECURE" --mode client --server h:443 --auth-key k --pin "$P
 expect_error "$PIN_INSECURE" --config "$tmp/both.ini"
 expect_error "$PIN_INSECURE" --config "$tmp/insecure.ini" --pin "$PIN"
 expect_error "$PIN_INSECURE" --config "$tmp/pin_only.ini" --insecure
+# A failed write is not a success.
+if [ -e /dev/full ] && "$MQVPN" --show-link --host 192.0.2.7 --cert "$CERT" \
+    --auth-key GLOBALKEY >/dev/full 2>"$tmp/out"; then
+    echo "FAIL: --show-link reported success on a write error" >&2
+    exit 1
+fi
 echo 'PASS: --connect and --pin diagnostics'

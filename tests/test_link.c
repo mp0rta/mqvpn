@@ -113,6 +113,9 @@ main(void)
     bad("mqvpn://h?key=k&pin=");
     /* look-alike parameter names are rejected, not ignored */
     bad("mqvpn://h?key=k&PIN=" PIN);
+    bad("mqvpn://h?key=k&pin =" PIN);
+    bad("mqvpn://h?key=k&pin\t=" PIN);
+    bad("mqvpn://h?key=k& pin=" PIN);
     bad("mqvpn://h?KEY=k");
     bad("mqvpn://h?Key=k&key=k");
     bad("mqvpn://h?key=k&%70in=" PIN);
