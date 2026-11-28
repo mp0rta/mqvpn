@@ -396,6 +396,16 @@ show_link_run(const char *listen_host, int listen_port, const char *cert_path,
             fflush(out);
             sl_console_end(&con);
         }
+        /* A link with a quote would break the shell line: skip the command then. */
+        if (!strchr(link, '\'') && !strchr(link, '"')) {
+#ifdef _WIN32 /* cmd.exe does not treat single quotes as quotes */
+            fprintf(out, "\n  Connect a client with:\n    mqvpn --connect \"%s\"\n\n",
+                    link);
+#else
+            fprintf(out, "\n  Connect a client with:\n    sudo mqvpn --connect '%s'\n\n",
+                    link);
+#endif
+        }
         fprintf(out, "This link and QR code contain the auth key: treat them like a "
                      "password.\n");
     }

@@ -238,7 +238,7 @@ After installing the server and client (see [Installation](#installation)), show
 sudo mqvpn-server-info
 ```
 
-It prints the link and a QR code of it (the QR code is drawn only when the command runs in a terminal; when its output is piped or saved to a file, only the link is printed). The link holds the server address, the auth key and the pin. Then connect on the client (keep the link in single quotes; in the Windows Command Prompt, use double quotes instead):
+It prints the link and a QR code of it (the QR code is drawn only when the command runs in a terminal; when its output is piped or saved to a file, only the link is printed) and, in a terminal, the command to run on the client. The link holds the server address, the auth key and the pin. Then connect on the client (keep the link in single quotes; in the Windows Command Prompt, use double quotes instead):
 
 ```bash
 # Client (single path)

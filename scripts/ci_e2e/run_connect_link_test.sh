@@ -400,6 +400,14 @@ if ! grep -q "contain the auth key" "${WORK_DIR}/show7.out"; then
     echo "  no secret notice line"
     ok=0
 fi
+# the client command repeats the link of the first line (the pty adds CRs)
+tr -d '\r' < "${WORK_DIR}/show7.out" > "${WORK_DIR}/show7.clean"
+link7=$(grep -m1 '^mqvpn://' "${WORK_DIR}/show7.clean" || true)
+if [ -z "$link7" ] || ! grep -qxF "    sudo mqvpn --connect '${link7}'" "${WORK_DIR}/show7.clean"; then
+    echo "  no client command line; link line was: '${link7}'"
+    grep -n 'mqvpn --connect' "${WORK_DIR}/show7.clean" || true
+    ok=0
+fi
 verdict "Case 7 (terminal output)" "$ok"
 
 echo ""
