@@ -760,6 +760,210 @@ resolve_names(const mqvpn_file_config_t *f, struct eff_settings *eff)
     return 0;
 }
 
+/* The cfg the client platform runs: the merged settings and the keys only the
+ * config file sets, with the server address already parsed. Warns about
+ * backup paths that will not act as backups. */
+static void
+build_client_cfg(const mqvpn_file_config_t *f, const struct eff_settings *eff,
+                 const char *host, int port, mqvpn_client_cfg_t *cfg)
+{
+    *cfg = (mqvpn_client_cfg_t){
+        .server_addr = host,
+        .server_port = port,
+        .tls_server_name = eff->tls_name,
+        .tun_name = eff->tun_name,
+        .insecure = eff->insecure,
+        .server_pin = eff->server_pin,
+        .log_level = eff->log_level,
+        .n_paths = eff->n_paths,
+        .scheduler = eff->scheduler,
+        .request_server_scheduler = eff->request_server_sched,
+        .auth_key = eff->auth_key,
+        .n_dns = eff->n_dns,
+        .reconnect = eff->reconnect,
+        .reconnect_interval = f->reconnect_interval,
+        .kill_switch = eff->kill_switch,
+        .manage_routes = eff->manage_routes,
+        .init_max_path_id = eff->init_max_path_id,
+        .bbr2_fast_convergence = f->bbr2_fast_convergence,
+        .bbr2_rttvar_compensation = f->bbr2_rttvar_compensation,
+        .tun_mtu = eff->tun_mtu,
+        .path_mtu = eff->path_mtu,
+        .pmtud = eff->pmtud,
+        .cc = eff->cc,
+        .reinjection = eff->reinjection,
+        .reinj_srtt_factor_pct = f->reinjection_srtt_factor_pct,
+        .reinj_hard_deadline_ms = f->reinjection_hard_deadline_ms,
+        .reinj_deadline_lower_bound_ms = f->reinjection_deadline_lower_bound_ms,
+        .redundant = f->redundant,
+        .n_redundant_ports = eff->n_redundant_ports,
+        /* INI [Reorder]/[ReorderRule]; always valid (mqvpn_config_defaults
+         * seeds mode OFF even with no [Reorder] section). No CLI flags in v1. */
+        .reorder = f->reorder,
+        /* INI [Hybrid]; always valid (mqvpn_config_defaults seeds the
+         * disabled defaults even with no [Hybrid] section). */
+        .hybrid = f->hybrid,
+        /* [Advanced]; 0 = off. Client-only (server path never reads it). */
+        .recv_rate_limit = f->recv_rate_limit,
+        /* [Advanced] UdpGso; default 1. Applies to client and server. */
+        .udp_gso = f->udp_gso,
+        /* [Advanced] UdpGro; default 1. Applies to client and server. */
+        .udp_gro = f->udp_gro,
+        /* [Advanced] TunOffload / TunGro; default 1. Linux only. */
+        .tun_offload = f->tun_offload,
+        .tun_gro = f->tun_gro,
+    };
+    memcpy(cfg->redundant_ports, eff->redundant_ports,
+           (size_t)eff->n_redundant_ports * sizeof(eff->redundant_ports[0]));
+    /* Backup paths: with no path marked, every path but the first is
+     * one under the schedulers that use them, so a path keeps its role
+     * when it is dropped and added again. */
+    int sched_backup = eff->scheduler == MQVPN_SCHED_FAILOVER ||
+                       eff->scheduler == MQVPN_SCHED_BACKUP_FEC;
+    int n_backup = 0;
+    for (int i = 0; i < eff->n_paths; i++)
+        n_backup += eff->path_backup[i];
+    if (n_backup && !sched_backup)
+        fprintf(stderr,
+                "warning: backup paths have no effect with --scheduler %s; "
+                "they are used like any other path\n",
+                mqvpn_sched_to_name((mqvpn_scheduler_t)eff->scheduler));
+    if (n_backup && n_backup == eff->n_paths)
+        fprintf(stderr, "warning: every path is a backup path; they are used "
+                        "together\n");
+    for (int i = 0; i < eff->n_paths; i++) {
+        cfg->path_ifaces[i] = eff->path_ifaces[i];
+        cfg->path_backup[i] = sched_backup && (n_backup ? eff->path_backup[i] : i > 0);
+    }
+    for (int i = 0; i < eff->n_dns; i++) {
+        cfg->dns_servers[i] = eff->dns_servers[i];
+    }
+}
+
+/* Checks the client settings and runs the client. Returns the exit code. */
+static int
+run_client(const struct cli_args *cli, const mqvpn_file_config_t *f,
+           const struct eff_settings *eff)
+{
+    char host[256] = "";
+    int port = 0;
+    if (!cli->connect_str) { /* the link supplies the address itself */
+        if (!eff->server || eff->server[0] == '\0') {
+            fprintf(stderr, "error: --server is required for client mode\n");
+            return 1;
+        }
+        if (parse_host_port(eff->server, host, sizeof(host), &port, "server") < 0) {
+            return 1;
+        }
+    }
+
+    /* The library lets insecure win over the pin; refuse the combination so a
+     * pinned config is never silently unchecked. A link forces insecure off. */
+    if (!cli->connect_str && eff->insecure && eff->server_pin) {
+        fprintf(stderr, "error: a server pin cannot be used with insecure mode: "
+                        "remove --insecure / Insecure, or remove the pin\n");
+        return 1;
+    }
+
+    if (eff->insecure && !cli->connect_str) {
+        LOG_WRN("--insecure: accepting untrusted certificates");
+    }
+
+    mqvpn_client_cfg_t cfg;
+    build_client_cfg(f, eff, host, port, &cfg);
+    if (cli->connect_str) cli_connect_apply(&cfg, &cli->link, cli->tls_server_name);
+#ifdef _WIN32
+    return win_platform_run_client(&cfg);
+#elif defined(__APPLE__)
+    return darwin_platform_run_client(&cfg);
+#else
+    return linux_platform_run_client(&cfg);
+#endif
+}
+
+/* The cfg the server platform runs: the merged settings and the keys only
+ * the config file sets, with the listen address already parsed. */
+static void
+build_server_cfg(const mqvpn_file_config_t *f, const struct eff_settings *eff,
+                 const char *bind_addr, int bind_port, mqvpn_server_cfg_t *cfg)
+{
+    *cfg = (mqvpn_server_cfg_t){
+        .listen_addr = bind_addr,
+        .listen_port = bind_port,
+        .subnet = eff->subnet,
+        .subnet6 = eff->subnet6,
+        .tun_name = eff->tun_name,
+        .cert_file = eff->cert,
+        .key_file = eff->key,
+        .log_level = eff->log_level,
+        .scheduler = eff->scheduler,
+        .allow_client_scheduler = eff->allow_client_sched,
+        .auth_key = eff->auth_key,
+        .n_users = eff->n_users,
+        .max_clients = eff->max_clients,
+        .control_addr = eff->control_addr,
+        .control_port = eff->control_port,
+        .init_max_path_id = eff->init_max_path_id,
+        .bbr2_fast_convergence = f->bbr2_fast_convergence,
+        .bbr2_rttvar_compensation = f->bbr2_rttvar_compensation,
+        .tun_mtu = eff->tun_mtu,
+        .path_mtu = eff->path_mtu,
+        .pmtud = eff->pmtud,
+        .cc = eff->cc,
+        .reinjection = eff->reinjection,
+        .reinj_srtt_factor_pct = f->reinjection_srtt_factor_pct,
+        .reinj_hard_deadline_ms = f->reinjection_hard_deadline_ms,
+        .reinj_deadline_lower_bound_ms = f->reinjection_deadline_lower_bound_ms,
+        /* INI [Reorder]/[ReorderRule]; always valid (mqvpn_config_defaults
+         * seeds mode OFF even with no [Reorder] section). No CLI flags in v1. */
+        .reorder = f->reorder,
+        /* INI [Hybrid]; always valid (mqvpn_config_defaults seeds the
+         * disabled defaults even with no [Hybrid] section). */
+        .hybrid = f->hybrid,
+        /* [Advanced] UdpGso; default 1. Applies to client and server. */
+        .udp_gso = f->udp_gso,
+        /* [Advanced] UdpGro; default 1. Applies to client and server. */
+        .udp_gro = f->udp_gro,
+        /* [Advanced] TunOffload / TunGro; default 1. Linux only. */
+        .tun_offload = f->tun_offload,
+        .tun_gro = f->tun_gro,
+    };
+    for (int i = 0; i < eff->n_users; i++) {
+        cfg->user_names[i] = eff->user_names[i];
+        cfg->user_keys[i] = eff->user_keys[i];
+        cfg->user_ips[i] = eff->user_ips[i];
+    }
+}
+
+/* Checks the server settings and runs the server. Returns the exit code. */
+static int
+run_server(const mqvpn_file_config_t *f, const struct eff_settings *eff)
+{
+    if ((!eff->auth_key || eff->auth_key[0] == '\0') && eff->n_users == 0) {
+        fprintf(stderr, "error: auth is required for server mode (--auth-key or --user)\n"
+                        "       generate one with: mqvpn --genkey\n");
+        return 1;
+    }
+
+    char bind_addr[256] = "0.0.0.0";
+    int bind_port = 443;
+    if (parse_host_port(eff->listen, bind_addr, sizeof(bind_addr), &bind_port, "listen") <
+        0) {
+        return 1;
+    }
+
+    mqvpn_server_cfg_t cfg;
+    build_server_cfg(f, eff, bind_addr, bind_port, &cfg);
+#ifdef _WIN32
+    return win_platform_run_server(&cfg);
+#elif defined(__APPLE__)
+    fprintf(stderr, "error: server mode is not supported on macOS yet\n");
+    return 1;
+#else
+    return linux_platform_run_server(&cfg);
+#endif
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -815,183 +1019,8 @@ main(int argc, char *argv[])
 
     if (resolve_names(&file_cfg, &eff) < 0) return 1;
 
-    if (strcmp(eff.mode, "client") == 0) {
-        char host[256] = "";
-        int port = 0;
-        if (!cli.connect_str) { /* the link supplies the address itself */
-            if (!eff.server || eff.server[0] == '\0') {
-                fprintf(stderr, "error: --server is required for client mode\n");
-                return 1;
-            }
-            if (parse_host_port(eff.server, host, sizeof(host), &port, "server") < 0) {
-                return 1;
-            }
-        }
-
-        /* The library lets insecure win over the pin; refuse the combination so a
-         * pinned config is never silently unchecked. A link forces insecure off. */
-        if (!cli.connect_str && eff.insecure && eff.server_pin) {
-            fprintf(stderr, "error: a server pin cannot be used with insecure mode: "
-                            "remove --insecure / Insecure, or remove the pin\n");
-            return 1;
-        }
-
-        if (eff.insecure && !cli.connect_str) {
-            LOG_WRN("--insecure: accepting untrusted certificates");
-        }
-
-        mqvpn_client_cfg_t cfg = {
-            .server_addr = host,
-            .server_port = port,
-            .tls_server_name = eff.tls_name,
-            .tun_name = eff.tun_name,
-            .insecure = eff.insecure,
-            .server_pin = eff.server_pin,
-            .log_level = eff.log_level,
-            .n_paths = eff.n_paths,
-            .scheduler = eff.scheduler,
-            .request_server_scheduler = eff.request_server_sched,
-            .auth_key = eff.auth_key,
-            .n_dns = eff.n_dns,
-            .reconnect = eff.reconnect,
-            .reconnect_interval = file_cfg.reconnect_interval,
-            .kill_switch = eff.kill_switch,
-            .manage_routes = eff.manage_routes,
-            .init_max_path_id = eff.init_max_path_id,
-            .bbr2_fast_convergence = file_cfg.bbr2_fast_convergence,
-            .bbr2_rttvar_compensation = file_cfg.bbr2_rttvar_compensation,
-            .tun_mtu = eff.tun_mtu,
-            .path_mtu = eff.path_mtu,
-            .pmtud = eff.pmtud,
-            .cc = eff.cc,
-            .reinjection = eff.reinjection,
-            .reinj_srtt_factor_pct = file_cfg.reinjection_srtt_factor_pct,
-            .reinj_hard_deadline_ms = file_cfg.reinjection_hard_deadline_ms,
-            .reinj_deadline_lower_bound_ms = file_cfg.reinjection_deadline_lower_bound_ms,
-            .redundant = file_cfg.redundant,
-            .n_redundant_ports = eff.n_redundant_ports,
-            /* INI [Reorder]/[ReorderRule]; always valid (mqvpn_config_defaults
-             * seeds mode OFF even with no [Reorder] section). No CLI flags in v1. */
-            .reorder = file_cfg.reorder,
-            /* INI [Hybrid]; always valid (mqvpn_config_defaults seeds the
-             * disabled defaults even with no [Hybrid] section). */
-            .hybrid = file_cfg.hybrid,
-            /* [Advanced]; 0 = off. Client-only (server path never reads it). */
-            .recv_rate_limit = file_cfg.recv_rate_limit,
-            /* [Advanced] UdpGso; default 1. Applies to client and server. */
-            .udp_gso = file_cfg.udp_gso,
-            /* [Advanced] UdpGro; default 1. Applies to client and server. */
-            .udp_gro = file_cfg.udp_gro,
-            /* [Advanced] TunOffload / TunGro; default 1. Linux only. */
-            .tun_offload = file_cfg.tun_offload,
-            .tun_gro = file_cfg.tun_gro,
-        };
-        memcpy(cfg.redundant_ports, eff.redundant_ports,
-               (size_t)eff.n_redundant_ports * sizeof(eff.redundant_ports[0]));
-        /* Backup paths: with no path marked, every path but the first is
-         * one under the schedulers that use them, so a path keeps its role
-         * when it is dropped and added again. */
-        int sched_backup = eff.scheduler == MQVPN_SCHED_FAILOVER ||
-                           eff.scheduler == MQVPN_SCHED_BACKUP_FEC;
-        int n_backup = 0;
-        for (int i = 0; i < eff.n_paths; i++)
-            n_backup += eff.path_backup[i];
-        if (n_backup && !sched_backup)
-            fprintf(stderr,
-                    "warning: backup paths have no effect with --scheduler %s; "
-                    "they are used like any other path\n",
-                    mqvpn_sched_to_name((mqvpn_scheduler_t)eff.scheduler));
-        if (n_backup && n_backup == eff.n_paths)
-            fprintf(stderr, "warning: every path is a backup path; they are used "
-                            "together\n");
-        for (int i = 0; i < eff.n_paths; i++) {
-            cfg.path_ifaces[i] = eff.path_ifaces[i];
-            cfg.path_backup[i] = sched_backup && (n_backup ? eff.path_backup[i] : i > 0);
-        }
-        for (int i = 0; i < eff.n_dns; i++) {
-            cfg.dns_servers[i] = eff.dns_servers[i];
-        }
-        if (cli.connect_str) cli_connect_apply(&cfg, &cli.link, cli.tls_server_name);
-#ifdef _WIN32
-        return win_platform_run_client(&cfg);
-#elif defined(__APPLE__)
-        return darwin_platform_run_client(&cfg);
-#else
-        return linux_platform_run_client(&cfg);
-#endif
-
-    } else if (strcmp(eff.mode, "server") == 0) {
-        if ((!eff.auth_key || eff.auth_key[0] == '\0') && eff.n_users == 0) {
-            fprintf(stderr,
-                    "error: auth is required for server mode (--auth-key or --user)\n"
-                    "       generate one with: mqvpn --genkey\n");
-            return 1;
-        }
-
-        char bind_addr[256] = "0.0.0.0";
-        int bind_port = 443;
-        if (parse_host_port(eff.listen, bind_addr, sizeof(bind_addr), &bind_port,
-                            "listen") < 0) {
-            return 1;
-        }
-
-        mqvpn_server_cfg_t cfg = {
-            .listen_addr = bind_addr,
-            .listen_port = bind_port,
-            .subnet = eff.subnet,
-            .subnet6 = eff.subnet6,
-            .tun_name = eff.tun_name,
-            .cert_file = eff.cert,
-            .key_file = eff.key,
-            .log_level = eff.log_level,
-            .scheduler = eff.scheduler,
-            .allow_client_scheduler = eff.allow_client_sched,
-            .auth_key = eff.auth_key,
-            .n_users = eff.n_users,
-            .max_clients = eff.max_clients,
-            .control_addr = eff.control_addr,
-            .control_port = eff.control_port,
-            .init_max_path_id = eff.init_max_path_id,
-            .bbr2_fast_convergence = file_cfg.bbr2_fast_convergence,
-            .bbr2_rttvar_compensation = file_cfg.bbr2_rttvar_compensation,
-            .tun_mtu = eff.tun_mtu,
-            .path_mtu = eff.path_mtu,
-            .pmtud = eff.pmtud,
-            .cc = eff.cc,
-            .reinjection = eff.reinjection,
-            .reinj_srtt_factor_pct = file_cfg.reinjection_srtt_factor_pct,
-            .reinj_hard_deadline_ms = file_cfg.reinjection_hard_deadline_ms,
-            .reinj_deadline_lower_bound_ms = file_cfg.reinjection_deadline_lower_bound_ms,
-            /* INI [Reorder]/[ReorderRule]; always valid (mqvpn_config_defaults
-             * seeds mode OFF even with no [Reorder] section). No CLI flags in v1. */
-            .reorder = file_cfg.reorder,
-            /* INI [Hybrid]; always valid (mqvpn_config_defaults seeds the
-             * disabled defaults even with no [Hybrid] section). */
-            .hybrid = file_cfg.hybrid,
-            /* [Advanced] UdpGso; default 1. Applies to client and server. */
-            .udp_gso = file_cfg.udp_gso,
-            /* [Advanced] UdpGro; default 1. Applies to client and server. */
-            .udp_gro = file_cfg.udp_gro,
-            /* [Advanced] TunOffload / TunGro; default 1. Linux only. */
-            .tun_offload = file_cfg.tun_offload,
-            .tun_gro = file_cfg.tun_gro,
-        };
-        for (int i = 0; i < eff.n_users; i++) {
-            cfg.user_names[i] = eff.user_names[i];
-            cfg.user_keys[i] = eff.user_keys[i];
-            cfg.user_ips[i] = eff.user_ips[i];
-        }
-#ifdef _WIN32
-        return win_platform_run_server(&cfg);
-#elif defined(__APPLE__)
-        fprintf(stderr, "error: server mode is not supported on macOS yet\n");
-        return 1;
-#else
-        return linux_platform_run_server(&cfg);
-#endif
-
-    } else {
-        fprintf(stderr, "error: --mode must be 'client' or 'server'\n");
-        return 1;
-    }
+    if (strcmp(eff.mode, "client") == 0) return run_client(&cli, &file_cfg, &eff);
+    if (strcmp(eff.mode, "server") == 0) return run_server(&file_cfg, &eff);
+    fprintf(stderr, "error: --mode must be 'client' or 'server'\n");
+    return 1;
 }
