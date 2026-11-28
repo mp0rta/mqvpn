@@ -1,0 +1,57 @@
+#!/bin/bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 mp0rta and mqvpn contributors
+
+# All cases fail before opening sockets or creating a TUN.
+set -euo pipefail
+MQVPN="$1"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+PIN=I7FvtHlDziB1xdZGyn_LS3mEDKTQoCGvgGp4_4HRzvM
+LINK='mqvpn://h?key=SECRETKEY'
+
+expect_error() {
+    local message="$1"
+    shift
+    if "$MQVPN" "$@" >"$tmp/out" 2>&1; then
+        echo "FAIL: invalid input was accepted" >&2
+        exit 1
+    fi
+    if ! grep -Fq "$message" "$tmp/out"; then
+        cat "$tmp/out" >&2
+        echo "FAIL: expected $message" >&2
+        exit 1
+    fi
+    # The key must never be echoed, and the option must exist.
+    if grep -Fq SECRETKEY "$tmp/out"; then
+        echo "FAIL: output contains the auth key" >&2
+        exit 1
+    fi
+    if grep -Fq 'unrecognized option' "$tmp/out"; then
+        cat "$tmp/out" >&2
+        echo "FAIL: option not recognized" >&2
+        exit 1
+    fi
+}
+
+# Every conflict is rejected, whatever the option order.
+expect_error 'error: --connect cannot be used with --insecure' --connect "$LINK" --insecure
+expect_error 'error: --connect cannot be used with --insecure' --insecure --connect "$LINK"
+expect_error 'error: --connect cannot be used with --server' --connect "$LINK" --server h:443
+expect_error 'error: --connect cannot be used with --server' --server h:443 --connect "$LINK"
+expect_error 'error: --connect cannot be used with --auth-key' --connect "$LINK" --auth-key k
+expect_error 'error: --connect cannot be used with --pin' --connect "$LINK" --pin "$PIN"
+expect_error 'error: --connect cannot be used with --pin' --pin "$PIN" --connect "$LINK"
+expect_error 'error: --connect cannot be used with --mode server' --connect "$LINK" --mode server
+expect_error 'error: --connect cannot be used with --mode server' --mode server --connect "$LINK"
+
+expect_error 'error: invalid connection link' --connect 'mqvpn://h/x?key=SECRETKEY'
+expect_error 'error: invalid pin: expected 43 base64url characters' \
+    --mode client --server h:443 --auth-key k --pin abc
+
+# A malformed Pin in the config file stops startup, in either format.
+printf '[Server]\nAddress=h:443\nPin=abc\n' >"$tmp/pin.ini"
+expect_error 'invalid [Server] Pin' --config "$tmp/pin.ini"
+printf '{"server":"h:443","pin":123}' >"$tmp/pin.json"
+expect_error 'invalid pin' --config "$tmp/pin.json"
+echo 'PASS: --connect and --pin diagnostics'
