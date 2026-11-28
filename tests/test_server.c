@@ -3046,6 +3046,34 @@ TEST(fixed_ip_key_update_keeps_reservation)
     loopback_teardown(&lb);
 }
 
+/* Removing the last credential must not open the server: with no global key
+ * and no user left, every client is refused until a user is added again. */
+TEST(remove_last_user_keeps_auth_required)
+{
+    loopback_t lb;
+    lb_connect(&lb, srv_alice50_bob, cli_key_ka);
+    ASSERT_EQ(mqvpn_server_remove_user(lb.svr, "alice"), MQVPN_OK);
+    ASSERT_EQ(mqvpn_server_remove_user(lb.svr, "bob"), MQVPN_OK);
+
+    fx_cli_t v = fx_lb_view(&lb);
+    fx_cli_t stranger;
+    fx_cli_start(&lb, &stranger, "ka");
+    fx_cli_t *cl[] = {&stranger, &v};
+    fx_pump(&lb, cl, 2, done_ready, &stranger, 1500);
+    ASSERT_EQ(stranger.ready, 0);
+    ASSERT_EQ(mqvpn_server_get_n_clients(lb.svr), 0);
+
+    ASSERT_EQ(mqvpn_server_add_user(lb.svr, "carol", "kc"), MQVPN_OK);
+    fx_cli_t carol;
+    fx_cli_t *others[] = {&stranger, &v};
+    fx_connect(&lb, &carol, "kc", others, 2);
+    ASSERT_EQ(mqvpn_server_get_n_clients(lb.svr), 1);
+
+    fx_cli_stop(&carol);
+    fx_cli_stop(&stranger);
+    loopback_teardown(&lb);
+}
+
 TEST(runtime_reserve_evicts_occupant)
 {
     loopback_t lb;
@@ -3263,6 +3291,7 @@ main(void)
     run_fixed_ip_takeover();
     run_fixed_ip_full_server_still_takes_over();
     run_fixed_ip_key_update_keeps_reservation();
+    run_remove_last_user_keeps_auth_required();
     run_runtime_reserve_evicts_occupant();
     run_runtime_reserve_change_two_sessions();
     run_remove_then_reassign_while_old_conn_lingers();
