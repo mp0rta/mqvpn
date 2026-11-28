@@ -41,6 +41,7 @@
  */
 
 #include "control_socket.h"
+#include "addr_pool.h"
 #include "json_util.h"
 #include "log.h"
 
@@ -288,20 +289,22 @@ ctrl_cmd_get_status(yyjson_val *req, char *resp, size_t resp_len, ctrl_socket_t 
 {
     mqvpn_server_t *server = cs->server;
     (void)req;
-    mqvpn_client_info_t clients[MQVPN_MAX_USERS];
+    /* One entry per session the server can hold; MQVPN_MAX_USERS caps the
+     * configured users, not the connected clients. */
+    mqvpn_client_info_t clients[MQVPN_ADDR_POOL_MAX];
     int n_clients = 0;
-    mqvpn_server_get_client_info(server, clients, MQVPN_MAX_USERS, &n_clients);
+    mqvpn_server_get_client_info(server, clients, MQVPN_ADDR_POOL_MAX, &n_clients);
 
     /* Index-aligned with clients[] above — contract is on
      * mqvpn_server_get_client_reinject() in mqvpn_internal.h. Matched by
      * path_id below anyway, not by array position alone. */
-    mqvpn_internal_client_reinject_t reinj[MQVPN_MAX_USERS];
-    int n_reinj = mqvpn_server_get_client_reinject(server, reinj, MQVPN_MAX_USERS);
+    mqvpn_internal_client_reinject_t reinj[MQVPN_ADDR_POOL_MAX];
+    int n_reinj = mqvpn_server_get_client_reinject(server, reinj, MQVPN_ADDR_POOL_MAX);
     if (n_reinj < 0) n_reinj = 0;
 
     /* Same index alignment, see mqvpn_server_get_client_sched(). */
-    mqvpn_internal_client_sched_t sched[MQVPN_MAX_USERS];
-    int n_sched = mqvpn_server_get_client_sched(server, sched, MQVPN_MAX_USERS);
+    mqvpn_internal_client_sched_t sched[MQVPN_ADDR_POOL_MAX];
+    int n_sched = mqvpn_server_get_client_sched(server, sched, MQVPN_ADDR_POOL_MAX);
     if (n_sched < 0) n_sched = 0;
 
     uint64_t now = 0;
@@ -454,8 +457,8 @@ ctrl_cmd_get_all_fec_stats(yyjson_val *req, char *resp, size_t resp_len,
      * (Prometheus exporter) to a single call. Same XQC_ENABLE_FEC guard
      * as get_fec_stats — we surface "fec not built" so the consumer can
      * stop probing for the rest of the scrape. */
-    mqvpn_internal_fec_entry_t entries[MQVPN_MAX_USERS];
-    int n = mqvpn_server_get_all_fec_stats(server, entries, MQVPN_MAX_USERS);
+    mqvpn_internal_fec_entry_t entries[MQVPN_ADDR_POOL_MAX];
+    int n = mqvpn_server_get_all_fec_stats(server, entries, MQVPN_ADDR_POOL_MAX);
     if (n < 0) return ctrl_error(resp, resp_len, "fec not built");
 
     /* Field name parity with get_status: "n_clients" + "clients[]". A

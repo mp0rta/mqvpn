@@ -18,6 +18,7 @@
  */
 
 #include "libmqvpn.h"
+#include "addr_pool.h"      /* MQVPN_ADDR_POOL_MAX, the most clients a server holds */
 #include "mqvpn_internal.h" /* mqvpn_internal_fec_stats_t / _entry_t, reorder.h */
 
 #include <stdint.h>
@@ -848,6 +849,33 @@ test_reorder_stats_fixed3(void)
     yyjson_doc_free(d);
 }
 
+/* Every client the server can hold is listed, not only the first
+ * MQVPN_MAX_USERS (the cap on configured users, a different limit). */
+static void
+test_status_lists_every_client(void)
+{
+    memset(&g_client_info_tmpl, 0, sizeof(g_client_info_tmpl));
+    strcpy(g_client_info_tmpl.username, "alice");
+    g_client_info_n = g_reinject_n = g_sched_n = MQVPN_ADDR_POOL_MAX;
+    call("{\"cmd\":\"get_status\"}");
+    yyjson_doc *d = parse_resp();
+    yyjson_val *root = yyjson_doc_get_root(d);
+    CHECK(yyjson_get_int(yyjson_obj_get(root, "n_clients")) == MQVPN_ADDR_POOL_MAX);
+    CHECK(yyjson_arr_size(yyjson_obj_get(root, "clients")) == MQVPN_ADDR_POOL_MAX);
+    yyjson_doc_free(d);
+
+    seed_fec_tmpl();
+    g_all_fec_rc = 0;
+    g_all_fec_n = MQVPN_ADDR_POOL_MAX;
+    call("{\"cmd\":\"get_all_fec_stats\"}");
+    d = parse_resp();
+    root = yyjson_doc_get_root(d);
+    CHECK(yyjson_get_int(yyjson_obj_get(root, "n_clients")) == MQVPN_ADDR_POOL_MAX);
+    CHECK(yyjson_arr_size(yyjson_obj_get(root, "clients")) == MQVPN_ADDR_POOL_MAX);
+    yyjson_doc_free(d);
+    g_all_fec_n = 0;
+}
+
 /* MQVPN_MAX_USERS clients x MQVPN_MAX_PATHS paths, every number at its widest
  * and every string at its longest. */
 static void
@@ -997,6 +1025,7 @@ main(void)
     test_response_strings_escaped();
     test_response_invalid_utf8_passthrough();
     test_reorder_stats_fixed3();
+    test_status_lists_every_client();
     test_get_status_worst_case_fits();
     test_get_status_too_large_envelope();
     test_exact_shapes();
