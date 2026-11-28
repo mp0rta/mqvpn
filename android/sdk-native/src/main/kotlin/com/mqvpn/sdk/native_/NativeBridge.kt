@@ -46,6 +46,12 @@ object NativeBridge {
     /** mqvpn_config_set_auth_key(cfg, key) */
     external fun configSetAuthKey(cfg: Long, key: String): Int
 
+    /** mqvpn_config_set_server_pin(). 0 = pin set. Never call with an empty string (the C setter clears the pin and returns 0). */
+    external fun configSetServerPin(cfg: Long, pin: String): Int
+
+    /** mqvpn_link_parse(). Null = not a valid link. Else [host: String, port: Int (boxed), authKey: ByteArray, pin: String ("" = no pin)]. */
+    external fun linkParse(link: String): Array<Any>?
+
     /** mqvpn_config_set_insecure(cfg, insecure) */
     external fun configSetInsecure(cfg: Long, insecure: Boolean): Int
 
