@@ -1,7 +1,9 @@
 version: 2
 updates:
   - package-ecosystem: github-actions
-    directory: /
+    # "/" covers .github/workflows only; the local composite actions use
+    # actions/cache too.
+    directories: ["/", "/.github/actions/*"]
     schedule:
       interval: weekly
     groups:

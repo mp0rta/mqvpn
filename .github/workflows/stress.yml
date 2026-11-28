@@ -58,7 +58,7 @@ jobs:
         id: xquic-cache
         uses: actions/cache@v6
         with:
-          # See ci.yml "Cache xquic (Release)" comment re: xqc_configure.h
+          # See .github/actions/xquic-gcc-release re: xqc_configure.h
           # — committed FEC=OFF default in source tree must travel with build/.
           path: |
             third_party/xquic/build
