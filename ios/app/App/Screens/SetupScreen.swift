@@ -12,9 +12,10 @@ struct SetupScreen: View {
     /// Persists the draft (creating the VPN configuration); nil on success, else the error to show.
     let finish: @MainActor () async -> String?
     let onDone: () -> Void
+    let onPasteLink: () -> Void
     @State private var step = 0
     @State private var tried = false
-    @State private var keyShown = false
+    @State private var keyShownAt: Int?
     @State private var finishing = false
     @State private var finishError: String?
     @State private var lastPathBlocked = false
@@ -22,6 +23,8 @@ struct SetupScreen: View {
     /// fields' focus-loss commit lands only on a later SwiftUI update.
     @State private var typedAddress: String?
     @State private var typedKey: String?
+    /// The input epoch the typed text above was entered under.
+    @State private var typedAt = 0
 
     var body: some View {
         let s = form.draft
@@ -63,15 +66,22 @@ struct SetupScreen: View {
         .background(mq.win.ignoresSafeArea())
     }
 
+    private var keyBinding: Binding<Bool> {
+        Binding(get: { keyShownAt == form.inputEpoch }, set: { keyShownAt = $0 ? form.inputEpoch : nil })
+    }
+
     private func continueFromServer() {
         endEditing()
         // Decide on the typed text itself: `form` is this render's value, not the edited draft.
         var d = form.draft
-        if let a = typedAddress { d.addressText = a }
-        if let k = typedKey { d.authKey = k }
+        // Text typed before a link was applied is stale: ignore it, as the core does.
+        if typedAt == form.inputEpoch {
+            if let a = typedAddress { d.addressText = a }
+            if let k = typedKey { d.authKey = k }
+        }
         if d != form.draft {
             let (a, k) = (d.addressText, d.authKey)
-            form.update { $0.addressText = a; $0.authKey = k }
+            form.update(inputAt: typedAt) { $0.addressText = a; $0.authKey = k }
         }
         if d.server != nil { step = 2 } else { tried = true }
     }
@@ -117,21 +127,31 @@ struct SetupScreen: View {
             Text("Your server admin gives you these two values. On your own server, run mqvpn --genkey to create a key.")
                 .mqFont(13).lineSpacing(5).foregroundColor(mq.t2)
             FieldBox(label: "Server address", note: bad ? "Enter a server address, e.g. vpn.example.com:443" : nil, noteIsError: bad) {
-                CommitField(label: "Server address", value: s.addressText, keyboard: .URL,
-                            onType: { typedAddress = $0 }) { t in form.update { $0.addressText = t } }
+                CommitField(label: "Server address", value: s.addressText, epoch: form.inputEpoch, keyboard: .URL,
+                            onType: { typedAddress = $0; typedAt = form.inputEpoch }) { t, at in
+                    form.update(inputAt: at) { $0.addressText = t }
+                }
             }
-            FieldBox(label: "Access key", trailing: AnyView(ShowHide(shown: $keyShown))) {
-                CommitField(label: "Access key", value: s.authKey, secure: !keyShown,
-                            onType: { typedKey = $0 }) { t in form.update { $0.authKey = t } }
+            FieldBox(label: "Access key", trailing: AnyView(ShowHide(shown: keyBinding))) {
+                CommitField(label: "Access key", value: s.authKey, epoch: form.inputEpoch,
+                            secure: keyShownAt != form.inputEpoch,
+                            onType: { typedKey = $0; typedAt = form.inputEpoch }) { t, at in
+                    form.update(inputAt: at) { $0.authKey = t }
+                }
             }
+            SecondaryButton("Paste connection link", action: onPasteLink)
             MqCard {
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text("Trust self-signed certificate").mqFont(13).foregroundColor(mq.text)
-                        Text("Only for test servers you own. Turn off once your server has a real certificate.")
-                            .mqFont(11).lineSpacing(3).foregroundColor(mq.t2)
+                if s.serverPin.isEmpty {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text("Trust self-signed certificate").mqFont(13).foregroundColor(mq.text)
+                            Text("Only for test servers you own. Turn off once your server has a real certificate.")
+                                .mqFont(11).lineSpacing(3).foregroundColor(mq.t2)
+                        }
+                        Toggle("Trust self-signed certificate", isOn: form.binding(\.insecure)).labelsHidden().tint(mq.accent)
                     }
-                    Toggle("Trust self-signed certificate", isOn: form.binding(\.insecure)).labelsHidden().tint(mq.accent)
+                } else {
+                    PinnedServerRow(editable: form.editable) { form.update { $0.serverPin = "" } }
                 }
             }
             Text("iOS will ask for permission to add a VPN configuration when you finish setup.")

@@ -57,6 +57,9 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
+        CFBundleURLTypes:
+          - CFBundleURLName: org.mqvpn.app
+            CFBundleURLSchemes: [mqvpn]
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
   PacketTunnel:
     type: app-extension
