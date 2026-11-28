@@ -1510,6 +1510,14 @@ jobs:
           LINT_MODE: fail
         run: bash scripts/lint/check_lifecycle_field_writes.sh
 
+  lint-helper-proc:
+    name: Lint - helper programs start through helper_proc.h
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Run check_helper_proc.sh
+        run: bash scripts/lint/check_helper_proc.sh
+
   lint-dd-refs:
     name: Lint - design-decisions references
     runs-on: ubuntu-24.04

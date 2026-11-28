@@ -6,6 +6,7 @@
  */
 #include "dns.h"
 #include "log.h"
+#include "helper_proc.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,7 +15,6 @@
 #include <fcntl.h>
 #include <sys/file.h>
 #include <sys/stat.h>
-#include <sys/wait.h>
 #include <errno.h>
 #include <arpa/inet.h>
 #include <netdb.h>
@@ -23,22 +23,7 @@
 static int
 run_cmd(const char *const argv[])
 {
-    pid_t pid = fork();
-    if (pid < 0) return -1;
-    if (pid == 0) {
-        int devnull = open("/dev/null", O_WRONLY);
-        if (devnull >= 0) {
-            dup2(devnull, STDOUT_FILENO);
-            dup2(devnull, STDERR_FILENO);
-            close(devnull);
-        }
-        execvp(argv[0], (char *const *)argv);
-        _exit(127);
-    }
-    int status = 0;
-    while (waitpid(pid, &status, 0) < 0)
-        if (errno != EINTR) return -1;
-    return (WIFEXITED(status) && WEXITSTATUS(status) == 0) ? 0 : -1;
+    return helper_run(argv, (helper_opts_t){.stdout_fd = -1, .discard_output = 1});
 }
 
 static int

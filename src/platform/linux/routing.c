@@ -12,27 +12,18 @@
 
 #include "platform_internal.h"
 #include "log.h"
+#include "helper_proc.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <errno.h>
-#include <sys/wait.h>
 
 static int
 run_ip_cmd(const char *const argv[])
 {
-    pid_t pid = fork();
-    if (pid < 0) return -1;
-    if (pid == 0) {
-        execvp("ip", (char *const *)argv);
-        _exit(127);
-    }
-    int status = 0;
-    while (waitpid(pid, &status, 0) < 0)
-        if (errno != EINTR) return -1;
-    return (WIFEXITED(status) && WEXITSTATUS(status) == 0) ? 0 : -1;
+    return helper_run(argv, HELPER_OPTS_DEFAULT);
 }
 
 static int
@@ -42,24 +33,14 @@ discover_route(const char *server_ip, sa_family_t af, char *gateway, size_t gw_l
     int fds[2];
     if (pipe(fds) < 0) return -1;
 
-    pid_t pid = fork();
+    const char *const argv[] = {
+        "ip", af == AF_INET6 ? "-6" : "-4", "route", "get", server_ip, NULL};
+    pid_t pid = helper_spawn(argv, (helper_opts_t){.stdout_fd = fds[1]});
+    close(fds[1]);
     if (pid < 0) {
         close(fds[0]);
-        close(fds[1]);
         return -1;
     }
-
-    if (pid == 0) {
-        const char *const a4[] = {"ip", "-4", "route", "get", server_ip, NULL};
-        const char *const a6[] = {"ip", "-6", "route", "get", server_ip, NULL};
-        close(fds[0]);
-        if (dup2(fds[1], STDOUT_FILENO) < 0) _exit(127);
-        close(fds[1]);
-        execvp("ip", (char *const *)((af == AF_INET6) ? a6 : a4));
-        _exit(127);
-    }
-
-    close(fds[1]);
 
     /* Read until EOF, as the Darwin twin (route_get_and_parse) does. `ip -4
      * route get` prints two lines (the route, then "    cache"), and a
@@ -99,12 +80,7 @@ discover_route(const char *server_ip, sa_family_t af, char *gateway, size_t gw_l
     }
     close(fds[0]);
 
-    int status = 0;
-    while (waitpid(pid, &status, 0) < 0)
-        if (errno != EINTR) return -1;
-    if (read_failed || overflowed || !WIFEXITED(status) || WEXITSTATUS(status) != 0 ||
-        used == 0)
-        return -1;
+    if (helper_wait(pid) < 0 || read_failed || overflowed || used == 0) return -1;
 
     out[used] = '\0';
     gateway[0] = '\0';
