@@ -343,6 +343,9 @@ MQVPN_INTERNAL mqvpn_path_handle_t
 mqvpn_client_test_get_send_handle_for_path(mqvpn_client_t *c, uint64_t xqc_path_id);
 MQVPN_INTERNAL int mqvpn_client_test_next_primary_idx(const mqvpn_client_t *c,
                                                       int from_idx);
+/* Whether an ADDRESS_ASSIGN capsule payload is well formed (RFC 9484
+ * §4.7.1). 0 if it is, -1 if not. */
+MQVPN_INTERNAL int mqvpn_address_assign_validate(const uint8_t *payload, size_t len);
 MQVPN_INTERNAL uint64_t
 mqvpn_client_test_get_handshake_started_us(const mqvpn_client_t *c);
 MQVPN_INTERNAL int mqvpn_client_test_set_handshake_started_us(mqvpn_client_t *c,

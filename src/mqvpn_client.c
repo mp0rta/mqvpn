@@ -1821,6 +1821,50 @@ stream_append_capsules(cli_stream_t *s, const uint8_t *buf, size_t len)
     return 0;
 }
 
+/* RFC 9484 §4.7.1: a prefix length is at most the address length, and no
+ * address bit beyond it is set. */
+static int
+ip_prefix_wellformed(uint8_t ip_ver, const uint8_t *addr, uint8_t prefix)
+{
+    unsigned bits = ip_ver == 4 ? 32 : 128;
+    if (prefix > bits) return 0;
+    for (unsigned bit = prefix; bit < bits; bit++)
+        if (addr[bit / 8] & (0x80u >> (bit % 8))) return 0;
+    return 1;
+}
+
+/* Whether an ADDRESS_ASSIGN capsule payload is well formed (RFC 9484
+ * §4.7.1): every Assigned Address parses to the end of the payload and has a
+ * well-formed prefix. The platforms size the TUN's netmask from the prefix,
+ * so one that is out of range must not reach them. 0 if well formed, -1 if
+ * not. Declared in mqvpn_internal.h for the unit tests. */
+int
+mqvpn_address_assign_validate(const uint8_t *payload, size_t len)
+{
+    while (len > 0) {
+        uint64_t req_id;
+        uint8_t ip_ver, ip_addr[16], prefix;
+        size_t ip_len = sizeof(ip_addr), consumed;
+        if (xqc_h3_ext_connectip_parse_address_assign(payload, len, &req_id, &ip_ver,
+                                                      ip_addr, &ip_len, &prefix,
+                                                      &consumed) != XQC_OK)
+            return -1;
+        if (!ip_prefix_wellformed(ip_ver, ip_addr, prefix)) return -1;
+        payload += consumed;
+        len -= consumed;
+    }
+    return 0;
+}
+
+/* A malformed capsule aborts the request stream (RFC 9484 §4.7.1 and
+ * §4.7.3, through RFC 9297 §3.3). */
+static void
+cli_abort_malformed_capsule(cli_stream_t *stream, const char *capsule)
+{
+    LOG_E(stream->conn->client, "%s validation failed", capsule);
+    xqc_h3_request_close(stream->h3_request);
+}
+
 static void
 process_capsules(cli_stream_t *stream)
 {
@@ -1838,6 +1882,10 @@ process_capsules(cli_stream_t *stream)
         if (xret != XQC_OK) break;
 
         if (cap_type == XQC_H3_CAPSULE_ADDRESS_ASSIGN) {
+            if (mqvpn_address_assign_validate(payload, cap_len) != 0) {
+                cli_abort_malformed_capsule(stream, "ADDRESS_ASSIGN");
+                return;
+            }
             const uint8_t *ap = payload;
             size_t aremain = cap_len;
             while (aremain > 0) {
@@ -1874,8 +1922,7 @@ process_capsules(cli_stream_t *stream)
         } else if (cap_type == XQC_H3_CAPSULE_ROUTE_ADVERTISEMENT) {
             xret = xqc_h3_ext_connectip_validate_route_advertisement(payload, cap_len);
             if (xret != XQC_OK) {
-                LOG_E(c, "ROUTE_ADVERTISEMENT validation failed");
-                xqc_h3_request_close(stream->h3_request);
+                cli_abort_malformed_capsule(stream, "ROUTE_ADVERTISEMENT");
                 return;
             }
             /* Log routes but no action needed */
