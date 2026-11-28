@@ -199,38 +199,141 @@ test_restore_without_apply(void)
     ASSERT_EQ_INT(dns.active, 0, "restore no-op when not active");
 }
 
-static void
-test_stale_backup_detection(void)
-{
-    char resolv_path[] = "/tmp/test_dns_resolv2_XXXXXX";
-    char backup_path[] = "/tmp/test_dns_backup2_XXXXXX";
-    int fd1 = mkstemp(resolv_path);
-    int fd2 = mkstemp(backup_path);
-    close(fd1);
-    close(fd2);
+/* Temp paths for one instance set; the backup and lock start out absent. */
+typedef struct {
+    char resolv[40];
+    char backup[40];
+    char lock[40];
+} dns_paths_t;
 
-    /* Write stale backup (simulating crash) */
-    write_file(backup_path, "nameserver 10.0.0.1\n");
-    write_file(resolv_path, "# mqvpn DNS\nnameserver 1.1.1.1\n");
+static void
+dns_paths_make(dns_paths_t *p, const char *original)
+{
+    strcpy(p->resolv, "/tmp/test_dns_resolv_XXXXXX");
+    strcpy(p->backup, "/tmp/test_dns_backup_XXXXXX");
+    strcpy(p->lock, "/tmp/test_dns_lock_XXXXXX");
+    close(mkstemp(p->resolv));
+    close(mkstemp(p->backup));
+    close(mkstemp(p->lock));
+    unlink(p->backup);
+    unlink(p->lock);
+    write_file(p->resolv, original);
+}
+
+static void
+dns_paths_remove(const dns_paths_t *p)
+{
+    unlink(p->resolv);
+    unlink(p->backup);
+    unlink(p->lock);
+}
+
+static void
+dns_on_paths(mqvpn_dns_t *dns, const dns_paths_t *p, const char *server)
+{
+    mqvpn_dns_init(dns);
+    dns->resolv_path = p->resolv;
+    dns->backup_path = p->backup;
+    dns->lock_path = p->lock;
+    if (server) mqvpn_dns_add_server(dns, server);
+}
+
+/* An instance that applied its override and then died: resolv.conf holds the
+ * generated file, the backup holds the original, and the kernel dropped the
+ * lock with the process. */
+static void
+dns_apply_then_crash(const dns_paths_t *p)
+{
+    mqvpn_dns_t dead;
+    dns_on_paths(&dead, p, "1.1.1.1");
+    ASSERT_EQ_INT(mqvpn_dns_apply(&dead), 0, "apply before the crash");
+    close(dead.lock_fd);
+}
+
+#define ORIGINAL_RESOLV "nameserver 192.168.1.1\n"
+
+/* The next run after a crash must not take the dead run's generated file for
+ * the original: after its own restore the user's resolv.conf is back. */
+static void
+test_apply_after_crash_keeps_original(void)
+{
+    dns_paths_t p;
+    dns_paths_make(&p, ORIGINAL_RESOLV);
+    dns_apply_then_crash(&p);
 
     mqvpn_dns_t dns;
-    mqvpn_dns_init(&dns);
-    dns.resolv_path = resolv_path;
-    dns.backup_path = backup_path;
+    dns_on_paths(&dns, &p, "8.8.8.8");
+    ASSERT_EQ_INT(mqvpn_dns_apply(&dns), 0, "apply after a crash");
+    mqvpn_dns_restore(&dns);
 
-    /* Check stale backup exists */
+    char buf[512];
+    read_file(p.resolv, buf, sizeof(buf));
+    ASSERT_EQ_STR(buf, ORIGINAL_RESOLV, "original back after crash + next run");
+    dns_paths_remove(&p);
+}
+
+static void
+test_restore_stale_after_crash(void)
+{
+    dns_paths_t p;
+    dns_paths_make(&p, ORIGINAL_RESOLV);
+    dns_apply_then_crash(&p);
+
+    mqvpn_dns_t dns;
+    dns_on_paths(&dns, &p, NULL);
     ASSERT_TRUE(mqvpn_dns_has_stale_backup(&dns), "stale backup detected");
-
-    /* Restore from stale backup */
     mqvpn_dns_restore_stale(&dns);
 
-    /* Check resolv.conf was restored */
     char buf[512];
-    read_file(resolv_path, buf, sizeof(buf));
-    ASSERT_TRUE(strstr(buf, "10.0.0.1") != NULL, "stale restore successful");
+    read_file(p.resolv, buf, sizeof(buf));
+    ASSERT_EQ_STR(buf, ORIGINAL_RESOLV, "stale restore brings the original back");
+    ASSERT_EQ_INT(mqvpn_dns_has_stale_backup(&dns), 0, "backup gone after restore");
+    ASSERT_EQ_INT(dns.lock_fd, -1, "stale restore leaves no lock held");
+    dns_paths_remove(&p);
+}
 
-    unlink(resolv_path);
-    unlink(backup_path);
+/* A running instance's override looks the same on disk as a crashed one's;
+ * only its lock tells them apart. */
+static void
+test_restore_stale_leaves_live_instance(void)
+{
+    dns_paths_t p;
+    dns_paths_make(&p, ORIGINAL_RESOLV);
+
+    mqvpn_dns_t live, starting;
+    dns_on_paths(&live, &p, "1.1.1.1");
+    ASSERT_EQ_INT(mqvpn_dns_apply(&live), 0, "live instance apply");
+    dns_on_paths(&starting, &p, NULL);
+    mqvpn_dns_restore_stale(&starting);
+
+    char buf[512];
+    read_file(p.resolv, buf, sizeof(buf));
+    ASSERT_TRUE(strstr(buf, "nameserver 1.1.1.1") != NULL,
+                "live instance's resolv.conf untouched");
+
+    mqvpn_dns_restore(&live);
+    read_file(p.resolv, buf, sizeof(buf));
+    ASSERT_EQ_STR(buf, ORIGINAL_RESOLV, "live instance restores the original");
+    dns_paths_remove(&p);
+}
+
+/* A backup file beside a resolv.conf mqvpn did not write is not a crash
+ * leftover: the systemd unit creates an empty one before every start. */
+static void
+test_restore_stale_ignores_foreign_backup(void)
+{
+    dns_paths_t p;
+    dns_paths_make(&p, ORIGINAL_RESOLV);
+    write_file(p.backup, "");
+
+    mqvpn_dns_t dns;
+    dns_on_paths(&dns, &p, NULL);
+    mqvpn_dns_restore_stale(&dns);
+
+    char buf[512];
+    read_file(p.resolv, buf, sizeof(buf));
+    ASSERT_EQ_STR(buf, ORIGINAL_RESOLV, "resolv.conf kept beside an empty backup");
+    dns_paths_remove(&p);
 }
 
 static void
@@ -700,7 +803,10 @@ main(void)
     test_apply_and_restore();
     test_no_servers_no_apply();
     test_restore_without_apply();
-    test_stale_backup_detection();
+    test_apply_after_crash_keeps_original();
+    test_restore_stale_after_crash();
+    test_restore_stale_leaves_live_instance();
+    test_restore_stale_ignores_foreign_backup();
     test_lock_contention();
     test_apply_fopen_fail_releases_lock();
     test_restore_fail_releases_lock();
