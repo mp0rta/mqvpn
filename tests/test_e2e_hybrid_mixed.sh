@@ -122,7 +122,7 @@ bench_check_test_deps nc jq ss
 # ── Phase INIs. Keys cross-checked against src/config.c cfg_keys[] (same as
 #    h1/h2). EgressAllow is parsed unconditionally by BOTH client and server
 #    config loaders regardless of which hybrid build gates are compiled in
-#    (src/config.c ~line 1063, ~line 1140) — it is completely INERT on this
+#    (handle_kv() and mqvpn_config_load_json_filecfg() in src/config.c) — it is completely INERT on this
 #    egress-OFF server (there is no egress ACL code left to consult it), but
 #    it must still be present: this exact INI is meant to also serve as the
 #    negative-control input against a BOTH-ON binary (see the header note
@@ -342,7 +342,7 @@ fi
 #    client-side (mqvpn_hybrid_classify -> tun_decide_lane) and fires the
 #    moment a packet is handed to lwIP, before the connect-tcp request's
 #    response (and therefore the eventual rejection) is even known — see
-#    the [STATUS] printf in src/platform/linux/platform_linux.c (~line 311)
+#    the [STATUS] printf in src/platform/linux/platform_linux.c (status_log_cb())
 #    for the exact log line and test_e2e_hybrid_h2.sh's LANE_TCP_ASSERTION
 #    commentary for why this counts independently of outcome.
 #    Race pin: same as h1/h2 — [STATUS] fires every 30s
@@ -361,7 +361,7 @@ else
 fi
 
 # 3) [STATUS] flows tot field must be >= 1: lane->stats.flows_total
-#    (src/hybrid/tcp_lane.c ~line 344) increments at flow creation, BEFORE
+#    (mqvpn_tcp_lane_on_syn() in src/hybrid/tcp_lane.c) increments at flow creation, BEFORE
 #    the connect-tcp response is known, so it counts the attempted flow
 #    even though it is doomed to be 501-rejected.
 if wait_for_log "$CLIENT_LOG_P1" 'flows act/tot/rej=[0-9]+/[1-9][0-9]*/' 40; then
