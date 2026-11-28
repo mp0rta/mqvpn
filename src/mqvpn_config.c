@@ -8,7 +8,7 @@
  */
 
 #include "libmqvpn.h"
-#include "addr_pool.h"
+#include "mqvpn_config_rules.h"
 #include "mqvpn_internal.h"
 #include "mqvpn_sched_names.h"
 #include "redundant_tx.h"
@@ -71,20 +71,6 @@ parse_reinj_name(const char *s, mqvpn_reinjection_t *out)
     if (v < 0) return MQVPN_ERR_INVALID_ARG;
     *out = (mqvpn_reinjection_t)v;
     return MQVPN_OK;
-}
-
-/* Shared by the JSON loader and the public setter (ranges must not drift
- * between the two; the INI layer keeps its own cfgk_* validators). */
-static int
-reinj_factor_pct_ok(int v)
-{
-    return v >= 100 && v <= 1000;
-}
-
-static int
-reinj_deadline_ms_ok(int v)
-{
-    return v >= 1 && v <= 60000;
 }
 
 static int
@@ -357,19 +343,19 @@ mqvpn_config_load_json(mqvpn_config_t *cfg, const char *json_text)
 
     v = yyjson_obj_get(root, "reinjection_srtt_factor_pct");
     if (v) {
-        if (json_get_int(v, &iv) != 0 || !reinj_factor_pct_ok(iv)) goto out;
+        if (json_get_int(v, &iv) != 0 || !mqvpn_reinj_srtt_factor_pct_ok(iv)) goto out;
         cfg->reinj_srtt_factor_pct = iv;
     }
 
     v = yyjson_obj_get(root, "reinjection_hard_deadline_ms");
     if (v) {
-        if (json_get_int(v, &iv) != 0 || !reinj_deadline_ms_ok(iv)) goto out;
+        if (json_get_int(v, &iv) != 0 || !mqvpn_reinj_deadline_ms_ok(iv)) goto out;
         cfg->reinj_hard_deadline_ms = iv;
     }
 
     v = yyjson_obj_get(root, "reinjection_deadline_lower_bound_ms");
     if (v) {
-        if (json_get_int(v, &iv) != 0 || !reinj_deadline_ms_ok(iv)) goto out;
+        if (json_get_int(v, &iv) != 0 || !mqvpn_reinj_deadline_ms_ok(iv)) goto out;
         cfg->reinj_deadline_lower_bound_ms = iv;
     }
 
@@ -491,9 +477,10 @@ mqvpn_config_set_reinjection_deadline_params(mqvpn_config_t *cfg, int srtt_facto
                                              int deadline_lower_bound_ms)
 {
     if (!cfg) return MQVPN_ERR_INVALID_ARG;
-    if (!reinj_factor_pct_ok(srtt_factor_pct)) return MQVPN_ERR_INVALID_ARG;
-    if (!reinj_deadline_ms_ok(hard_deadline_ms)) return MQVPN_ERR_INVALID_ARG;
-    if (!reinj_deadline_ms_ok(deadline_lower_bound_ms)) return MQVPN_ERR_INVALID_ARG;
+    if (!mqvpn_reinj_srtt_factor_pct_ok(srtt_factor_pct)) return MQVPN_ERR_INVALID_ARG;
+    if (!mqvpn_reinj_deadline_ms_ok(hard_deadline_ms)) return MQVPN_ERR_INVALID_ARG;
+    if (!mqvpn_reinj_deadline_ms_ok(deadline_lower_bound_ms))
+        return MQVPN_ERR_INVALID_ARG;
     cfg->reinj_srtt_factor_pct = srtt_factor_pct;
     cfg->reinj_hard_deadline_ms = hard_deadline_ms;
     cfg->reinj_deadline_lower_bound_ms = deadline_lower_bound_ms;
@@ -567,7 +554,8 @@ mqvpn_config_set_reconnect(mqvpn_config_t *cfg, int enable, int interval_sec)
 {
     if (!cfg) return MQVPN_ERR_INVALID_ARG;
     cfg->reconnect_enable = enable;
-    cfg->reconnect_interval_sec = interval_sec > 0 ? interval_sec : 5;
+    cfg->reconnect_interval_sec =
+        mqvpn_reconnect_interval_ok(interval_sec) ? interval_sec : 5;
     return MQVPN_OK;
 }
 
@@ -651,21 +639,15 @@ mqvpn_config_set_tls_cert(mqvpn_config_t *cfg, const char *cert, const char *key
 int
 mqvpn_config_set_max_clients(mqvpn_config_t *cfg, int max)
 {
-    if (!cfg || max < 1 || max > MQVPN_ADDR_POOL_MAX) return MQVPN_ERR_INVALID_ARG;
+    if (!cfg || !mqvpn_max_clients_ok(max)) return MQVPN_ERR_INVALID_ARG;
     cfg->max_clients = max;
     return MQVPN_OK;
-}
-
-static int
-mtu_ok(int mtu)
-{
-    return mtu == 0 || (mtu >= MQVPN_MTU_MIN && mtu <= MQVPN_MTU_MAX);
 }
 
 int
 mqvpn_config_set_tun_mtu(mqvpn_config_t *cfg, int mtu)
 {
-    if (!cfg || !mtu_ok(mtu)) return MQVPN_ERR_INVALID_ARG;
+    if (!cfg || !mqvpn_mtu_ok(mtu)) return MQVPN_ERR_INVALID_ARG;
     cfg->tun_mtu = mtu;
     return MQVPN_OK;
 }
@@ -673,7 +655,7 @@ mqvpn_config_set_tun_mtu(mqvpn_config_t *cfg, int mtu)
 int
 mqvpn_config_set_path_mtu(mqvpn_config_t *cfg, int mtu)
 {
-    if (!cfg || !mtu_ok(mtu)) return MQVPN_ERR_INVALID_ARG;
+    if (!cfg || !mqvpn_mtu_ok(mtu)) return MQVPN_ERR_INVALID_ARG;
     cfg->path_mtu = mtu;
     return MQVPN_OK;
 }

@@ -10,7 +10,7 @@
  * are hand-written in both parsers.
  */
 #include "config.h"
-#include "addr_pool.h"
+#include "mqvpn_config_rules.h"
 #include "json_util.h"
 #include "user_spec.h"
 #include "libmqvpn.h"
@@ -443,7 +443,7 @@ typedef struct {
     size_t offset;            /* offsetof(mqvpn_file_config_t, field)    */
     size_t size;              /* CFGK_STR only: sizeof(field)            */
     unsigned long long max;   /* CFGK_U32/U16/U64: inclusive upper bound */
-    int (*int_ok)(int v);     /* CFGK_INT: NULL = accept any parsed      */
+    int (*int_ok)(long v);    /* CFGK_INT: NULL = accept any parsed      */
     int has_invalid_fallback; /* CFGK_INT: write fallback when invalid   */
     int invalid_fallback;
     void (*post_set)(mqvpn_file_config_t *cfg); /* side effect, NULL = none */
@@ -458,37 +458,6 @@ _Static_assert(sizeof(((mqvpn_file_config_t *)0)->listen) <= 280 &&
 _Static_assert(sizeof(mqvpn_reorder_mode_t) == sizeof(int) && MQVPN_REORDER_OFF == 0 &&
                    MQVPN_REORDER_ON == 1,
                "[Reorder] Enabled is a CFGK_BOOL row stored through an int");
-
-/* int_ok gates */
-static int
-cfgk_int_positive(int v)
-{
-    return v > 0;
-}
-
-static int
-cfgk_int_max_clients(int v)
-{
-    return v >= 1 && v <= MQVPN_ADDR_POOL_MAX;
-}
-
-static int
-cfgk_int_mtu(int v)
-{
-    return v == 0 || (v >= MQVPN_MTU_MIN && v <= MQVPN_MTU_MAX);
-}
-
-static int
-cfgk_int_reinj_factor_pct(int v)
-{
-    return v >= 100 && v <= 1000;
-}
-
-static int
-cfgk_int_reinj_deadline_ms(int v)
-{
-    return v >= 1 && v <= 60000;
-}
 
 /* post_set hooks */
 static void
@@ -585,10 +554,11 @@ static const cfg_key_desc_t cfg_keys[] = {
     CFG_BOOL(SEC_INTERFACE, "KillSwitch", "kill_switch", kill_switch),
     CFG_BOOL(SEC_INTERFACE, "ManageRoutes", "manage_routes", manage_routes),
     CFG_BOOL(SEC_INTERFACE, "Reconnect", "reconnect", reconnect),
+    /* int_ok gates are the library's range predicates (mqvpn_config_rules.h) */
     CFG_INT(SEC_INTERFACE, "ReconnectInterval", "reconnect_interval", reconnect_interval,
-            cfgk_int_positive),
-    CFG_INT(SEC_INTERFACE, "MTU", "mtu", tun_mtu, cfgk_int_mtu),
-    CFG_INT(SEC_INTERFACE, "PathMTU", "path_mtu", path_mtu, cfgk_int_mtu),
+            mqvpn_reconnect_interval_ok),
+    CFG_INT(SEC_INTERFACE, "MTU", "mtu", tun_mtu, mqvpn_mtu_ok),
+    CFG_INT(SEC_INTERFACE, "PathMTU", "path_mtu", path_mtu, mqvpn_mtu_ok),
     CFG_BOOL(SEC_INTERFACE, "PMTUD", "pmtud", pmtud),
     /* [Server] */
     CFG_STR(SEC_SERVER, "Address", "server_addr", server_addr),
@@ -603,7 +573,7 @@ static const cfg_key_desc_t cfg_keys[] = {
     CFG_STR(SEC_AUTH, NULL, "auth_key", auth_key),
     CFG_STR_POST(SEC_AUTH, NULL, "server_auth_key", server_auth_key,
                  cfgk_post_warn_server_auth_key),
-    CFG_INT_FB(SEC_AUTH, "MaxClients", "max_clients", max_clients, cfgk_int_max_clients,
+    CFG_INT_FB(SEC_AUTH, "MaxClients", "max_clients", max_clients, mqvpn_max_clients_ok,
                64),
     /* [Control] */
     CFG_STR(SEC_CONTROL, "Listen", "control_listen", control_listen),
@@ -615,12 +585,12 @@ static const cfg_key_desc_t cfg_keys[] = {
              request_server_scheduler),
     CFG_STR(SEC_MULTIPATH, "Reinjection", "reinjection", reinjection),
     CFG_INT_FB(SEC_MULTIPATH, "ReinjectionSrttFactorPct", "reinjection_srtt_factor_pct",
-               reinjection_srtt_factor_pct, cfgk_int_reinj_factor_pct, 110),
+               reinjection_srtt_factor_pct, mqvpn_reinj_srtt_factor_pct_ok, 110),
     CFG_INT_FB(SEC_MULTIPATH, "ReinjectionHardDeadlineMs", "reinjection_hard_deadline_ms",
-               reinjection_hard_deadline_ms, cfgk_int_reinj_deadline_ms, 500),
+               reinjection_hard_deadline_ms, mqvpn_reinj_deadline_ms_ok, 500),
     CFG_INT_FB(SEC_MULTIPATH, "ReinjectionDeadlineLowerBoundMs",
                "reinjection_deadline_lower_bound_ms", reinjection_deadline_lower_bound_ms,
-               cfgk_int_reinj_deadline_ms, 20),
+               mqvpn_reinj_deadline_ms_ok, 20),
     CFG_BOOL(SEC_MULTIPATH, "Redundant", "redundant", redundant),
     CFG_STR(SEC_MULTIPATH, "CC", "cc", cc),
     CFG_U64(SEC_MULTIPATH, "InitMaxPathId", "init_max_path_id", init_max_path_id,

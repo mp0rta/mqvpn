@@ -990,6 +990,8 @@ if(BUILD_TESTING)
     # forwarded by mqvpn_platform_apply_client_config so a new knob cannot be
     # bridged on one platform and dropped on another (see the bridge TU).
     add_executable(test_config_bridge tests/test_config_bridge.c src/platform/client_config_bridge.c src/mqvpn_config.c src/redundant_tx.c src/log.c third_party/yyjson/yyjson.c)
+    # The config file table and the library setters must accept the same values.
+    add_executable(test_config_parity tests/test_config_parity.c src/config.c src/mqvpn_config.c src/redundant_tx.c src/log.c third_party/yyjson/yyjson.c)
     # CLI link handling: the unit test needs only cli_connect.c.
     add_executable(test_cli_connect tests/test_cli_connect.c src/cli_connect.c)
     # Terminal QR drawing: the unit test compiles qr_term.c and qrcodegen.c itself.
@@ -1009,7 +1011,7 @@ if(BUILD_TESTING)
     # Sizes of the structs the getters fill in, per soname (compile-time only).
     add_executable(test_abi_sizes tests/test_abi_sizes.c)
     target_compile_definitions(test_abi_sizes PRIVATE MQVPN_SOVERSION=${MQVPN_SOVERSION})
-    set(MQVPN_UNIT_TESTS test_config test_auth test_session test_dns test_route_check test_helper_proc test_flow_sched test_redundant_tx test_dgram_fq test_status test_path_state_machine test_path_slot_oracle test_reorder_common test_reorder_tx test_reorder_rx test_reorder_config test_config_bridge test_cli_connect test_qr_term test_classifier test_icmp test_reorder_gate test_path_readd test_path_line test_clock_source test_abi_sizes)
+    set(MQVPN_UNIT_TESTS test_config test_auth test_session test_dns test_route_check test_helper_proc test_flow_sched test_redundant_tx test_dgram_fq test_status test_path_state_machine test_path_slot_oracle test_reorder_common test_reorder_tx test_reorder_rx test_reorder_config test_config_bridge test_config_parity test_cli_connect test_qr_term test_classifier test_icmp test_reorder_gate test_path_readd test_path_line test_clock_source test_abi_sizes)
 
     # test_tcp_lane #include's BOTH src/hybrid/tcp_lane.c AND
     # src/hybrid/tcp_lane_uplink.c (Task 12 split the uplink relay out of
