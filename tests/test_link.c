@@ -49,9 +49,9 @@ main(void)
     ok("mqvpn://[2001:db8::1]:8443?key=k", "2001:db8::1", 8443, "k", "");
     ok("mqvpn://[2001:db8::1]?key=k", "2001:db8::1", 443, "k", "");
     ok("mqvpn://vpn.example.com:65535?key=k", "vpn.example.com", 65535, "k", "");
-    ok("mqvpn://h?x=1&key=k&y&z=", "h", 443, "k", "");
-    ok("mqvpn://h?key=a+b%2Fc%3D%3d", "h", 443, "a+b/c==", ""); /* '+' stays '+' */
-    ok("mqvpn://h?key=%2541", "h", 443, "%41", "");             /* decoded once */
+    bad("mqvpn://h?x=1&key=k");
+    ok("mqvpn://h?key=a%2Bb%2Fc%3D%3d", "h", 443, "a+b/c==", ""); /* decoded once */
+    ok("mqvpn://h?key=%2541", "h", 443, "%41", "");               /* decoded once */
 
     /* format / parse round trip */
     {
@@ -120,9 +120,19 @@ main(void)
     bad("mqvpn://h?Key=k&key=k");
     bad("mqvpn://h?key=k&%70in=" PIN);
     bad("mqvpn://h?key=k&p%69n=x");
-    ok("mqvpn://h?key=k&x=1", "h", 443, "k", "");
-    ok("mqvpn://h?key=k&pinx=1", "h", 443, "k", "");
-    ok("mqvpn://h?key=k&keys=1", "h", 443, "k", "");
+    /* key and pin are the only parameters; a slipped separator is an error */
+    bad("mqvpn://h?key=k&x=1");
+    bad("mqvpn://h?key=k&pinx=1");
+    bad("mqvpn://h?key=k&xpin=" PIN);
+    bad("mqvpn://h?key=k&=pin=" PIN);
+    bad("mqvpn://h?key=k;pin=" PIN);
+    bad("mqvpn://h?key=k?pin=" PIN);
+    bad("mqvpn://h?key=kpin=" PIN);
+    bad("mqvpn://h?key=k&");
+    bad("mqvpn://h?key=k&&pin=" PIN);
+    bad("mqvpn://h?key=a+b");
+    bad("mqvpn://h?key=a/b");
+    bad("mqvpn://h?key=k&keys=1");
 
     bad("mqvpn://h:0?key=k");
     bad("mqvpn://h:65536?key=k");

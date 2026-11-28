@@ -35,6 +35,12 @@ pct_decode(const char *s, size_t n, char *dst, size_t cap)
             if (h < 0 || l < 0) return -1;
             c = (unsigned char)(h * 16 + l);
             i += 2;
+        } else if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') ||
+                     (c >= 'A' && c <= 'Z') || c == '-' || c == '.' || c == '_' ||
+                     c == '~')) {
+            /* A raw '=', ';' or '?' would let "key=k;pin=..." swallow the
+             * pin into the key: anything else must be percent-encoded. */
+            return -1;
         }
         if (c < 0x20 || c == 0x7f) return -1;
         if (o + 1 >= cap) return -1;
@@ -51,18 +57,6 @@ name_is(const char *p, size_t n, const char *name)
 }
 
 /* Case-insensitive (ASCII) name_is(). */
-static int
-name_is_ci(const char *p, size_t n, const char *name)
-{
-    if (strlen(name) != n) return 0;
-    for (size_t i = 0; i < n; i++) {
-        char c = p[i];
-        if (c >= 'A' && c <= 'Z') c = (char)(c + 'a' - 'A');
-        if (c != name[i]) return 0;
-    }
-    return 1;
-}
-
 int
 mqvpn_link_parse(const char *link, mqvpn_link_t *out)
 {
@@ -134,18 +128,6 @@ mqvpn_link_parse(const char *link, mqvpn_link_t *out)
         size_t nlen = eq ? (size_t)(eq - p) : plen2;
         const char *val = eq ? eq + 1 : p + plen2;
         size_t vlen = eq ? plen2 - nlen - 1 : 0;
-        /* A look-alike of "key"/"pin" ("PIN", "pin ", "p%69n") must not
-         * silently become an unknown parameter (a dropped pin would weaken
-         * the link): names are plain tokens, and case must match. */
-        for (size_t i = 0; i < nlen; i++) {
-            char c = p[i];
-            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') ||
-                  (c >= 'A' && c <= 'Z') || c == '.' || c == '-' || c == '_'))
-                return MQVPN_ERR_INVALID_ARG;
-        }
-        if ((name_is_ci(p, nlen, "key") || name_is_ci(p, nlen, "pin")) &&
-            !name_is(p, nlen, "key") && !name_is(p, nlen, "pin"))
-            return MQVPN_ERR_INVALID_ARG;
         if (name_is(p, nlen, "key")) {
             if (have_key) return MQVPN_ERR_INVALID_ARG;
             int n = pct_decode(val, vlen, key, sizeof(key));
@@ -158,9 +140,14 @@ mqvpn_link_parse(const char *link, mqvpn_link_t *out)
                 mqvpn_pin_decode(pin, raw) != 0)
                 return MQVPN_ERR_INVALID_ARG;
             have_pin = 1;
+        } else {
+            /* Only key and pin exist. An unknown, empty or look-alike name
+             * ("PIN", "xpin", "") is an error, never ignored: a dropped pin
+             * would silently weaken the link. */
+            return MQVPN_ERR_INVALID_ARG;
         }
         p += plen2;
-        if (*p == '&') p++;
+        if (*p == '&' && *++p == '\0') return MQVPN_ERR_INVALID_ARG; /* trailing '&' */
     }
     if (!have_key) return MQVPN_ERR_INVALID_ARG;
 

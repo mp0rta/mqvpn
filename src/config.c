@@ -1005,6 +1005,14 @@ static void
 handle_kv(mqvpn_file_config_t *cfg, int section, const char *key, const char *val,
           int lineno, const char *path, int *bad)
 {
+    /* A Pin outside [Server] would be dropped as an unknown key and the
+     * client would connect unpinned: fail the load instead. */
+    if (strcasecmp(key, "Pin") == 0 && section != SEC_SERVER) {
+        LOG_ERR("%s:%d: invalid Pin: it belongs in [Server]", path, lineno);
+        *bad = 1;
+        return;
+    }
+
     /* Complex keys first (lists / repeated keys / rule slots). */
     switch (section) {
     case SEC_INTERFACE:
@@ -1153,6 +1161,18 @@ mqvpn_config_load_json_filecfg(mqvpn_file_config_t *cfg, const char *json_text)
 
     yyjson_val *v = NULL;
     char s32[32];
+
+    size_t ki, kmax;
+    yyjson_val *kk, *kv;
+    yyjson_obj_foreach(root, ki, kmax, kk, kv)
+    {
+        (void)kv;
+        if (mqvpn_pin_key_is_miscased(yyjson_get_str(kk))) {
+            LOG_ERR("JSON: invalid pin key '%s'; write it as \"pin\"",
+                    yyjson_get_str(kk));
+            goto out;
+        }
+    }
 
     /* Mode has no INI counterpart (INI infers from Listen/Address). */
     if (json_copy_str(yyjson_obj_get(root, "mode"), s32, sizeof(s32)) == 0) {

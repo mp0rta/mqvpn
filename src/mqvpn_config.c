@@ -260,6 +260,14 @@ mqvpn_config_load_json(mqvpn_config_t *cfg, const char *json_text)
     int iv = 0;
     if (!yyjson_is_obj(root)) goto out;
 
+    size_t ki, kmax;
+    yyjson_val *kk, *kv;
+    yyjson_obj_foreach(root, ki, kmax, kk, kv)
+    {
+        (void)kv;
+        if (mqvpn_pin_key_is_miscased(yyjson_get_str(kk))) goto out;
+    }
+
     /* Lenient keys: a value of the wrong type leaves the field unchanged
      * (json_copy_str / json_get_int write nothing on failure). Strict keys
      * fail the whole call instead. */

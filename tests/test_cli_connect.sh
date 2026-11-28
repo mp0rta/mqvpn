@@ -56,6 +56,13 @@ printf '{"server":"h:443","pin":123}' >"$tmp/pin.json"
 expect_error 'invalid pin' --config "$tmp/pin.json"
 printf '{"server":"h:443","pin":"%s\\u0000x"}' "$PIN" >"$tmp/pin_nul.json"
 expect_error 'invalid pin' --config "$tmp/pin_nul.json"
+# A pin under a near-miss key or section must not be dropped.
+printf '{"server":"h:443","auth_key":"k","Pin":"%s"}' "$PIN" >"$tmp/pin_case.json"
+expect_error 'invalid pin key' --config "$tmp/pin_case.json"
+printf '[Server]\nAddress=h:443\n[Auth]\nKey=k\nPin=%s\n' "$PIN" >"$tmp/pin_sec.ini"
+expect_error 'invalid Pin: it belongs in [Server]' --config "$tmp/pin_sec.ini"
+printf 'Pin=%s\n[Server]\nAddress=h:443\n[Auth]\nKey=k\n' "$PIN" >"$tmp/pin_nosec.ini"
+expect_error 'invalid Pin: it belongs in [Server]' --config "$tmp/pin_nosec.ini"
 # --host is only for --show-link; --show-link is a server command.
 expect_error 'error: --host requires --show-link' --host 192.0.2.7
 expect_error 'error: --show-link cannot be used with --connect' --show-link --connect "$LINK"
@@ -64,12 +71,12 @@ expect_error 'error: --show-link needs an auth key' --show-link --host 192.0.2.7
 # --link-user picks one user's key for the link.
 CERT="$(dirname "$0")/certs/show_no_san.pem"
 expect_error 'error: --link-user requires --show-link' --link-user alice
-expect_error "error: --link-user: no user named 'bob'" \
+expect_error 'error: --link-user: no user with that name' \
     --show-link --host 192.0.2.7 --cert "$CERT" --user alice:SECRETKEY --link-user bob
 expect_error 'error: --show-link needs an auth key' \
     --show-link --host 192.0.2.7 --cert "$CERT" --user alice:SECRETKEY
 "$MQVPN" --show-link --host 192.0.2.7 --cert "$CERT" --auth-key GLOBALKEY \
-    --user alice:ALICEKEY --user carol:CAROLKEY --link-user carol >"$tmp/out"
+    --user alice:ALICEKEY --user carol:OLDKEY --user carol:CAROLKEY --link-user carol >"$tmp/out"
 if ! grep -q '^mqvpn://192\.0\.2\.7:443?key=CAROLKEY\(&pin=.*\)\?$' "$tmp/out"; then
     cat "$tmp/out" >&2
     echo "FAIL: --link-user did not put the user's key in the link" >&2

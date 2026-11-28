@@ -358,7 +358,7 @@ show_link_run(const char *listen_host, int listen_port, const char *cert_path,
             /* 0.0.0.0 / :: = every address: ask the routing table, same family only */
             if (is_unspecified(&ss) && show_link_probe(family, &ss) < 0) {
                 fprintf(stderr, "error: cannot find this server's address; use --host\n");
-                return 1;
+                return MQVPN_EXIT_NO_PUBLIC_ADDR;
             }
             if (!show_link_addr_is_public((const struct sockaddr *)&ss) ||
                 addr_to_string(&ss, host, sizeof(host)) < 0) {

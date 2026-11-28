@@ -111,7 +111,9 @@ if [ "$link_rc" -ne 0 ]; then
     if [ "$link_rc" -ne 3 ] && [ -n "$tmp_err" ] && [ -s "$tmp_err" ]; then
         cat "$tmp_err" >&2
     fi
-    if [ -z "$AUTH_KEY" ] && [ ${#LINK_ARGS[@]} -eq 0 ]; then
+    if [ "$link_rc" -ne 3 ] && [ ${#LINK_ARGS[@]} -gt 0 ]; then
+        echo "  Connection link: not shown. Check the name given to --user against the User lines in $CONF"
+    elif [ -z "$AUTH_KEY" ] && [ ${#LINK_ARGS[@]} -eq 0 ]; then
         echo "  Connection link: not shown. There is no shared auth key; run: sudo mqvpn-server-info --user NAME"
     else
         echo "  Connection link: not shown. Run: sudo mqvpn-server-info --host <public address>"

@@ -252,10 +252,11 @@ test_run(void)
     expect_link(buf, "2001:4860::9", 443, KEY, SELFSIGNED_PIN);
     assert(strncmp(buf, "mqvpn://[2001:4860::9]:443?key=", 31) == 0);
 
-    /* the probe fails for the family: an error, no switch to the other one */
+    /* the probe fails for the family: exit code 3, no switch to the other one */
     probe_v4 = probe_v6 = 0;
     probe_fail = 1;
-    assert(run("::", 443, "pin_selfsigned.pem", KEY, NULL, buf, sizeof(buf)) == 1);
+    assert(run("::", 443, "pin_selfsigned.pem", KEY, NULL, buf, sizeof(buf)) ==
+           MQVPN_EXIT_NO_PUBLIC_ADDR);
     assert(probe_v4 == 0 && probe_v6 == 1 && buf[0] == '\0');
     probe_fail = 0;
 

@@ -35,7 +35,7 @@ int show_link_addr_is_public(const struct sockaddr *sa);
 
 /* listen_host / listen_port / cert_path / auth_key come from the server
  * config. host_override is "ADDR", "ADDR:PORT", "[V6]:PORT" or NULL.
- * out is a terminal: link, QR, then the one-line secret notice.
+ * out is a terminal: link, QR, the client command, then the one-line secret notice.
  * out is not a terminal: the link only, one line.
  * Errors go to stderr and never include the link or the key.
  * Returns the process exit code: 0, 1, or MQVPN_EXIT_NO_PUBLIC_ADDR. */

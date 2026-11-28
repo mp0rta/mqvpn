@@ -35,6 +35,16 @@ mqvpn_pin_encode(const uint8_t in[MQVPN_PIN_LEN], char out[MQVPN_PIN_STR_LEN + 1
     out[o] = '\0';
 }
 
+/* 1 when a JSON key is "pin" in the wrong letter case ("Pin", "PIN"): JSON
+ * keys are case-sensitive, so it would be ignored and the pin silently lost. */
+static inline int
+mqvpn_pin_key_is_miscased(const char *k)
+{
+    if (!k || k[0] == '\0' || k[1] == '\0' || k[2] == '\0' || k[3] != '\0') return 0;
+    if (k[0] == 'p' && k[1] == 'i' && k[2] == 'n') return 0;
+    return (k[0] | 0x20) == 'p' && (k[1] | 0x20) == 'i' && (k[2] | 0x20) == 'n';
+}
+
 /* 0 on success; -1 unless s is exactly 43 chars of canonical base64url
  * (alphabet A-Z a-z 0-9 - _, no '=', unused trailing bits zero). */
 static inline int

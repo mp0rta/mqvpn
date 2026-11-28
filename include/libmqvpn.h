@@ -692,10 +692,10 @@ typedef struct mqvpn_link_s {
 
 /* Parse only; touches no config. Form: mqvpn://HOST[:PORT]?key=...&pin=...
  * (an IPv6 host is written in brackets in the link and returned without them).
- * key is required, pin optional. Values are percent-decoded once; '+' stays
- * '+'. Parameter names are matched exactly in lower case; unknown names are
- * ignored, except that a name containing '%' or a case variant of key or pin
- * (PIN, Key, ...) is rejected. Strict: anything ambiguous or malformed is an
+ * key is required, pin optional. Values are percent-decoded once; outside an
+ * escape only A-Z a-z 0-9 - . _ ~ may appear. key and pin are the only
+ * parameters, matched exactly in lower case: any other name (PIN, xpin, an
+ * empty one, ...) is rejected. Strict: anything ambiguous or malformed is an
  * error. On error returns MQVPN_ERR_INVALID_ARG and leaves *out unchanged. */
 MQVPN_API int mqvpn_link_parse(const char *link, mqvpn_link_t *out);
 

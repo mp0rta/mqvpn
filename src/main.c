@@ -558,13 +558,13 @@ main(int argc, char *argv[])
         if (link_user) {
             link_key = NULL;
             for (int i = 0; i < eff_n_users; i++) {
-                if (strcmp(eff_user_names[i], link_user) == 0) {
+                /* no break: a repeated name keeps its last key, as the server does */
+                if (strcmp(eff_user_names[i], link_user) == 0)
                     link_key = eff_user_keys[i];
-                    break;
-                }
             }
             if (!link_key) {
-                fprintf(stderr, "error: --link-user: no user named '%s'\n", link_user);
+                /* the name is not echoed: NAME:KEY typed here would leak the key */
+                fprintf(stderr, "error: --link-user: no user with that name\n");
                 return 1;
             }
         }

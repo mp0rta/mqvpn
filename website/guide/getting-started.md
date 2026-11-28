@@ -101,7 +101,7 @@ On the server, show the connection link:
 sudo mqvpn-server-info
 ```
 
-It prints the link (`mqvpn://…`) and a QR code of it (the QR code is drawn only when the command runs in a terminal; when its output is piped or saved to a file, only the link is printed) and, in a terminal, the command to run on the client. The link holds the server address, the auth key and the pin. On the client, connect with the link:
+It prints the link (`mqvpn://…`) and a QR code of it (the QR code is drawn only when the command runs in a terminal; when its output is piped or saved to a file, the QR code is left out) and, in a terminal, the command to run on the client. The link holds the server address, the auth key and the pin. On the client, connect with the link:
 
 ```bash
 sudo mqvpn --connect 'mqvpn://203.0.113.5:443?key=YOUR_KEY&pin=YOUR_PIN'
