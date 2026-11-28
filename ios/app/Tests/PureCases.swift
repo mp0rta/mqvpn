@@ -913,6 +913,7 @@ private func runLinkPromptCases() async -> Int {
         check(c.linkPrompt == .confirm(server: "203.0.113.5:8443", pinned: false, busy: false, error: nil), "2: pinned false")
         await c.confirmLink()
         check(c.draft.serverPin == "" && c.draft.authKey == "k2", "2: stored pin cleared")
+        check(st.persisted.last?.serverPin == "" && st.persisted.count == 1, "2: saved draft has no pin")
     }
     // 3, 4: rejections touch nothing and echo nothing
     do {
@@ -1006,10 +1007,28 @@ private func runLinkPromptCases() async -> Int {
         check(c.lastPersisted == base() && st.persisted.isEmpty && c.fieldErrors.isEmpty, "12: lastPersisted untouched, no save queued")
         await c.confirmLink()
         check(c.draft == base().withLink(link) && c.linkPrompt == nil && c.inputEpoch == 3, "12: retry applies")
+        check(st.persisted == [c.draft], "12: link saved exactly once")
         let (c2, st2) = make()
         c2.offerLink("l"); st2.failNext = true; await c2.confirmLink(); c2.dismissLink()
         check(c2.draft == base() && c2.linkPrompt == nil, "12: dismiss after failure keeps pre-apply draft")
     }
+    // 12b: an earlier unsaved edit keeps its save error across a failed link save
+    do {
+        let (c, st) = make()
+        c.update { $0.insecure = true }
+        st.failNext = true
+        _ = await c.flush()
+        let prior = c.saveError
+        check(prior != nil && c.draft != c.lastPersisted, "12b: earlier save error set")
+        let pre = c.draft
+        c.offerLink("l"); st.failNext = true
+        await c.confirmLink()
+        check(c.draft == pre && c.saveError == prior, "12b: pre-import draft and saveError restored")
+        let (c2, st2) = make()
+        c2.offerLink("l"); st2.failNext = true; await c2.confirmLink()
+        check(c2.saveError == nil, "12b: clean draft -> no save error")
+    }
+    // 10b: unlisted-field safety net is covered by errors.isEmpty; see confirmLink
     // 13: offer before load
     do {
         let st = FakeDraftStore(); let c = SettingsCore(store: st)
@@ -1028,10 +1047,13 @@ private func runLinkPromptCases() async -> Int {
         c.offerLink("l"); await c.confirmLink()
         c.update { $0.addressText = "other.net:9" }
         c.update { $0.authKey = "k9" }
-        c.update { $0.insecure = false; $0.hybrid = $0.hybrid }
-        check(c.draft.serverPin == PIN, "14: pin survives")
+        let paths0 = c.draft.paths
+        c.update { $0.paths = PathPolicy(wifi: true, cellular: false) }
+        check(c.draft.paths != paths0 && c.draft.serverPin == PIN, "14: pin survives")
+        let beforeClear = c.draft
         c.update { $0.serverPin = "" }
-        check(c.draft.serverPin == "" && c.draft.authKey == "k9" && c.draft.addressText == "other.net:9", "14: only the pin cleared")
+        var expect = beforeClear; expect.serverPin = ""
+        check(c.draft == expect && c.draft.serverPin == "", "14: only the pin cleared")
     }
     // 15: update(inputAt:)
     do {
@@ -1042,6 +1064,8 @@ private func runLinkPromptCases() async -> Int {
         let applied = c.draft; let n = st.persisted.count
         c.update(inputAt: 0) { $0.addressText = "stale.net:1" }
         check(c.draft == applied && st.persisted.count == n, "15: stale after apply ignored")
+        c.update(inputAt: 1) { $0.addressText = "fresh.net:1" }
+        check(c.draft.addressText == "fresh.net:1", "15: fresh epoch after apply applied")
         let (r, rs) = make()
         r.offerLink("l"); rs.failNext = true; await r.confirmLink()
         check(r.inputEpoch == 2, "15: epoch 2 after rollback")

@@ -183,9 +183,13 @@ final class SettingsCore {
         guard editable() else { return show(busy: false, error: "Disconnect first") }
         let next = draft.withLink(link)
         let errors = next.fieldErrors()
-        let first = [AppDraft.Field.address, .reorderPorts, .redundantPorts, .paths].compactMap { errors[$0] }.first
-        if let first { return show(busy: false, error: "Fix this in Settings first: " + first) }
+        if !errors.isEmpty {
+            let listed = [AppDraft.Field.address, .reorderPorts, .redundantPorts, .paths].compactMap { errors[$0] }
+            let text = listed.first ?? errors.values.sorted().first ?? ""
+            return show(busy: false, error: "Fix this in Settings first: " + text)
+        }
         let before = draft
+        let priorSaveError = saveError
         update { $0 = next }
         inputEpoch += 1
         show(busy: autosave, error: nil)
@@ -193,7 +197,7 @@ final class SettingsCore {
             // Put the pre-apply draft back without queuing a save: a failed save changes nothing.
             draft = before
             fieldErrors = before.fieldErrors()
-            saveError = nil
+            saveError = before == lastPersisted ? nil : priorSaveError   // never the store's text from this attempt
             inputEpoch += 1
             return show(busy: false, error: "Couldn't save the server. Try again.")   // fixed text: the store's error stays unpublished
         }
