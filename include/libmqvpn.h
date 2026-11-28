@@ -683,14 +683,19 @@ MQVPN_API int mqvpn_config_set_cc(mqvpn_config_t *cfg, mqvpn_cc_t cc);
 
 /* A parsed mqvpn://HOST[:PORT]?key=<auth key>[&pin=<pin>] connection link. */
 typedef struct mqvpn_link_s {
-    uint32_t struct_size; /* caller sets sizeof(mqvpn_link_t) */
+    uint32_t struct_size; /* caller sets sizeof(mqvpn_link_t) before the call */
     char host[256];       /* IPv4, IPv6 without brackets, or hostname */
     int port;             /* 443 when the link has none */
     char auth_key[256];   /* percent-decoded */
     char pin[44];         /* "" when the link has no pin */
 } mqvpn_link_t;
 
-/* Parse only; touches no config. Strict: anything ambiguous or malformed is an
+/* Parse only; touches no config. Form: mqvpn://HOST[:PORT]?key=...&pin=...
+ * (an IPv6 host is written in brackets in the link and returned without them).
+ * key is required, pin optional. Values are percent-decoded once; '+' stays
+ * '+'. Parameter names are matched exactly in lower case; unknown names are
+ * ignored, except that a name containing '%' or a case variant of key or pin
+ * (PIN, Key, ...) is rejected. Strict: anything ambiguous or malformed is an
  * error. On error returns MQVPN_ERR_INVALID_ARG and leaves *out unchanged. */
 MQVPN_API int mqvpn_link_parse(const char *link, mqvpn_link_t *out);
 
@@ -885,9 +890,9 @@ MQVPN_API int mqvpn_config_set_clock(mqvpn_config_t *cfg, mqvpn_clock_fn clock_f
  * full TLS handshake, on the thread that drives tick(); it must not re-enter
  * libmqvpn. A resumed TLS 1.3 session would reuse the original decision
  * without calling it again (the client does not feed session tickets back
- * today, so every handshake is a full one). When set, the verifier is the
- * sole judge of chain and hostname — the library's root store is not
- * consulted. When unset, the library verifies against its default root
+ * today, so every handshake is a full one). When set and no pin is set, the
+ * verifier is the sole judge of chain and hostname — the library's root store
+ * is not consulted. When unset, the library verifies against its default root
  * paths (by default /etc/ssl/cert.pem and /etc/ssl/certs from the
  * build-time OPENSSLDIR, overridable with SSL_CERT_FILE / SSL_CERT_DIR; on
  * macOS that is the system-provided bundle, not the Keychain). Platforms
@@ -899,7 +904,8 @@ MQVPN_API int mqvpn_config_set_clock(mqvpn_config_t *cfg, mqvpn_clock_fn clock_f
  * client then goes to CLOSED even with reconnect enabled. insecure=1
  * checks nothing, so it never reports MQVPN_ERR_TLS, and
  * takes precedence over a verifier (a WARN is logged at client creation).
- * Passing fn=NULL restores library-side verification (ctx is ignored). ctx
+ * Passing fn=NULL restores library-side verification when no pin is set
+ * (ctx is ignored). ctx
  * must stay valid until the client is destroyed (the config is copied at
  * client creation). When a server pin is set (mqvpn_config_set_server_pin),
  * the verifier is not called: the pin is the sole judge (hostname, expiry and

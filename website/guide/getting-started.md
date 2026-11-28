@@ -101,13 +101,13 @@ On the server, show the connection link:
 sudo mqvpn-server-info
 ```
 
-It prints the link (`mqvpn://…`) and a QR code of it. The link holds the server address, the auth key and the pin. On the client, connect with the link:
+It prints the link (`mqvpn://…`) and a QR code of it (the QR code is drawn only when the command runs in a terminal; when its output is piped or saved to a file, only the link is printed). The link holds the server address, the auth key and the pin. On the client, connect with the link:
 
 ```bash
 sudo mqvpn --connect 'mqvpn://203.0.113.5:443?key=YOUR_KEY&pin=YOUR_PIN'
 ```
 
-Keep the link in single quotes; it contains `?` and `&`.
+Keep the link in single quotes; it contains `?` and `&`. In the Windows Command Prompt, use double quotes instead.
 
 Multipath (multiple interfaces):
 
@@ -123,15 +123,15 @@ sudo mqvpn --connect 'mqvpn://203.0.113.5:443?key=YOUR_KEY&pin=YOUR_PIN' \
     --dns 1.1.1.1 --dns 8.8.8.8
 ```
 
-`--connect` can be combined with other client options such as `--kill-switch`, and with `--config FILE` (the link then replaces the server address, key and pin of the file). It cannot be combined with `--server`, `--auth-key`, `--pin` or `--insecure`. It works in the client on Linux, Windows and macOS.
+`--connect` can be combined with other client options such as `--kill-switch`, and with `--config FILE` (the link then replaces the server address, key and pin of the file). It cannot be combined with `--server`, `--auth-key`, `--pin`, `--insecure` or `--mode server`. When `--connect` is used with `--config`, the file's `Insecure` and `ServerName` settings are not used. It works in the client on Linux, Windows and macOS.
 
 ::: warning
-The link and the QR code contain the auth key. Treat them like a password: do not post screenshots, and remember that anyone with the link can connect. A link typed on a command line is also kept in your shell history.
+The link and the QR code contain the auth key. Treat them like a password: do not post screenshots, and remember that anyone with the link can connect. A link typed on a command line is also kept in your shell history, and while the client runs, the link (and so the auth key) is visible to other users of that computer in the process list, the same as with `--auth-key`.
 :::
 
 ### About the link
 
-- With the certificate that the install generated, the link includes a `pin`. The client then trusts only a server that holds that key; it does not check the certificate's name, expiry or issuer. The link keeps working if the certificate is re-issued with the same key (for example after it expires). If the server's key is replaced, clients need the new link.
+- With the certificate that the install generated, the link includes a `pin`. The client then trusts only a server that holds that key; it does not check the certificate's name, expiry or issuer, so the certificate's expiry date does not matter. The link also keeps working if the certificate is re-issued with the same key. If the server's key is replaced, clients need the new link.
 - With a certificate from a certificate authority (such as Let's Encrypt), the link has no `pin`. The host is the certificate's first DNS name (or the one you give with `--host`), and the client checks the certificate as usual.
 - The address in the link is the server's own address. If that address is a private one (as on AWS, GCP and similar clouds, or behind a home router), `mqvpn-server-info` asks an external service (`ifconfig.me`) once for the server's public address. If the server's address is public on its own interface (most VPS providers), nothing is asked. To set the address yourself, and to ask nothing, use `sudo mqvpn-server-info --host ADDR[:PORT]`. If the lookup fails, it prints a hint to do this.
 - The QR code is a convenient way to carry the link: any QR reader shows the `mqvpn://…` text. The Android and iOS apps do not read it yet.
