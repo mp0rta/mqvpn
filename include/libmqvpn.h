@@ -681,6 +681,19 @@ MQVPN_API int mqvpn_config_set_allow_client_scheduler(mqvpn_config_t *cfg, int e
 MQVPN_API int mqvpn_config_set_request_server_scheduler(mqvpn_config_t *cfg, int enabled);
 MQVPN_API int mqvpn_config_set_cc(mqvpn_config_t *cfg, mqvpn_cc_t cc);
 
+/* A parsed mqvpn://HOST[:PORT]?key=<auth key>[&pin=<pin>] connection link. */
+typedef struct mqvpn_link_s {
+    uint32_t struct_size; /* caller sets sizeof(mqvpn_link_t) */
+    char host[256];       /* IPv4, IPv6 without brackets, or hostname */
+    int port;             /* 443 when the link has none */
+    char auth_key[256];   /* percent-decoded */
+    char pin[44];         /* "" when the link has no pin */
+} mqvpn_link_t;
+
+/* Parse only; touches no config. Strict: anything ambiguous or malformed is an
+ * error. On error returns MQVPN_ERR_INVALID_ARG and leaves *out unchanged. */
+MQVPN_API int mqvpn_link_parse(const char *link, mqvpn_link_t *out);
+
 /* Reinjection (speculative multipath duplication of unacked data). OFF by
  * default. The deadline-mode params are validated as a group: srtt_factor_pct
  * in [100,1000] (percent, e.g. 110 = 1.10x srtt), hard_deadline_ms and

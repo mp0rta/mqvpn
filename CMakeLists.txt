@@ -240,6 +240,7 @@ set(MQVPN_LIB_SOURCES
     src/mqvpn_conn_settings.c
     src/mqvpn_engine_keys.c
     src/mqvpn_pin.c
+    src/mqvpn_link.c
     src/mqvpn_util.c
     src/path_state_machine.c
     src/flow_sched.c
@@ -1358,6 +1359,12 @@ if(BUILD_TESTING)
     target_compile_definitions(test_pin PRIVATE TEST_CERT_DIR="${CMAKE_SOURCE_DIR}/tests/certs")
     set_target_properties(test_pin PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/tests)
     add_test(NAME test_pin COMMAND test_pin)
+
+    add_executable(test_link tests/test_link.c)
+    target_link_libraries(test_link mqvpn_lib ${XQUIC_LIB} ${SSL_LIB} ${CRYPTO_LIB} dl m stdc++)
+    target_include_directories(test_link PRIVATE ${CMAKE_SOURCE_DIR}/src ${XQUIC_INCLUDE_DIR})
+    set_target_properties(test_link PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/tests)
+    add_test(NAME test_link COMMAND test_link)
 
     add_executable(test_cert_decision tests/test_cert_decision.c)
     target_link_libraries(test_cert_decision mqvpn_lib ${XQUIC_LIB} ${SSL_LIB} ${CRYPTO_LIB} dl m stdc++)
