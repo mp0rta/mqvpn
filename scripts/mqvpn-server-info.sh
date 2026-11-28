@@ -111,10 +111,12 @@ if [ "$link_rc" -ne 0 ]; then
     if [ "$link_rc" -ne 3 ] && [ -n "$tmp_err" ] && [ -s "$tmp_err" ]; then
         cat "$tmp_err" >&2
     fi
-    if [ "$link_rc" -ne 3 ] && [ ${#LINK_ARGS[@]} -gt 0 ]; then
-        echo "  Connection link: not shown. Check the name given to --user against the User lines in $CONF"
-    elif [ -z "$AUTH_KEY" ] && [ ${#LINK_ARGS[@]} -eq 0 ]; then
+    if [ -z "$AUTH_KEY" ] && [ ${#LINK_ARGS[@]} -eq 0 ]; then
         echo "  Connection link: not shown. There is no shared auth key; run: sudo mqvpn-server-info --user NAME"
+    elif [ ${#LINK_ARGS[@]} -gt 0 ]; then
+        # the name is not echoed back: NAME:KEY typed by mistake would show the key
+        echo "  Connection link: not shown. Check the name given to --user against the User lines in"
+        echo "  $CONF, then run: sudo mqvpn-server-info --user NAME --host <public address>"
     else
         echo "  Connection link: not shown. Run: sudo mqvpn-server-info --host <public address>"
     fi

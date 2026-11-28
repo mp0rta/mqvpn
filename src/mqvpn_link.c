@@ -188,10 +188,13 @@ mqvpn_link_format(const char *host, int port, const char *auth_key, const char *
 {
     if (!host || !auth_key || !out || out_len == 0 || port < 1 || port > 65535) return -1;
     /* Refuse what mqvpn_link_parse() would reject: an empty or bracketed host
-     * (the brackets are added here) and a key of 0 or more than 255 bytes. */
+     * (the brackets are added here), a key of 0 or more than 255 bytes, and
+     * a control byte in the key. */
     if (host[0] == '\0' || host[0] == '[' || auth_key[0] == '\0' ||
         strlen(auth_key) > 255)
         return -1;
+    for (const char *k = auth_key; *k; k++)
+        if ((unsigned char)*k < 0x20 || *k == 0x7f) return -1;
     int v6 = strchr(host, ':') != NULL;
     char num[8];
     size_t o = 0;

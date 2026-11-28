@@ -77,6 +77,8 @@ main(void)
         /* never produce a link that mqvpn_link_parse() rejects */
         assert(mqvpn_link_format("[::1]", 443, "k", NULL, buf, sizeof(buf)) == -1);
         assert(mqvpn_link_format("h", 443, "", NULL, buf, sizeof(buf)) == -1);
+        assert(mqvpn_link_format("h", 443, "a\nb", NULL, buf, sizeof(buf)) == -1);
+        assert(mqvpn_link_format("h", 443, "a\x7f", NULL, buf, sizeof(buf)) == -1);
         char longkey[257];
         memset(longkey, 'a', 256);
         longkey[256] = '\0';

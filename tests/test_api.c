@@ -326,6 +326,11 @@ TEST(config_load_json_pin)
     ASSERT_EQ(mqvpn_config_load_json(cfg, "{\"pin\":123}"), MQVPN_ERR_INVALID_ARG);
     ASSERT_EQ(mqvpn_config_load_json(cfg, "{\"pin\":\"abc\"}"), MQVPN_ERR_INVALID_ARG);
     ASSERT_EQ(mqvpn_config_load_json(cfg, "{\"pin\":\"\"}"), MQVPN_ERR_INVALID_ARG);
+    /* 43 bytes that start with a NUL must not read as "clear the pin" */
+    ASSERT_EQ(mqvpn_config_load_json(
+                  cfg, "{\"pin\":\"\\u0000AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}"),
+              MQVPN_ERR_INVALID_ARG);
+    ASSERT_EQ(mqvpn_config_load_json(cfg, "{\"Pin\":\"abc\"}"), MQVPN_ERR_INVALID_ARG);
     ASSERT_EQ(cfg->has_server_pin, 0);
     snprintf(json, sizeof(json), "{\"pin\":\"%s\"}", good);
     ASSERT_EQ(mqvpn_config_load_json(cfg, json), MQVPN_OK);

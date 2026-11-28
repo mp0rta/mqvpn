@@ -304,6 +304,7 @@ mqvpn_config_load_json(mqvpn_config_t *cfg, const char *json_text)
     v = yyjson_obj_get(root, "pin");
     if (v) {
         if (!yyjson_is_str(v) || yyjson_get_len(v) != MQVPN_PIN_STR_LEN ||
+            strlen(yyjson_get_str(v)) != MQVPN_PIN_STR_LEN || /* embedded NUL */
             mqvpn_config_set_server_pin(cfg, yyjson_get_str(v)) != MQVPN_OK)
             goto out;
     }

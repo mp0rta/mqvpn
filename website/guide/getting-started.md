@@ -126,7 +126,7 @@ sudo mqvpn --connect 'mqvpn://203.0.113.5:443?key=YOUR_KEY&pin=YOUR_PIN' \
 `--connect` can be combined with other client options such as `--kill-switch`, and with `--config FILE` (the link then replaces the server address, key and pin of the file). It cannot be combined with `--server`, `--auth-key`, `--pin`, `--insecure` or `--mode server`. When `--connect` is used with `--config`, the file's `Insecure` and `ServerName` settings are not used. It works in the client on Linux, Windows and macOS.
 
 ::: warning
-The link and the QR code contain the auth key. Treat them like a password: do not post screenshots, and remember that anyone with the link can connect. A link typed on a command line is also kept in your shell history, and while the client runs, the link (and so the auth key) is visible to other users of that computer in the process list, the same as with `--auth-key`.
+The link and the QR code contain the auth key. Treat them like a password: do not post screenshots, and remember that anyone with the link can connect. A link typed on a command line is also kept in your shell history, and while the client runs, the link (and so the auth key) is visible to other users of that computer in the process list, the same as with `--auth-key`. Take the link only from the server's owner, over a channel you trust: a link that someone changed on the way can point the client at their server.
 :::
 
 ### About the link
