@@ -2496,7 +2496,7 @@ TEST(client_reconnect_clears_backpressure)
     mqvpn_client_set_tun_active(lb.cli, 1, -1);
     /* Without the datagram queue, which takes what xquic refuses (tested in
      * client_reconnect_drops_dgram_queue). */
-    ASSERT_EQ(mqvpn_client_test_drop_dgram_fq(lb.cli), 0);
+    ASSERT_EQ(mqvpn_client_test_set_dgram_fq(lb.cli, 0), 0);
 
     /* No pump: nothing leaves xquic's send queue, so it fills. */
     uint8_t pkt[1000];

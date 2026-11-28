@@ -920,19 +920,21 @@ mqvpn_client_test_kill_conn(mqvpn_client_t *c)
     return 0;
 }
 
-/* Test-only: the current connection's datagram queue. _drop_dgram_fq frees
- * it, so a test can reach the backpressure stop that a full xquic send queue
- * takes without one; the next connection gets a new queue. _dgram_fq_dropped
- * returns the packets the queue dropped, -1 without a queue. Hidden from
+/* Test-only: the current connection's datagram queue. _set_dgram_fq(c, 0)
+ * frees it, so a test can reach the backpressure stop that a full xquic send
+ * queue takes without one (the next connection gets a new queue);
+ * _set_dgram_fq(c, 1) gives a test connection one. _dgram_fq_dropped returns
+ * the packets the queue dropped, -1 without a queue. Hidden from
  * libmqvpn.so's dynamic export table (not part of the public ABI). */
 MQVPN_INTERNAL
 int
-mqvpn_client_test_drop_dgram_fq(mqvpn_client_t *c)
+mqvpn_client_test_set_dgram_fq(mqvpn_client_t *c, int on)
 {
     if (!c || !c->conn) return -1;
     mqvpn_dgram_fq_free(c->conn->dgram_fq);
-    c->conn->dgram_fq = NULL;
-    return 0;
+    c->conn->dgram_fq =
+        on ? mqvpn_dgram_fq_new(MQVPN_DGRAM_FQ_MAX_BYTES, MQVPN_DGRAM_FQ_QUANTUM) : NULL;
+    return on && !c->conn->dgram_fq ? -1 : 0;
 }
 
 MQVPN_INTERNAL
@@ -4286,8 +4288,8 @@ redundant_usable_paths(mqvpn_client_t *c, cli_conn_t *conn, int *out)
 }
 
 /* Send one framed redundant packet on every selected path. Returns 1 when at
- * least one copy was accepted (counted), -1 for backpressure (latched), 0 to
- * fall back to the ordinary send. */
+ * least one copy was accepted (counted), -1 for backpressure (latched, only
+ * without the datagram queue), 0 to fall back to the ordinary send. */
 static int
 tun_send_redundant(mqvpn_client_t *c, cli_conn_t *conn, const uint8_t *frame, size_t n)
 {
@@ -4322,7 +4324,9 @@ tun_send_redundant(mqvpn_client_t *c, cli_conn_t *conn, const uint8_t *frame, si
         c->dgram_sent++;
         return 1;
     }
-    if (eagain) {
+    /* With the datagram queue the ordinary send queues it; stopping the
+     * TUN here would hold up every other flow. */
+    if (eagain && !conn->dgram_fq) {
         conn->backpressure = 1; /* as the ordinary send: this packet is dropped */
         return -1;
     }

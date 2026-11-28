@@ -4221,6 +4221,33 @@ TEST(redundant_send_eagain_all_paths)
     rt_done(c);
 }
 
+/* With the datagram queue, copies refused on every path go to the ordinary
+ * send, which queues the packet: no backpressure stop, so other flows keep
+ * going. */
+TEST(redundant_send_eagain_all_paths_queues)
+{
+    mqvpn_client_t *c = rt_client(NULL, 0, 0, 0);
+    ASSERT_EQ(mqvpn_client_test_set_dgram_fq(c, 1), 0);
+    rt_stub_t s;
+    rt_stub_init(&s, 10);
+    s.ret_default = -XQC_EAGAIN;
+    uint8_t pkt[100];
+    rt_udp_pkt(pkt, sizeof(pkt), 5000);
+    ASSERT_EQ(mqvpn_client_test_redundant_send(c, pkt, sizeof(pkt), rt_send, &s),
+              MQVPN_OK);
+    /* both copies, the ordinary send, then the queue's drain retrying it */
+    ASSERT_EQ(s.n, 4);
+    ASSERT_EQ(s.path[2], UINT64_MAX);
+    ASSERT_EQ(s.path[3], UINT64_MAX);
+    ASSERT_EQ(rt_stat(c, 0), 0);
+    /* not latched: the next packet is taken too */
+    rt_udp_pkt(pkt, sizeof(pkt), 5001);
+    ASSERT_EQ(mqvpn_client_test_redundant_send(c, pkt, sizeof(pkt), rt_send, &s),
+              MQVPN_OK);
+    ASSERT_EQ(mqvpn_client_test_dgram_fq_dropped(c), 0);
+    rt_done(c);
+}
+
 TEST(redundant_send_partial_eagain)
 {
     mqvpn_client_t *c = rt_client(NULL, 0, 0, 0);
@@ -4702,6 +4729,7 @@ main(void)
 
     run_redundant_send_every_path();
     run_redundant_send_eagain_all_paths();
+    run_redundant_send_eagain_all_paths_queues();
     run_redundant_send_partial_eagain();
     run_redundant_send_hard_errors_fall_back();
     run_redundant_send_mixed_error_eagain();
