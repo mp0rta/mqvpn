@@ -11,6 +11,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboard
@@ -18,20 +19,20 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogWindowProvider
 import com.mqvpn.app.ui.theme.LocalMqColors
 import kotlinx.coroutines.launch
 
 @Composable
 fun LinkPromptDialog(prompt: LinkPrompt, current: String?, canApply: Boolean, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     val c = LocalMqColors.current
-    // The dialog has its own window: drop touches that arrive while another app's window covers it.
-    LocalView.current.filterTouchesWhenObscured = true
     when (prompt) {
         is LinkPrompt.Confirm -> AlertDialog(
             onDismissRequest = onDismiss,
             containerColor = c.card,
             title = { Text("Add this server?", color = c.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
             text = {
+                DropObscuredTouches()
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     InfoRow("Server", prompt.server)
                     InfoRow("Security", if (prompt.pinned) "Server key pinned" else "Verified by certificate")
@@ -48,9 +49,22 @@ fun LinkPromptDialog(prompt: LinkPrompt, current: String?, canApply: Boolean, on
         is LinkPrompt.Rejected -> AlertDialog(
             onDismissRequest = onDismiss,
             containerColor = c.card,
-            text = { Text(prompt.message, color = c.text, fontSize = 14.sp) },
+            text = {
+                DropObscuredTouches()
+                Text(prompt.message, color = c.text, fontSize = 14.sp)
+            },
             confirmButton = { TextButton(onDismiss) { Text("OK", color = c.accent) } },
         )
+    }
+}
+
+/** Called from inside dialog content: the dialog's own window drops touches while another app's window covers it. */
+@Composable
+private fun DropObscuredTouches() {
+    val v = LocalView.current
+    DisposableEffect(v) {
+        (v.parent as? DialogWindowProvider)?.window?.decorView?.filterTouchesWhenObscured = true
+        onDispose {}
     }
 }
 
