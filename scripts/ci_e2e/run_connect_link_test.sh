@@ -418,6 +418,52 @@ fi
 verdict "Case 7 (terminal output)" "$ok"
 
 echo ""
+echo "=== Case 8: server with a CA-issued certificate ==="
+stop_server
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
+    -keyout "${WORK_DIR}/ca.key" -out "${WORK_DIR}/ca.crt" -days 30 -nodes \
+    -subj "/CN=mqvpn-connlink-ca" 2>/dev/null
+openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
+    -keyout "${WORK_DIR}/c.key" -out "${WORK_DIR}/c.csr" -nodes \
+    -subj "/CN=vpn.test" 2>/dev/null
+printf 'subjectAltName=DNS:vpn.test\n' > "${WORK_DIR}/c.ext"
+openssl x509 -req -in "${WORK_DIR}/c.csr" -CA "${WORK_DIR}/ca.crt" \
+    -CAkey "${WORK_DIR}/ca.key" -CAcreateserial -days 30 \
+    -extfile "${WORK_DIR}/c.ext" -out "${WORK_DIR}/c.crt" 2>/dev/null
+start_server "${WORK_DIR}/c.crt" "${WORK_DIR}/c.key"
+cat > "${WORK_DIR}/server_c.conf" <<CONF
+[Interface]
+Listen = ${SERVER_ADDR}
+
+[TLS]
+Cert = ${WORK_DIR}/c.crt
+Key = ${WORK_DIR}/c.key
+
+[Auth]
+Key = ${PSK}
+CONF
+# A CA certificate gives a link without a pin. The namespaces have no DNS, so
+# the link carries the address and the name goes in --tls-server-name.
+LINK_CA=$(ip netns exec "$NS_SVR" "$MQVPN" --show-link --config "${WORK_DIR}/server_c.conf" \
+    --host "${SERVER_ADDR%:*}")
+if [ "$LINK_CA" != "mqvpn://${SERVER_ADDR}?key=${PSK_ENC}" ]; then
+    echo "FAIL: the link for a CA certificate must carry no pin"
+    echo "  lines: $(printf '%s\n' "$LINK_CA" | wc -l) has_pin: $([[ $LINK_CA == *pin=* ]] && echo yes || echo no)"
+    exit 1
+fi
+expect_reject "Case 8a (CA link, CA not trusted)" --connect "$LINK_CA" \
+    --tls-server-name vpn.test
+export SSL_CERT_FILE="${WORK_DIR}/ca.crt"
+expect_connect "Case 8b (CA link, CA trusted)" --connect "$LINK_CA" \
+    --tls-server-name vpn.test
+expect_reject "Case 8c (CA link, wrong server name)" --connect "$LINK_CA" \
+    --tls-server-name other.test
+# The certificate passes the CA check, but the pin names another key.
+expect_reject "Case 8d (CA-valid certificate, wrong pin)" --mode client \
+    --server "$SERVER_ADDR" --auth-key "$PSK" --tls-server-name vpn.test --pin "$PIN_B"
+unset SSL_CERT_FILE
+
+echo ""
 if [ "$FAILED" -ne 0 ]; then
     echo "=== connect link tests: ${FAILED} case(s) FAILED ==="
     exit 1
