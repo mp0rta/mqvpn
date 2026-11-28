@@ -32,7 +32,7 @@
  * and clang reject the unit test's compile with an error that names the new
  * value on the line of its switch, with or without -Wall and -Werror. (CBMC
  * does not check -Wswitch.) The existing pins on the last value of
- * path_lifecycle_t and path_event_t (src/path_state_machine.h:93-99) catch
+ * path_lifecycle_t and path_event_t (src/path_state_machine.h) catch
  * an insertion or a reorder, not an appended value. The functions are never
  * called. */
 #pragma GCC diagnostic push
