@@ -762,7 +762,8 @@ resolve_names(const mqvpn_file_config_t *f, struct eff_settings *eff)
 
 /* The cfg the client platform runs: the merged settings and the keys only the
  * config file sets, with the server address already parsed. Warns about
- * backup paths that will not act as backups. */
+ * backup paths that will not act as backups. tests/test_cli_cfg.c checks that
+ * every config key reaches this cfg or the server's. */
 static void
 build_client_cfg(const mqvpn_file_config_t *f, const struct eff_settings *eff,
                  const char *host, int port, mqvpn_client_cfg_t *cfg)
@@ -882,7 +883,9 @@ run_client(const struct cli_args *cli, const mqvpn_file_config_t *f,
 }
 
 /* The cfg the server platform runs: the merged settings and the keys only
- * the config file sets, with the listen address already parsed. */
+ * the config file sets, with the listen address already parsed.
+ * tests/test_cli_cfg.c checks that every config key reaches this cfg or the
+ * client's. */
 static void
 build_server_cfg(const mqvpn_file_config_t *f, const struct eff_settings *eff,
                  const char *bind_addr, int bind_port, mqvpn_server_cfg_t *cfg)
