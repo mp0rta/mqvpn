@@ -2576,15 +2576,7 @@ forward_inner_ip(cli_conn_t *conn, const uint8_t *pkt, size_t len)
     uint8_t *fwd_pkt = len <= sizeof(stack_buf) ? stack_buf : malloc(len);
     if (!fwd_pkt) return;
     memcpy(fwd_pkt, pkt, len);
-    if (ip_ver == 4) {
-        fwd_pkt[8]--;
-        uint32_t sum = ((uint32_t)fwd_pkt[10] << 8 | fwd_pkt[11]) + 0x0100;
-        sum = (sum & 0xFFFF) + (sum >> 16);
-        fwd_pkt[10] = (sum >> 8) & 0xFF;
-        fwd_pkt[11] = sum & 0xFF;
-    } else {
-        fwd_pkt[7]--;
-    }
+    mqvpn_ip_dec_ttl(fwd_pkt, ip_ver);
 
     c->dgram_recv++;
     c->bytes_rx += len;
