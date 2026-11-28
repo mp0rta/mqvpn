@@ -28,9 +28,13 @@ targets:
       # needed by the app (and the host test defines main()) — exclude them.
       - path: Shared
         excludes: ["*.c"]
+      # mqvpn_link_parse(): needs only libc and headers; the rest of libmqvpn
+      # stays in the extension.
+      - path: ../../src/mqvpn_link.c
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.mqvpn.app
+        SWIFT_OBJC_BRIDGING_HEADER: App/BridgingHeader.h
         # iPhone only: the UI is a portrait phone layout (iPad would require
         # every orientation for multitasking, and App Store upload rejects it
         # without). Per target: XcodeGen's target default ("1,2") wins over
