@@ -256,6 +256,8 @@ set(MQVPN_LIB_SOURCES
 )
 
 include_directories(${CMAKE_SOURCE_DIR}/third_party/yyjson)
+# qrcodegen: used only by the CLI's terminal QR drawing (src/qr_term.c).
+include_directories(${CMAKE_SOURCE_DIR}/third_party/qrcodegen)
 
 # Vendored code: silence its warnings only (first-party -Werror / /WX stay).
 # COMPILE_FLAGS (a string) because the COMPILE_OPTIONS source property needs
@@ -266,6 +268,8 @@ if(MSVC)
 else()
     set(YYJSON_WARN_FLAGS "-w")
 endif()
+set_source_files_properties(third_party/qrcodegen/qrcodegen.c PROPERTIES
+    COMPILE_FLAGS "${YYJSON_WARN_FLAGS}")
 set_source_files_properties(third_party/yyjson/yyjson.c PROPERTIES
     COMPILE_FLAGS "${YYJSON_WARN_FLAGS}"
     COMPILE_DEFINITIONS "YYJSON_DISABLE_FILE;YYJSON_DISABLE_UTILS;YYJSON_DISABLE_INCR_READER;YYJSON_READER_DEPTH_LIMIT=32")
@@ -496,6 +500,8 @@ add_executable(mqvpn
     src/platform/windows/cert_verify.c
     src/config.c
     src/compat/getopt.c
+    src/qr_term.c
+    third_party/qrcodegen/qrcodegen.c
 )
 
 target_include_directories(mqvpn PRIVATE
@@ -868,6 +874,8 @@ add_executable(mqvpn
     src/platform/linux/dns.c
     src/platform/posix/dns_common.c
     src/config.c
+    src/qr_term.c
+    third_party/qrcodegen/qrcodegen.c
 )
 
 target_include_directories(mqvpn PRIVATE
@@ -978,6 +986,8 @@ if(BUILD_TESTING)
     add_executable(test_config_bridge tests/test_config_bridge.c src/platform/client_config_bridge.c src/mqvpn_config.c src/redundant_tx.c src/log.c third_party/yyjson/yyjson.c)
     # CLI link handling: the unit test needs only cli_connect.c.
     add_executable(test_cli_connect tests/test_cli_connect.c src/cli_connect.c)
+    # Terminal QR drawing: the unit test compiles qr_term.c and qrcodegen.c itself.
+    add_executable(test_qr_term tests/test_qr_term.c src/qr_term.c third_party/qrcodegen/qrcodegen.c)
     add_executable(test_classifier tests/test_classifier.c src/hybrid/classifier.c)
     add_executable(test_icmp tests/test_icmp.c src/icmp.c)
     # test_reorder_gate exercises src/reorder_gate.h (shared STAMP/RAW/DROP_MTU
@@ -993,7 +1003,7 @@ if(BUILD_TESTING)
     # Sizes of the structs the getters fill in, per soname (compile-time only).
     add_executable(test_abi_sizes tests/test_abi_sizes.c)
     target_compile_definitions(test_abi_sizes PRIVATE MQVPN_SOVERSION=${MQVPN_SOVERSION})
-    set(MQVPN_UNIT_TESTS test_config test_auth test_session test_dns test_route_check test_flow_sched test_redundant_tx test_status test_path_state_machine test_path_slot_oracle test_reorder_common test_reorder_tx test_reorder_rx test_reorder_config test_config_bridge test_cli_connect test_classifier test_icmp test_reorder_gate test_path_readd test_path_line test_clock_source test_abi_sizes)
+    set(MQVPN_UNIT_TESTS test_config test_auth test_session test_dns test_route_check test_flow_sched test_redundant_tx test_status test_path_state_machine test_path_slot_oracle test_reorder_common test_reorder_tx test_reorder_rx test_reorder_config test_config_bridge test_cli_connect test_qr_term test_classifier test_icmp test_reorder_gate test_path_readd test_path_line test_clock_source test_abi_sizes)
 
     # test_tcp_lane #include's BOTH src/hybrid/tcp_lane.c AND
     # src/hybrid/tcp_lane_uplink.c (Task 12 split the uplink relay out of
@@ -1503,6 +1513,10 @@ install(FILES
 install(FILES
     "${CMAKE_SOURCE_DIR}/third_party/xquic/third_party/boringssl/LICENSE"
     DESTINATION share/doc/mqvpn/third-party RENAME boringssl.txt
+    COMPONENT runtime OPTIONAL)
+install(FILES
+    "${CMAKE_SOURCE_DIR}/third_party/qrcodegen/LICENSE"
+    DESTINATION share/doc/mqvpn/third-party RENAME qrcodegen.txt
     COMPONENT runtime OPTIONAL)
 # lwIP is statically linked only when the hybrid TCP lane is built in.
 if(MQVPN_HYBRID_TCP_LANE_BUILD)

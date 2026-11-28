@@ -240,6 +240,7 @@ install -m 644 LICENSE                "$INSTALL_PREFIX/share/doc/mqvpn/LICENSE"
 install -m 644 NOTICE                 "$INSTALL_PREFIX/share/doc/mqvpn/NOTICE"
 install -m 644 third-party/xquic.txt     "$INSTALL_PREFIX/share/doc/mqvpn/third-party/xquic.txt"
 install -m 644 third-party/boringssl.txt "$INSTALL_PREFIX/share/doc/mqvpn/third-party/boringssl.txt"
+install -m 644 third-party/qrcodegen.txt "$INSTALL_PREFIX/share/doc/mqvpn/third-party/qrcodegen.txt"
 
 ldconfig
 
