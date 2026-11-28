@@ -675,6 +675,8 @@ ctrl_on_read(evutil_socket_t fd, short what, void *arg)
 
     conn->req[conn->req_len] = '\0';
 
+    /* 1 MiB on the main stack (8 MiB default): nothing under src/ starts a
+     * thread, so this handler never runs on a small thread stack. */
     char resp[CTRL_MAX_RESP_BYTES];
     int rlen = dispatch(conn->req, resp, sizeof(resp) - 2, conn->cs);
     if (rlen <= 0) {

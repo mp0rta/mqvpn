@@ -26,11 +26,12 @@
  * <event2/event.h> directly. */
 struct event_base;
 
-/* Maximum response size. Worst-case get_status with MQVPN_MAX_USERS=64 and
- * MQVPN_MAX_PATHS=8 produces ~210 KB; round up to 256 KB. The exact bound is
- * verified by tests/test_control_socket.c — bump it if either limit
- * grows. */
-#define CTRL_MAX_RESP_BYTES (256 * 1024)
+/* Maximum response size. Worst-case get_status with MQVPN_ADDR_POOL_MAX=254
+ * clients and MQVPN_MAX_PATHS=8 produces ~835 KiB; round up to 1 MiB, the
+ * most --status reads (STATUS_BUF_MAX in src/platform/posix/status.c). The
+ * exact bound is verified by tests/test_control_socket.c — if either limit
+ * grows, raise both constants. */
+#define CTRL_MAX_RESP_BYTES (1024 * 1024)
 
 typedef struct ctrl_socket_s ctrl_socket_t;
 

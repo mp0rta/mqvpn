@@ -876,7 +876,7 @@ test_status_lists_every_client(void)
     g_all_fec_n = 0;
 }
 
-/* MQVPN_MAX_USERS clients x MQVPN_MAX_PATHS paths, every number at its widest
+/* MQVPN_ADDR_POOL_MAX clients x MQVPN_MAX_PATHS paths, every number at its widest
  * and every string at its longest. */
 static void
 seed_worst_case(void)
@@ -900,9 +900,9 @@ seed_worst_case(void)
         g_reinject_tmpl.paths[p].path_id = (uint64_t)p;
         g_reinject_tmpl.paths[p].reinject_tx_bytes = UINT64_MAX;
     }
-    g_client_info_n = MQVPN_MAX_USERS;
-    g_reinject_n = MQVPN_MAX_USERS;
-    g_sched_n = MQVPN_MAX_USERS;
+    g_client_info_n = MQVPN_ADDR_POOL_MAX;
+    g_reinject_n = MQVPN_ADDR_POOL_MAX;
+    g_sched_n = MQVPN_ADDR_POOL_MAX;
     memset(g_sched_label, 's', 15);
     g_sched_label[15] = '\0';
     memset(g_sched_vpn_ip, '4', 15);
@@ -923,9 +923,9 @@ test_get_status_worst_case_fits(void)
 
     yyjson_doc *d = parse_resp();
     yyjson_val *root = yyjson_doc_get_root(d);
-    CHECK(yyjson_get_int(yyjson_obj_get(root, "n_clients")) == MQVPN_MAX_USERS);
+    CHECK(yyjson_get_int(yyjson_obj_get(root, "n_clients")) == MQVPN_ADDR_POOL_MAX);
     yyjson_val *last =
-        yyjson_arr_get(yyjson_obj_get(root, "clients"), MQVPN_MAX_USERS - 1);
+        yyjson_arr_get(yyjson_obj_get(root, "clients"), MQVPN_ADDR_POOL_MAX - 1);
     yyjson_val *paths = yyjson_obj_get(last, "paths");
     for (int p = 0; p < MQVPN_MAX_PATHS; p++) {
         yyjson_val *rb =
