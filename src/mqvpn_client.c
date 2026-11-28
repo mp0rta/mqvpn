@@ -1120,7 +1120,7 @@ static int
 client_reconnect_delay_sec(const mqvpn_client_t *c)
 {
     int base = c->config.reconnect_interval_sec;
-    if (!mqvpn_reconnect_interval_ok(base)) base = 5;
+    if (!mqvpn_reconnect_interval_ok(base)) base = MQVPN_RECONNECT_INTERVAL_SEC_DEFAULT;
 
     int delay = base;
     for (int i = 0; i < c->reconnect_attempts && delay < RECONNECT_BACKOFF_MAX_SEC; i++)

@@ -3,22 +3,24 @@
 
 /*
  * test_config_parity.c — the config file layer (src/config.c) and the
- * library (src/mqvpn_config.c) must accept the same values.
+ * library (src/mqvpn_config.c) must accept the same values and start from
+ * the same defaults.
  *
  * Each range-checked key is probed at and around its boundaries through
  * every in-process entry point: the config file table (through the JSON file
  * loader, which shares the table and its checks with the INI loader), the
  * library setter, and the library JSON loader where it has the key. The test
- * fails when one layer accepts a value another rejects. The CLI flags call
- * the same predicates; they are checked by running the binary
- * (tests/test_cli_config.sh). Reaches the built library config through
- * mqvpn_internal.h, as test_config_bridge.c does.
+ * fails when one layer accepts a value another rejects, or when a field both
+ * structs have starts with different values. Reaches the built library
+ * config through mqvpn_internal.h, as test_config_bridge.c does.
  */
 #include "addr_pool.h"
 #include "config.h"
 #include "libmqvpn.h"
 #include "log.h"
+#include "mqvpn_config_rules.h"
 #include "mqvpn_internal.h"
+#include "mqvpn_sched_names.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -259,6 +261,80 @@ test_u64_ranges_agree(void)
     }
 }
 
+/* ---- defaults ---- */
+
+/* The CLI's LogLevel names (src/main.c). */
+static int
+log_level_from_name(const char *s)
+{
+    static const char *names[] = {"debug", "info", "warn", "error"};
+    static const mqvpn_log_level_t levels[] = {MQVPN_LOG_DEBUG, MQVPN_LOG_INFO,
+                                               MQVPN_LOG_WARN, MQVPN_LOG_ERROR};
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+        if (strcmp(s, names[i]) == 0) return (int)levels[i];
+    return -1;
+}
+
+#define SAME(file_val, lib_val, name)                                     \
+    check((long long)(file_val) == (long long)(lib_val), "default", name, \
+          (long long)(file_val))
+
+static void
+test_defaults_agree(void)
+{
+    mqvpn_file_config_t f;
+    mqvpn_config_defaults(&f);
+    mqvpn_config_t *l = mqvpn_config_new();
+    if (!l) {
+        g_fail++;
+        return;
+    }
+
+    SAME(mqvpn_sched_from_name(f.scheduler), l->scheduler, "scheduler");
+    SAME(mqvpn_cc_from_name(f.cc), l->cc, "cc");
+    SAME(mqvpn_reinj_from_name(f.reinjection), l->reinjection, "reinjection");
+    /* The library stores 0 for these and applies the defaults when it builds
+     * the connection settings (mqvpn_conn_settings.c). */
+    SAME(l->reinj_srtt_factor_pct, 0, "library reinj_srtt_factor_pct");
+    SAME(l->reinj_hard_deadline_ms, 0, "library reinj_hard_deadline_ms");
+    SAME(l->reinj_deadline_lower_bound_ms, 0, "library reinj_deadline_lower_bound_ms");
+    SAME(f.reinjection_srtt_factor_pct, MQVPN_REINJ_SRTT_FACTOR_PCT_DEFAULT,
+         "reinj_srtt_factor_pct");
+    SAME(f.reinjection_hard_deadline_ms, MQVPN_REINJ_HARD_DEADLINE_MS_DEFAULT,
+         "reinj_hard_deadline_ms");
+    SAME(f.reinjection_deadline_lower_bound_ms,
+         MQVPN_REINJ_DEADLINE_LOWER_BOUND_MS_DEFAULT, "reinj_deadline_lower_bound_ms");
+    SAME(log_level_from_name(f.log_level), l->log_level, "log_level");
+    SAME(f.max_clients, l->max_clients, "max_clients");
+    SAME(f.reconnect, l->reconnect_enable, "reconnect");
+    SAME(f.reconnect_interval, l->reconnect_interval_sec, "reconnect_interval");
+    SAME(f.kill_switch, l->killswitch_hint, "kill_switch");
+    SAME(f.insecure, l->insecure, "insecure");
+    SAME(f.allow_client_scheduler, l->allow_client_scheduler, "allow_client_scheduler");
+    SAME(f.request_server_scheduler, l->request_server_scheduler,
+         "request_server_scheduler");
+    SAME(f.redundant, l->redundant, "redundant");
+    SAME(f.init_max_path_id, l->init_max_path_id, "init_max_path_id");
+    SAME(f.bbr2_fast_convergence, l->bbr2_fast_convergence, "bbr2_fast_convergence");
+    SAME(f.bbr2_rttvar_compensation, l->bbr2_rttvar_compensation,
+         "bbr2_rttvar_compensation");
+    SAME(f.tun_mtu, l->tun_mtu, "tun_mtu");
+    SAME(f.path_mtu, l->path_mtu, "path_mtu");
+    SAME(f.pmtud, l->pmtud, "pmtud");
+    SAME(f.recv_rate_limit, l->recv_rate_limit, "recv_rate_limit");
+    SAME(f.udp_gso, l->udp_gso, "udp_gso");
+    char host[64];
+    int port = -1;
+    check(mqvpn_parse_host_port(f.listen, host, sizeof(host), &port) == 0 &&
+              port == l->listen_port,
+          "default", "listen port", port);
+    check(memcmp(&f.reorder, &l->reorder, sizeof(f.reorder)) == 0, "default", "reorder",
+          0);
+    check(memcmp(&f.hybrid, &l->hybrid, sizeof(f.hybrid)) == 0, "default", "hybrid", 0);
+
+    mqvpn_config_free(l);
+}
+
 int
 main(void)
 {
@@ -267,6 +343,7 @@ main(void)
 
     test_int_ranges_agree();
     test_u64_ranges_agree();
+    test_defaults_agree();
 
     printf("test_config_parity: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;

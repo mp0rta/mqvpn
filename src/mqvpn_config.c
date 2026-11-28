@@ -95,17 +95,19 @@ mqvpn_config_new(void)
 
     /* Defaults */
     cfg->server_port = 443;
-    cfg->scheduler = MQVPN_SCHED_WLB;
+    cfg->scheduler = MQVPN_SCHEDULER_DEFAULT;
+    cfg->cc = MQVPN_CC_DEFAULT;
+    cfg->reinjection = MQVPN_REINJECTION_DEFAULT;
     cfg->log_level = MQVPN_LOG_INFO;
     cfg->multipath = 1;
-    cfg->reconnect_enable = 1;
-    cfg->reconnect_interval_sec = 5;
-    cfg->max_clients = 64;
+    cfg->reconnect_enable = MQVPN_RECONNECT_DEFAULT;
+    cfg->reconnect_interval_sec = MQVPN_RECONNECT_INTERVAL_SEC_DEFAULT;
+    cfg->max_clients = MQVPN_MAX_CLIENTS_DEFAULT;
     cfg->listen_port = 443;
-    cfg->init_max_path_id = 0;         /* 0 = use xquic default (8) */
-    cfg->bbr2_fast_convergence = 1;    /* xquic BBRv2 fast convergence, as always */
-    cfg->bbr2_rttvar_compensation = 1; /* xquic BBRv2 rttvar compensation, as always */
-    cfg->udp_gso = 1;                  /* TX GSO/batch enabled by default */
+    cfg->init_max_path_id = 0; /* 0 = use xquic default (8) */
+    cfg->bbr2_fast_convergence = MQVPN_BBR2_FAST_CONVERGENCE_DEFAULT;
+    cfg->bbr2_rttvar_compensation = MQVPN_BBR2_RTTVAR_COMPENSATION_DEFAULT;
+    cfg->udp_gso = MQVPN_UDP_GSO_DEFAULT; /* TX GSO/batch */
 
     /* §16: reorder shim defaults (mode OFF until explicitly enabled). */
     mqvpn_reorder_config_default(&cfg->reorder);
@@ -554,8 +556,9 @@ mqvpn_config_set_reconnect(mqvpn_config_t *cfg, int enable, int interval_sec)
 {
     if (!cfg) return MQVPN_ERR_INVALID_ARG;
     cfg->reconnect_enable = enable;
-    cfg->reconnect_interval_sec =
-        mqvpn_reconnect_interval_ok(interval_sec) ? interval_sec : 5;
+    cfg->reconnect_interval_sec = mqvpn_reconnect_interval_ok(interval_sec)
+                                      ? interval_sec
+                                      : MQVPN_RECONNECT_INTERVAL_SEC_DEFAULT;
     return MQVPN_OK;
 }
 
