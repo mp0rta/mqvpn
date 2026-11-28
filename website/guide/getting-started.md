@@ -64,7 +64,7 @@ curl -fsSL https://github.com/mp0rta/mqvpn/releases/latest/download/install.sh \
 The script also installs `mqvpn-server-info` and runs it at the end, so `sudo mqvpn-server-info` works the same way as on the deb. To uninstall, re-run the script with `--uninstall` (add `--purge` to also remove config files).
 
 ::: warning
-Both install methods generate a self-signed certificate when the server has none. Connecting with the link is safe with that certificate, because the link carries the fingerprint of the server's public key (the "pin"), which lets the client recognise the real server. If you want to run the server under a domain name, replace the certificate with one from a certificate authority such as Let's Encrypt. Both are fully supported ways to run a server. `--insecure` skips the server check completely and is for testing only. The deb keeps a certificate that is already in place.
+Both install methods generate a self-signed certificate when the server has none. Connecting with the link is safe with that certificate, because the link carries the fingerprint of the server's public key (the "pin"), which lets the client recognise the real server. If you want to run the server under a domain name, replace the certificate with one from a certificate authority such as Let's Encrypt. Both are fully supported ways to run a server. `--insecure` skips the server check completely and is for testing only. If an existing client config still has `Insecure = true`, remove that line when you use a pin or a link. The deb keeps a certificate that is already in place.
 Point `--cert` (or `Cert` / `cert_file` in a config file) at the full chain file (for Let's Encrypt, `fullchain.pem`): clients do not fetch missing intermediates.
 :::
 
@@ -145,7 +145,7 @@ sudo mqvpn --mode client --server YOUR_SERVER:443 \
     --auth-key YOUR_AUTH_KEY --pin YOUR_PIN
 ```
 
-`--pin` (or `Pin` in the `[Server]` section of a config file) is the pin from the link. Leave it out if the server has a certificate from a certificate authority. `--insecure` (or `Insecure = true`) means "do not check the server at all"; it is for testing only, and when it is set the pin is ignored.
+`--pin` (or `Pin` in the `[Server]` section of a config file) is the pin from the link. Leave it out if the server has a certificate from a certificate authority. `--insecure` (or `Insecure = true`) means "do not check the server at all"; it is for testing only; it cannot be combined with a pin, and mqvpn refuses to start if both are set.
 
 ::: tip
 Without `--path`, the client uses the default interface (single path). Multipath requires two or more `--path` flags. See [Multipath](./multipath) for details.

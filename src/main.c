@@ -673,6 +673,14 @@ main(int argc, char *argv[])
             }
         }
 
+        /* The library lets insecure win over the pin; refuse the combination so a
+         * pinned config is never silently unchecked. A link forces insecure off. */
+        if (!connect_str && eff_insecure && (cli_pin || file_cfg.server_pin[0])) {
+            fprintf(stderr, "error: a server pin cannot be used with insecure mode: "
+                            "remove --insecure / Insecure, or remove the pin\n");
+            return 1;
+        }
+
         if (eff_insecure && !connect_str) {
             LOG_WRN("--insecure: accepting untrusted certificates");
         }

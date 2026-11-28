@@ -59,4 +59,13 @@ expect_error 'error: --host requires --show-link' --host 192.0.2.7
 expect_error 'error: --show-link cannot be used with --connect' --show-link --connect "$LINK"
 expect_error 'error: --show-link cannot be used with --mode client' --show-link --mode client
 expect_error 'error: --show-link needs a global auth key' --show-link --host 192.0.2.7
+# A pin together with insecure mode (either from the command line or the file) is refused.
+PIN_INSECURE='error: a server pin cannot be used with insecure mode: remove --insecure / Insecure, or remove the pin'
+printf '[Server]\nAddress=h:443\nInsecure=true\nPin=%s\n[Auth]\nKey=k\n' "$PIN" >"$tmp/both.ini"
+printf '[Server]\nAddress=h:443\nInsecure=true\n[Auth]\nKey=k\n' >"$tmp/insecure.ini"
+printf '[Server]\nAddress=h:443\nPin=%s\n[Auth]\nKey=k\n' "$PIN" >"$tmp/pin_only.ini"
+expect_error "$PIN_INSECURE" --mode client --server h:443 --auth-key k --pin "$PIN" --insecure
+expect_error "$PIN_INSECURE" --config "$tmp/both.ini"
+expect_error "$PIN_INSECURE" --config "$tmp/insecure.ini" --pin "$PIN"
+expect_error "$PIN_INSECURE" --config "$tmp/pin_only.ini" --insecure
 echo 'PASS: --connect and --pin diagnostics'
