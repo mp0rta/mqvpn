@@ -6,18 +6,21 @@
  * key go to the one output stream the caller passes, never to the log, and no
  * error message contains them.
  */
+/* BoringSSL first: on Windows, wincrypt.h (pulled in by winsock2.h through
+ * libmqvpn.h) defines macros such as X509_NAME that collide with its types. */
+#include <openssl/bio.h>
+#include <openssl/err.h>
+#include <openssl/mem.h>
+#include <openssl/pem.h>
+#include <openssl/x509.h>
+#include <openssl/x509v3.h>
+
 #include "show_link.h"
 
 #include "libmqvpn.h"
 #include "mqvpn_link.h"
 #include "mqvpn_pin.h"
 #include "qr_term.h"
-
-#include <openssl/bio.h>
-#include <openssl/mem.h>
-#include <openssl/pem.h>
-#include <openssl/x509.h>
-#include <openssl/x509v3.h>
 
 #include <stdint.h>
 #include <stdlib.h>
@@ -43,6 +46,59 @@
 #endif
 
 #define SL_LINK_MAX 2048
+
+/* ---- console (Windows needs UTF-8 and ANSI escapes switched on for the QR) ---- */
+
+#ifdef _WIN32
+#  ifndef ENABLE_VIRTUAL_TERMINAL_PROCESSING
+#    define ENABLE_VIRTUAL_TERMINAL_PROCESSING 0x0004
+#  endif
+typedef struct {
+    HANDLE h;
+    DWORD mode;
+    UINT cp;
+} sl_console_t;
+
+/* Returns 1 when the QR can be drawn. On failure nothing is left changed. */
+static int
+sl_console_begin(sl_console_t *c)
+{
+    c->h = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (c->h == INVALID_HANDLE_VALUE || c->h == NULL) return 0;
+    if (!GetConsoleMode(c->h, &c->mode)) return 0;
+    if (!SetConsoleMode(c->h, c->mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING)) return 0;
+    c->cp = GetConsoleOutputCP();
+    if (!SetConsoleOutputCP(CP_UTF8)) {
+        SetConsoleMode(c->h, c->mode);
+        return 0;
+    }
+    return 1;
+}
+
+static void
+sl_console_end(const sl_console_t *c)
+{
+    SetConsoleOutputCP(c->cp);
+    SetConsoleMode(c->h, c->mode);
+}
+#else
+typedef struct {
+    int unused;
+} sl_console_t;
+
+static int
+sl_console_begin(sl_console_t *c)
+{
+    (void)c;
+    return 1;
+}
+
+static void
+sl_console_end(const sl_console_t *c)
+{
+    (void)c;
+}
+#endif
 
 /* ---- certificate ---- */
 
@@ -326,8 +382,14 @@ show_link_run(const char *listen_host, int listen_port, const char *cert_path,
 
     fprintf(out, "%s\n", link);
     if (sl_stream_is_tty(out)) {
-        if (qr_term_print(out, link) < 0)
-            fprintf(stderr, "warning: the link is too long for a QR code\n");
+        sl_console_t con;
+        if (sl_console_begin(&con)) {
+            fflush(out);
+            if (qr_term_print(out, link) < 0)
+                fprintf(stderr, "warning: the link is too long for a QR code\n");
+            fflush(out);
+            sl_console_end(&con);
+        }
         fprintf(out, "This link and QR code contain the auth key: treat them like a "
                      "password.\n");
     }
