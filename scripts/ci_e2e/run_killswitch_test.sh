@@ -154,16 +154,68 @@ if ! kill -0 "$SERVER_PID" 2>/dev/null; then
 fi
 echo "Server running (PID $SERVER_PID)"
 
+# start_ks_client <stdout-and-stderr target>: sets CLIENT_PID.
+start_ks_client() {
+    ip netns exec vpn-client "$MQVPN" \
+        --mode client \
+        --server 192.168.100.2:4433 \
+        --auth-key "$PSK" \
+        --insecure \
+        --kill-switch \
+        --no-reconnect \
+        --log-level debug > "$1" 2>&1 &
+    CLIENT_PID=$!
+}
+
+ks_rules() {
+    ip netns exec vpn-client iptables -S OUTPUT 2>/dev/null | grep "mqvpn-ks:" || true
+}
+
+# A client that is stopped must take its kill switch down, whatever stops
+# it. Each case: bring the tunnel up, stop the client, expect a normal exit
+# (not death by the signal) and no kill switch rule left.
+# expect_clean_stop <label> <log file> <command that stops $CLIENT_PID>
+expect_clean_stop() {
+    local label="$1" log="$2" stop_cmd="$3" rc=0 left
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        ip netns exec vpn-client ping -c 1 -W 1 172.16.0.2 >/dev/null 2>&1 && break
+        sleep 1
+    done
+    if [ -z "$(ks_rules)" ]; then
+        echo "=== Stop by ${label}: FAIL — kill switch never came up ==="
+        cat "$log"
+        exit 1
+    fi
+    eval "$stop_cmd"
+    wait "$CLIENT_PID" 2>/dev/null || rc=$?
+    CLIENT_PID=""
+    left=$(ks_rules)
+    if [ "$rc" -ne 0 ] || [ -n "$left" ]; then
+        echo "=== Stop by ${label}: FAIL — exit code ${rc}, rules left: ==="
+        echo "${left:-(none)}"
+        cat "$log"
+        exit 1
+    fi
+    echo "=== Stop by ${label}: PASS ==="
+}
+
+echo ""
+echo "=== Stop by SIGHUP (terminal or SSH session gone) ==="
+start_ks_client "${WORK_DIR}/client_hup.log"
+expect_clean_stop "SIGHUP" "${WORK_DIR}/client_hup.log" 'kill -HUP "$CLIENT_PID"'
+
+echo ""
+echo "=== Stop by SIGTERM after the log reader is gone (mqvpn | tee) ==="
+mkfifo "${WORK_DIR}/log.fifo"
+cat "${WORK_DIR}/log.fifo" > "${WORK_DIR}/client_pipe.log" &
+LOG_READER_PID=$!
+start_ks_client "${WORK_DIR}/log.fifo"
+expect_clean_stop "SIGTERM with a dead log pipe" "${WORK_DIR}/client_pipe.log" \
+    'kill "$LOG_READER_PID"; wait "$LOG_READER_PID" 2>/dev/null || true; kill "$CLIENT_PID"'
+
+echo ""
 echo "=== Starting VPN client with --kill-switch --no-reconnect ==="
-ip netns exec vpn-client "$MQVPN" \
-    --mode client \
-    --server 192.168.100.2:4433 \
-    --auth-key "$PSK" \
-    --insecure \
-    --kill-switch \
-    --no-reconnect \
-    --log-level debug > "${WORK_DIR}/client.log" 2>&1 &
-CLIENT_PID=$!
+start_ks_client "${WORK_DIR}/client.log"
 sleep 3
 
 if ! kill -0 "$CLIENT_PID" 2>/dev/null; then

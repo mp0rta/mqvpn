@@ -9,7 +9,7 @@
  *   - utun device creation and I/O (tun_utun.c)
  *   - UDP path sockets, one slot each (path_table.c); datagrams go through the bundled
  *     POSIX transport (mqvpn_bind_posix), one syscall per datagram here
- *   - Signal handling (SIGINT/SIGTERM)
+ *   - Signal handling (posix/stop_signals.h)
  *
  * Structurally cloned from platform_linux.c's client run loop. Client mode
  * is fully wired: routing, killswitch, and DNS are ported (routing.c,
@@ -547,7 +547,7 @@ darwin_platform_run_client(const mqvpn_client_cfg_t *cfg)
      * default disposition killed cleanup's `pfctl -F all` on its ALTQ
      * banner before the flush ran (hardware-reproduced), leaving the kill
      * switch loaded after exit. */
-    signal(SIGPIPE, SIG_IGN);
+    mqvpn_ignore_sigpipe();
 
     int rc = 1;
     platform_ctx_t ctx;
@@ -707,10 +707,7 @@ darwin_platform_run_client(const mqvpn_client_cfg_t *cfg)
     setup_route_socket(&ctx);
 
     /* Signal handlers */
-    ctx.ev_sigint = evsignal_new(ctx.eb, SIGINT, on_signal, &ctx);
-    ctx.ev_sigterm = evsignal_new(ctx.eb, SIGTERM, on_signal, &ctx);
-    event_add(ctx.ev_sigint, NULL);
-    event_add(ctx.ev_sigterm, NULL);
+    mqvpn_stop_signals_add(&ctx.stop_signals, ctx.eb, on_signal, &ctx);
 
     /* Tick timer */
     ctx.ev_tick = event_new(ctx.eb, -1, 0, on_tick_timer, &ctx);
@@ -776,14 +773,7 @@ cleanup:
         event_del(ctx.ev_tick);
         event_free(ctx.ev_tick);
     }
-    if (ctx.ev_sigint) {
-        event_del(ctx.ev_sigint);
-        event_free(ctx.ev_sigint);
-    }
-    if (ctx.ev_sigterm) {
-        event_del(ctx.ev_sigterm);
-        event_free(ctx.ev_sigterm);
-    }
+    mqvpn_stop_signals_free(&ctx.stop_signals);
     if (ctx.ev_status) {
         event_del(ctx.ev_status);
         event_free(ctx.ev_status);
