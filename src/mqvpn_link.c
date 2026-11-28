@@ -50,6 +50,19 @@ name_is(const char *p, size_t n, const char *name)
     return strlen(name) == n && memcmp(p, name, n) == 0;
 }
 
+/* Case-insensitive (ASCII) name_is(). */
+static int
+name_is_ci(const char *p, size_t n, const char *name)
+{
+    if (strlen(name) != n) return 0;
+    for (size_t i = 0; i < n; i++) {
+        char c = p[i];
+        if (c >= 'A' && c <= 'Z') c = (char)(c + 'a' - 'A');
+        if (c != name[i]) return 0;
+    }
+    return 1;
+}
+
 int
 mqvpn_link_parse(const char *link, mqvpn_link_t *out)
 {
@@ -121,6 +134,12 @@ mqvpn_link_parse(const char *link, mqvpn_link_t *out)
         size_t nlen = eq ? (size_t)(eq - p) : plen2;
         const char *val = eq ? eq + 1 : p + plen2;
         size_t vlen = eq ? plen2 - nlen - 1 : 0;
+        /* A look-alike of "key"/"pin" must not silently become an unknown
+         * parameter (a dropped pin would weaken the link). */
+        if (memchr(p, '%', nlen) ||
+            ((name_is_ci(p, nlen, "key") || name_is_ci(p, nlen, "pin")) &&
+             !name_is(p, nlen, "key") && !name_is(p, nlen, "pin")))
+            return MQVPN_ERR_INVALID_ARG;
         if (name_is(p, nlen, "key")) {
             if (have_key) return MQVPN_ERR_INVALID_ARG;
             int n = pct_decode(val, vlen, key, sizeof(key));

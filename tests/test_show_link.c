@@ -184,6 +184,16 @@ test_run(void)
                sizeof(buf)) == 0);
     expect_link(buf, "vpn.example.org", 443, KEY, SELFSIGNED_PIN);
 
+    /* a host the link parser would not accept is refused up front */
+    {
+        static const char *const badh[] = {"bad host", "h?x", "a/b"};
+        for (size_t i = 0; i < sizeof(badh) / sizeof(badh[0]); i++) {
+            assert(run("0.0.0.0", 443, "pin_selfsigned.pem", KEY, badh[i], buf,
+                       sizeof(buf)) == 1);
+            assert(buf[0] == '\0');
+        }
+    }
+
     /* an explicit private address is used as given */
     assert(run("0.0.0.0", 443, "pin_selfsigned.pem", KEY, "10.0.0.5", buf, sizeof(buf)) ==
            0);

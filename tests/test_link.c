@@ -111,6 +111,16 @@ main(void)
     bad("mqvpn://h?key=k&pin=I7FvtHlDziB1xdZGyn+LS3mEDKTQoCGvgGp4/4HRzvM");
     bad("mqvpn://h?key=k&pin=I7FvtHlDziB1xdZGyn_LS3mEDKTQoCGvgGp4_4HRzvN"); /* bits */
     bad("mqvpn://h?key=k&pin=");
+    /* look-alike parameter names are rejected, not ignored */
+    bad("mqvpn://h?key=k&PIN=" PIN);
+    bad("mqvpn://h?KEY=k");
+    bad("mqvpn://h?Key=k&key=k");
+    bad("mqvpn://h?key=k&%70in=" PIN);
+    bad("mqvpn://h?key=k&p%69n=x");
+    ok("mqvpn://h?key=k&x=1", "h", 443, "k", "");
+    ok("mqvpn://h?key=k&pinx=1", "h", 443, "k", "");
+    ok("mqvpn://h?key=k&keys=1", "h", 443, "k", "");
+
     bad("mqvpn://h:0?key=k");
     bad("mqvpn://h:65536?key=k");
     bad("mqvpn://h:44a?key=k");

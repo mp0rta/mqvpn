@@ -302,6 +302,12 @@ parse_host_override(const char *s, char host[256], int *port)
     }
     n = colon ? (size_t)(colon - s) : strlen(s);
     if (n == 0 || n >= 256) return -1;
+    for (size_t i = 0; i < n; i++) { /* the characters mqvpn_link_parse() accepts */
+        char c = s[i];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') ||
+              (c >= 'A' && c <= 'Z') || c == '.' || c == '-' || c == '_'))
+            return -1;
+    }
     memcpy(host, s, n);
     host[n] = '\0';
     return colon ? parse_port(colon + 1, port) : 0;
