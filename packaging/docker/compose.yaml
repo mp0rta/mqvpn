@@ -2,7 +2,8 @@
 #   Start:            docker compose up -d
 #   Connection link:  docker compose exec mqvpn mqvpn-server-info
 # Set MQVPN_HOST (your public address, for example vpn.example.com:443) so the
-# link carries it; without it the server looks the address up once on the web.
+# link carries it; without it, each time the link is shown the address is looked
+# up on the web (nothing is looked up at start).
 # Port and subnets are read on the first start only; later changes need an edit
 # of server.conf in the volume.
 services:

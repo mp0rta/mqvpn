@@ -102,9 +102,17 @@ docker exec -it mqvpn mqvpn-server-info
 | `MQVPN_SUBNET` | クライアント用の IPv4 サブネット | `10.0.0.0/24` |
 | `MQVPN_SUBNET6` | クライアント用の IPv6 サブネット | 自動生成 |
 
-`MQVPN_PORT`・`MQVPN_SUBNET`・`MQVPN_SUBNET6` は、設定を最初に作るときだけ使われます。そのあとは、ボリューム内の `server.conf` が正になります。値を変えるには、そのファイルを編集してコンテナを再起動します。誤った値が `server.conf` に残っていると（たとえば数字でないポート）、コンテナは起動のたびに停止します。`MQVPN_HOST` は、リンクを表示するたびに読まれます。
+`MQVPN_PORT`・`MQVPN_SUBNET`・`MQVPN_SUBNET6` は、設定を最初に作るときだけ使われます。そのあとは、ボリューム内の `server.conf` が正になります。これらの変数に誤った値があると（たとえば数字でないポート）、設定ができたあとでも、コンテナは起動のたびに停止します。`docker run` コマンドから外すか、正しい値に直してください。`MQVPN_HOST` は、リンクを表示するたびに読まれます。
 
-コンテナの内側と外側は同じポート番号にします。例: `-e MQVPN_PORT=10020 -p 10020:10020/udp`。外側に別のポート番号を公開する場合は、`MQVPN_HOST=ADDR:PORT` でリンクにそのポートを伝えます。
+最初の起動では、コンテナの内側と外側を同じポート番号にします。例: `-e MQVPN_PORT=10020 -p 10020:10020/udp`。外側に別のポート番号を公開する場合は、`MQVPN_HOST=ADDR:PORT` でリンクにそのポートを伝えます。
+
+すでに動いているサーバーのポートを変えるには、`server.conf` の `Listen` の行を編集し、新しい `-p` でコンテナを作り直します。ポートはコンテナを作るときに公開されるので、再起動だけでは足りません。
+
+```bash
+docker exec mqvpn sed -i 's/^Listen = .*/Listen = 0.0.0.0:10020/' /etc/mqvpn/server.conf
+docker rm -f mqvpn
+# そのあと、上の docker run コマンドを -p 10020:10020/udp にしてもう一度実行します
+```
 
 ボリュームには認証キーとサーバーの鍵が入っています。消さないでください。失うとサーバーが新しい鍵を作り、すべてのクライアントに新しいリンクが必要になります。
 
@@ -122,7 +130,7 @@ docker rm -f mqvpn
 docker rm -f mqvpn && docker volume rm mqvpn-data
 ```
 
-IPv6: VPN の内側では、デフォルトで IPv4 に加えて IPv6 も使います。そのためスマートフォンの IPv6 通信も VPN を通ります。サーバーを通ってインターネットに出られるのは、Docker のネットワークが IPv6 に対応しているとき（compose ファイルの `enable_ipv6: true`）だけです。そうでない場合、アプリは IPv4 に切り替わります。カーネルで IPv6 が無効になっているホストでは、`--sysctl net.ipv6.conf.all.forwarding=1` を外してください（Docker はそこで設定できません）。サーバーは IPv4 のみで動きます。コンテナが `ip6tables` が動かないと報告した場合は、`Subnet6` の行がない自分の `server.conf` をボリュームに置くと、IPv4 のみで動かせます。
+IPv6: VPN の内側では、デフォルトで IPv4 に加えて IPv6 も使います。そのためスマートフォンの IPv6 通信も VPN を通ります。サーバーを通ってインターネットに出られるのは、Docker のネットワークが IPv6 に対応しているとき（compose ファイルの `enable_ipv6: true`）だけです。そうでない場合、アプリは IPv4 に切り替わります。カーネルで IPv6 が無効になっているホストでは、`--sysctl net.ipv6.conf.all.forwarding=1` を外してください（Docker はそこで設定できません）。サーバーは IPv4 のみで動きます。コンテナが `ip6tables` が動かないと報告した場合は、`Subnet6` の行がない自分の `server.conf` をボリュームに置くと、IPv4 のみで動かせます。カレントディレクトリのファイルをボリュームにコピーするには、`docker run --rm -v mqvpn-data:/etc/mqvpn -v "$PWD/server.conf:/in/server.conf:ro" --entrypoint cp ghcr.io/mp0rta/mqvpn /in/server.conf /etc/mqvpn/server.conf` を実行します。ファイルの書き方は[設定](./configuration)を参照してください。
 
 同じ設定の Compose ファイルは [`packaging/docker/compose.yaml`](https://github.com/mp0rta/mqvpn/blob/main/packaging/docker/compose.yaml) にあります。
 
