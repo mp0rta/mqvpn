@@ -84,11 +84,12 @@ struct svr_conn_s {
     size_t dgram_mss;
     uint64_t dgram_lost_cnt;
     uint64_t dgram_acked_cnt;
-    uint64_t dgram_dropped_cnt; /* refused by xquic (-XQC_EAGAIN) */
+    uint64_t dgram_dropped_cnt; /* refused by xquic, or dropped by dgram_fq */
     /* Datagrams xquic could not take yet, one FIFO per flow (dgram_fq.h);
      * created on the first refusal, freed with the session. */
     mqvpn_dgram_fq_t *dgram_fq;
     uint64_t dgram_fq_dropped_logged;
+    uint64_t dgram_fq_dropped_counted; /* queue drops in dgram_dropped_cnt */
 
     /* Auth identity (set on CONNECT-IP auth success) */
     char username[64];
@@ -848,6 +849,7 @@ svr_session_release(mqvpn_server_t *s, svr_conn_t *conn)
     mqvpn_dgram_fq_free(conn->dgram_fq);
     conn->dgram_fq = NULL;
     conn->dgram_fq_dropped_logged = 0;
+    conn->dgram_fq_dropped_counted = 0;
 
     /* Tunnel-generation fence for the reorder shim: free the engines with the
      * session so packets buffered under the old tunnel (possibly a re-assigned
@@ -1469,6 +1471,15 @@ MQVPN_INTERNAL int
 mqvpn_server_test_pool_used(const mqvpn_server_t *s, uint32_t off)
 {
     return off <= MQVPN_ADDR_POOL_MAX ? s->pool.used[off] : 0;
+}
+
+/* Test-only: the dropped count of the session holding pool offset off (the
+ * figure in its closing "server dgram summary" line), -1 without one. */
+MQVPN_INTERNAL int64_t
+mqvpn_server_test_dgram_dropped(const mqvpn_server_t *s, uint32_t off)
+{
+    if (off > MQVPN_ADDR_POOL_MAX || !s->sessions[off]) return -1;
+    return (int64_t)s->sessions[off]->dgram_dropped_cnt;
 }
 
 MQVPN_INTERNAL const char *
@@ -2155,11 +2166,25 @@ svr_fq_send(void *ctx, uint32_t flow_hash, const uint8_t *frame, size_t len)
     return 0;
 }
 
+/* Adds the packets the queue dropped since the last call (queue full, or a
+ * queued send that failed) to the session's dropped count. */
+static void
+svr_fq_count_drops(svr_conn_t *conn)
+{
+    if (!conn->dgram_fq) return;
+    uint64_t dropped = mqvpn_dgram_fq_dropped(conn->dgram_fq);
+    uint64_t n = dropped - conn->dgram_fq_dropped_counted;
+    conn->dgram_dropped_cnt += n;
+    conn->server->tun_drop_cnt += n;
+    conn->dgram_fq_dropped_counted = dropped;
+}
+
 static void
 svr_fq_drain(svr_conn_t *conn)
 {
     if (!conn->dgram_fq || mqvpn_dgram_fq_empty(conn->dgram_fq)) return;
     mqvpn_dgram_fq_drain(conn->dgram_fq, svr_fq_send, conn);
+    svr_fq_count_drops(conn);
 }
 
 static void
@@ -2874,6 +2899,7 @@ mqvpn_server_on_tun_packet(mqvpn_server_t *s, const uint8_t *pkt, size_t len)
         mqvpn_dgram_fq_enqueue(target->dgram_fq, key, fh, frame_buf, frame_written);
         if (frame_buf != stack_buf) free(frame_buf);
         if (do_stamp) mqvpn_reorder_tx_commit(target->reorder_tx, &peek, now_us());
+        svr_fq_count_drops(target);
         uint64_t dropped = mqvpn_dgram_fq_dropped(target->dgram_fq);
         if (dropped >= target->dgram_fq_dropped_logged + 1024 ||
             (dropped && !target->dgram_fq_dropped_logged)) {

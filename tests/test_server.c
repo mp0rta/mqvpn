@@ -2576,6 +2576,31 @@ TEST(client_reconnect_drops_dgram_queue)
     loopback_teardown(&lb);
 }
 
+/* The packets the server's datagram queue drops count in the session's
+ * dropped figure, as the ones xquic refused did before the queue. */
+TEST(server_dgram_queue_drops_counted)
+{
+    loopback_t lb;
+    loopback_setup(&lb, NULL);
+    loopback_pump_until(&lb, done_established, 10000);
+    ASSERT_EQ(g_cli_tunnel_ready_called, 1);
+    uint32_t off = g_cli_tunnel_info.assigned_ip[3]; /* pool 10.0.0.0/24 */
+    ASSERT_EQ(mqvpn_server_test_dgram_dropped(lb.svr, off), 0);
+
+    /* No pump: xquic's send queue fills, then the datagram queue. */
+    uint8_t pkt[1000];
+    uplink_pkt(pkt);
+    memcpy(pkt + 16, pkt + 12, 4);
+    memset(pkt + 12, 8, 4);
+    for (int k = 0; k < 2000; k++)
+        ASSERT_EQ(mqvpn_server_on_tun_packet(lb.svr, pkt, sizeof(pkt)), MQVPN_OK);
+    int64_t dropped = mqvpn_server_test_dgram_dropped(lb.svr, off);
+    /* 2000 sent, at most 256 in xquic and 262 (256 KiB) in the queue */
+    ASSERT_EQ(dropped >= 2000 - 256 - 262 && dropped < 2000, 1);
+
+    loopback_teardown(&lb);
+}
+
 /* max_clients config boundary */
 
 /* ── A client's status lists its live paths, however many it closed ──
@@ -3302,6 +3327,7 @@ main(void)
     run_client_conn_lost_in_tunnel_ready_reconnects();
     run_client_reconnect_clears_backpressure();
     run_client_reconnect_drops_dgram_queue();
+    run_server_dgram_queue_drops_counted();
 
     run_server_status_lists_live_paths_after_path_churn();
 
