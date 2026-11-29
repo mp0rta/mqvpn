@@ -91,7 +91,7 @@ struct SettingsTab: View {
             SettingsScreen(form: form, events: eventLog.events,
                            tunnel: controller.viewState == .connected ? controller.facts?.tunnel : nil,
                            onNavigate: { path.append($0) }, onRunSetup: onRunSetup, onOpenPaths: onOpenPaths,
-                           onPasteLink: { controller.settings.offerLink(UIPasteboard.general.string ?? "") })
+                           onPasteLink: { controller.settings.offerLink(UIPasteboard.general.string ?? UIPasteboard.general.url?.absoluteString ?? "") })
                 .toolbar(.hidden, for: .navigationBar)
                 .navigationDestination(for: SettingsRoute.self) { route in
                     SettingsDetail(controller: controller, route: route, back: pop)
@@ -134,6 +134,6 @@ struct SetupTab: View {
                             ?? "Settings could not be saved"
                     },
                     onDone: onDone,
-                    onPasteLink: { settings.offerLink(UIPasteboard.general.string ?? "") })
+                    onPasteLink: { settings.offerLink(UIPasteboard.general.string ?? UIPasteboard.general.url?.absoluteString ?? "") })
     }
 }

@@ -677,11 +677,13 @@ func runPureCases() -> Int {
 private final class FakeDraftStore: DraftStore {
     var persisted: [AppDraft] = []
     var failNext = false
+    var failAll = false
     var onPersist: ((AppDraft) async -> Void)?
     struct Boom: Error {}
     func persist(_ draft: AppDraft) async throws {
         await onPersist?(draft)
         await Task.yield()
+        if failAll { throw Boom() }
         if failNext { failNext = false; throw Boom() }
         persisted.append(draft)
     }
@@ -1027,6 +1029,47 @@ private func runLinkPromptCases() async -> Int {
         let (c2, st2) = make()
         c2.offerLink("l"); st2.failNext = true; await c2.confirmLink()
         check(c2.saveError == nil, "12b: clean draft -> no save error")
+    }
+    // 12c: an edit whose save was still running when a link save failed does not lose its save error
+    do {
+        let (c, st) = make()
+        var gate: CheckedContinuation<Void, Never>?
+        st.onPersist = { _ in await withCheckedContinuation { gate = $0 } }
+        c.update { $0.authKey = "typed" }
+        while gate == nil { await Task.yield() }
+        c.offerLink("l")
+        let confirm = Task { await c.confirmLink() }
+        await Task.yield()
+        st.onPersist = nil; st.failAll = true   // the typed edit's save and the link's both fail
+        gate?.resume()
+        await confirm.value
+        for _ in 0..<1000 where c.saveError == nil { await Task.yield() }
+        check(c.draft.authKey == "typed" && c.lastPersisted?.authKey == "oldkey" && c.saveError != nil,
+              "12c: the earlier edit shows its save error after a failed link save")
+        st.failAll = false
+        check(await c.flush() && c.lastPersisted?.authKey == "typed", "12c: and is saved once the store works")
+    }
+    // 12d: a key that differs from the stored one only by Unicode normalization is still saved
+    do {
+        let nfc = ConnectLink(host: link.host, port: link.port, authKey: "caf\u{E9}", pin: link.pin)
+        let nfd = ConnectLink(host: link.host, port: link.port, authKey: "cafe\u{301}", pin: link.pin)
+        let (c, st) = make(.ok(nfc))
+        c.offerLink("l"); await c.confirmLink()
+        let n = st.persisted.count
+        c.parseLink = { _ in .ok(nfd) }
+        c.offerLink("l"); await c.confirmLink()
+        check(st.persisted.count == n + 1 && c.linkPrompt == nil
+              && st.persisted.last.map { Array($0.authKey.utf8) } == Array("cafe\u{301}".utf8),
+              "12d: normalization-only key change is persisted")
+    }
+    // 12e: a reload during the link save is not reported as an applied link
+    do {
+        let (c, st) = make()
+        st.onPersist = { _ in c.load(initial: base(), persisted: true) }
+        c.offerLink("l"); await c.confirmLink()
+        check(c.linkPrompt == .confirm(server: ServerAddressField.format(host: link.host, port: link.port), pinned: !link.pin.isEmpty,
+                                       busy: false, error: "Couldn't save the server. Try again."),
+              "12e: reload mid-save leaves the prompt with an error")
     }
     // 10b: unlisted-field safety net is covered by errors.isEmpty; see confirmLink
     // 13: offer before load

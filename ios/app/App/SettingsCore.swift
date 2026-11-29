@@ -141,6 +141,7 @@ final class SettingsCore {
 
     private let store: DraftStore
     private var worker: Task<Void, Never>?
+    private var loads = 0
 
     init(store: DraftStore) { self.store = store }
 
@@ -150,6 +151,7 @@ final class SettingsCore {
         fieldErrors = initial.fieldErrors()
         saveError = nil
         isLoaded = true
+        loads += 1
         onChange()
     }
 
@@ -190,16 +192,26 @@ final class SettingsCore {
         }
         let before = draft
         let priorSaveError = saveError
+        let loadsBefore = loads
         update { $0 = next }
         inputEpoch += 1
         show(busy: autosave, error: nil)
-        if autosave, !(await flush()) {
-            // Put the pre-apply draft back without queuing a save: a failed save changes nothing.
+        var saved = true
+        if autosave { saved = await flush() }
+        if loads != loadsBefore {   // a reload replaced the draft mid-save: the link is not applied, nothing to put back
+            inputEpoch += 1
+            return show(busy: false, error: "Couldn't save the server. Try again.")
+        }
+        if !saved {
+            // Put the pre-apply draft back: a failed save changes nothing.
             draft = before
             fieldErrors = before.fieldErrors()
-            saveError = before == lastPersisted ? nil : priorSaveError   // never the store's text from this attempt
+            saveError = isPersisted(before) ? nil : priorSaveError   // never the store's text from this attempt
             inputEpoch += 1
-            return show(busy: false, error: "Couldn't save the server. Try again.")   // fixed text: the store's error stays unpublished
+            show(busy: false, error: "Couldn't save the server. Try again.")   // fixed text: the store's error stays unpublished
+            // An earlier edit whose save had not finished lost its result to this attempt: save it again.
+            if priorSaveError == nil, before.isValid, !isPersisted(before) { startWorker() }
+            return
         }
         pendingLink = nil
         linkPrompt = nil
@@ -245,7 +257,13 @@ final class SettingsCore {
             if worker == nil { startWorker() }
             if let w = worker { await w.value }
         }
-        return lastPersisted == draft
+        return isPersisted(draft)
+    }
+
+    /// `==` on String ignores Unicode normalization, but the access key is sent as bytes.
+    private func isPersisted(_ d: AppDraft) -> Bool {
+        guard let p = lastPersisted else { return false }
+        return p == d && p.authKey.utf8.elementsEqual(d.authKey.utf8)
     }
 
     private func startWorker() {
@@ -259,7 +277,7 @@ final class SettingsCore {
     private func drainLoop() async {
         while true {
             let d = draft
-            guard d.isValid, d != lastPersisted else { return }
+            guard d.isValid, !isPersisted(d) else { return }
             do {
                 try await store.persist(d)
                 lastPersisted = d; saveError = nil
