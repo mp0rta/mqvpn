@@ -158,6 +158,10 @@ shortened: INI skips the entry with a warning; JSON and `--user` return an error
 
 When both `auth_key` (global key) and `users` are set, clients can authenticate with either. To restrict access to named users only, remove `auth_key` from the config.
 
+To give a user the same VPN address every time, add the address: `User = alice:KEY:10.0.0.10` (INI), `"ip": "10.0.0.10"` in the user's object or `"alice:KEY:10.0.0.10"` (JSON), or `--user alice:KEY:10.0.0.10`. The address must be inside `Subnet` and not the server's own address (the first one); two users cannot share one. Nobody else gets that address, even while the user is offline. If the user connects again while an old connection is still open, the new connection gets the address and the old one is closed. If the user also has an IPv6 address, it stays the same too. The server refuses to start if a fixed address is not a valid address inside `Subnet`, is the server's own address, or is given to two users. Give a fixed address to a user that connects from one device at a time: if two devices use the same user, they take the address from each other. Added in v0.21.0.
+
+In the `NAME:KEY:IP` form, `:` separates the three parts, and spaces around each part are ignored. The text after the second `:` must be a valid IPv4 address. Anything else, such as `10.0.0.999` or `10.0.0.10/24`, is an error and the server does not start. A key therefore cannot contain `:` in this form. To use such a key, write the user as a JSON object (`{"name":"alice","key":"a:b"}`).
+
 Removing a user via the Control API also disconnects any active sessions authenticated with that username.
 
 ::: warning Monitoring requires per-user keys
@@ -180,6 +184,7 @@ sudo mqvpn --config /etc/mqvpn/server.json
 | `Address` | Server address (`HOST:PORT`, e.g. `[2001:db8::1]:443` for IPv6) | Required |
 | `ServerName` | TLS SNI and certificate verification name. Use when connecting by IP but verifying against a domain certificate | Address host |
 | `Insecure` | Skip TLS certificate verification (self-signed test setups only). With `false` the certificate is verified against the system store (`/etc/ssl`; override with `SSL_CERT_FILE` / `SSL_CERT_DIR`); on Linux/macOS (and on Windows with a custom trust path), when connecting by IP address set `ServerName` to the certificate's DNS name; with the Windows certificate store an IP literal matches an `iPAddress` SAN directly. On Windows the certificate is verified against the Windows certificate stores; if `SSL_CERT_FILE` (a PEM bundle) or `SSL_CERT_DIR` (a hashed certificate directory) is set, that custom trust path is used instead, as on Linux. On Android the certificate is verified against the device's CA store and the app's network security config; `tlsServerName` (the SDK counterpart of `ServerName`) is the name it must match, and it must be a bare host name or IP literal (no brackets). | `false` |
+| `Pin` | The fingerprint of the server's public key (the "pin"). When set, the client trusts only a server that holds that key, and does not check the certificate's name, expiry or issuer. It is the value carried in the link that `mqvpn --show-link` prints on the server. 43 characters; a malformed value stops the client from starting. It cannot be combined with `Insecure = true`: mqvpn refuses to start if both are set (with `--connect`, the link decides and the file's `Pin` and `Insecure` are not used). JSON key: `pin`. | None |
 
 ### `[Interface]`
 
@@ -217,7 +222,7 @@ sudo mqvpn --config /etc/mqvpn/server.json
 | Key | Description | Default |
 |-----|-------------|---------|
 | `Key` | Pre-shared key (base64, generate with `mqvpn --genkey`) | Required unless `User` is set |
-| `User` | Per-user PSK in `NAME:KEY` format (repeatable) | — |
+| `User` | Per-user PSK in `NAME:KEY` or `NAME:KEY:IP` format (repeatable). IP gives the user a fixed VPN address. | — |
 | `MaxClients` | Maximum concurrent clients (server only) | `64` |
 
 In JSON, use `auth_key` on both client and server (as in the examples above).
@@ -574,6 +579,14 @@ Add a user:
 ```bash
 echo '{"cmd":"add_user","name":"carol","key":"carol-secret"}' | nc 127.0.0.1 9090
 ```
+
+To give the user a fixed VPN address, add `"ip"` (it must be inside the server's VPN subnet):
+
+```bash
+echo '{"cmd":"add_user","name":"carol","key":"carol-secret","ip":"10.0.0.10"}' | nc 127.0.0.1 9090
+```
+
+If you leave out `ip` for a user that already has a fixed address, the address is kept and only the key changes.
 
 Remove a user:
 

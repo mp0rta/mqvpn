@@ -11,8 +11,10 @@
  */
 #include "config.h"
 #include "json_util.h"
+#include "user_spec.h"
 #include "libmqvpn.h"
 #include "log.h"
+#include "mqvpn_pin.h"
 #include "redundant_tx.h"
 
 #include <errno.h>
@@ -191,8 +193,8 @@ parse_dns_list(mqvpn_file_config_t *cfg, const char *val)
 }
 
 static void
-add_user_entry(mqvpn_file_config_t *cfg, const char *name, const char *key, int lineno,
-               const char *path)
+add_user_entry(mqvpn_file_config_t *cfg, const char *name, const char *key,
+               const char *ip, int lineno, const char *path)
 {
     if (!name || !key || name[0] == '\0' || key[0] == '\0') {
         LOG_WRN("%s:%d: invalid user entry", path, lineno);
@@ -215,6 +217,7 @@ add_user_entry(mqvpn_file_config_t *cfg, const char *name, const char *key, int 
     for (int i = 0; i < cfg->n_users; i++) {
         if (strcmp(cfg->user_names[i], name) == 0) {
             snprintf(cfg->user_keys[i], sizeof(cfg->user_keys[i]), "%s", key);
+            if (ip) snprintf(cfg->user_ips[i], sizeof(cfg->user_ips[i]), "%s", ip);
             return;
         }
     }
@@ -229,24 +232,34 @@ add_user_entry(mqvpn_file_config_t *cfg, const char *name, const char *key, int 
              name);
     snprintf(cfg->user_keys[cfg->n_users], sizeof(cfg->user_keys[cfg->n_users]), "%s",
              key);
+    snprintf(cfg->user_ips[cfg->n_users], sizeof(cfg->user_ips[cfg->n_users]), "%s",
+             ip ? ip : "");
     cfg->n_users++;
 }
 
-static void
+/* Returns -1 when the fixed address is not IPv4 (a load error), 0 otherwise; other
+ * malformed entries are warned about and skipped. */
+static int
 parse_user_pair(mqvpn_file_config_t *cfg, const char *val, int lineno, const char *path)
 {
     char pair[360];
     snprintf(pair, sizeof(pair), "%s", val);
-    char *sep = strchr(pair, ':');
-    if (!sep) {
+    char *name, *key, *ip;
+    int rc = mqvpn_user_spec_split(pair, &name, &key, &ip);
+    if (rc == -2) {
+        LOG_ERR("%s:%d: [Auth] User: the fixed address is not an IPv4 address (in "
+                "NAME:KEY:IP a key cannot contain ':'; use the JSON \"users\" object "
+                "form for such a key)",
+                path, lineno);
+        return -1;
+    }
+    if (rc < 0) {
         LOG_WRN("%s:%d: [Auth] User must be NAME:KEY", path, lineno);
-        return;
+        return 0;
     }
 
-    *sep = '\0';
-    char *name = trim(pair);
-    char *key = trim(sep + 1);
-    add_user_entry(cfg, name, key, lineno, path);
+    add_user_entry(cfg, name, key, ip, lineno, path);
+    return 0;
 }
 
 /* Parse JSON string array, silently capping at max_items (parity with INI
@@ -277,11 +290,13 @@ json_read_string_array(yyjson_val *arr, char out[][64], int max_items, int *n_it
 }
 
 static int
-json_add_user_cb(void *ctx, const char *name, const char *key)
+json_add_user_cb(void *ctx, const char *name, const char *key, const char *ip)
 {
+    struct in_addr a;
+    if (ip && inet_pton(AF_INET, ip, &a) != 1) return -1;
     /* add_user_entry() logs and skips invalid/duplicate/overflow entries
      * rather than failing the whole parse; preserve that here. */
-    add_user_entry((mqvpn_file_config_t *)ctx, name, key, 0, "json");
+    add_user_entry((mqvpn_file_config_t *)ctx, name, key, ip, 0, "json");
     return 0;
 }
 
@@ -419,6 +434,7 @@ typedef enum {
     CFGK_U16,             /* uint16_t: max 0xffff                              */
     CFGK_U64,             /* 64-bit unsigned: inclusive max bound              */
     CFGK_HYBRID_TCP_MODE, /* mqvpn_hybrid_tcp_mode_t via parse_hybrid_tcp_mode */
+    CFGK_PIN,             /* char[]: server pin; a bad value fails the load    */
 } cfg_key_type_t;
 
 typedef struct {
@@ -530,6 +546,11 @@ cfgk_post_explicit_cap(mqvpn_file_config_t *cfg)
         (sec), (ik), (jk), CFGK_STR, CFGK_OFF(field),                        \
             sizeof(((mqvpn_file_config_t *)0)->field), 0, NULL, 0, 0, (post) \
     }
+#define CFG_PIN(sec, ik, jk, field)                                        \
+    {                                                                      \
+        (sec), (ik), (jk), CFGK_PIN, CFGK_OFF(field),                      \
+            sizeof(((mqvpn_file_config_t *)0)->field), 0, NULL, 0, 0, NULL \
+    }
 #define CFG_BOOL(sec, ik, jk, field)                                          \
     {                                                                         \
         (sec), (ik), (jk), CFGK_BOOL, CFGK_OFF(field), 0, 0, NULL, 0, 0, NULL \
@@ -579,6 +600,7 @@ static const cfg_key_desc_t cfg_keys[] = {
     CFG_STR(SEC_SERVER, "Address", "server_addr", server_addr),
     CFG_STR(SEC_SERVER, "ServerName", "tls_server_name", tls_server_name),
     CFG_BOOL(SEC_SERVER, "Insecure", "insecure", insecure),
+    CFG_PIN(SEC_SERVER, "Pin", "pin", server_pin),
     /* [TLS] */
     CFG_STR(SEC_TLS, "Cert", "cert_file", cert_file),
     CFG_STR(SEC_TLS, "Key", "key_file", key_file),
@@ -677,7 +699,8 @@ cfg_key_store(mqvpn_file_config_t *cfg, const cfg_key_desc_t *d, const char *v_s
     /* memcpy for sub-int/64-bit/enum fields avoids alignment+aliasing questions;
      * int fields store via *(int *) since the offset names a real int member. */
     switch (d->type) {
-    case CFGK_STR: snprintf(base, d->size, "%s", v_str); break;
+    case CFGK_STR:
+    case CFGK_PIN: snprintf(base, d->size, "%s", v_str); break;
     case CFGK_STR_FIT:
         if (strlen(v_str) >= d->size) return -1;
         snprintf(base, d->size, "%s", v_str);
@@ -751,6 +774,20 @@ cfg_key_apply_ini(mqvpn_file_config_t *cfg, int section, const char *key, const 
         case CFGK_STR_FIT:
         case CFGK_FILE_MODE:
         case CFGK_HYBRID_TCP_MODE: rc = cfg_key_store(cfg, d, val, 0, 0); break;
+        case CFGK_PIN: {
+            /* A malformed pin must never become an unpinned connection:
+             * check the raw value (before any truncation) and fail the load.
+             * The value is not logged. */
+            uint8_t raw[MQVPN_PIN_LEN];
+            if (mqvpn_pin_decode(val, raw) < 0) {
+                LOG_ERR("%s:%d: invalid [%s] %s; expected 43 base64url characters "
+                        "(see 'mqvpn --show-link' on the server)",
+                        path, lineno, section_name(section), d->ini_key);
+                return -1;
+            }
+            rc = cfg_key_store(cfg, d, val, 0, 0);
+            break;
+        }
         case CFGK_BOOL: {
             int bv = parse_bool(val);
             if (bv < 0) {
@@ -836,6 +873,19 @@ cfg_key_apply_json(mqvpn_file_config_t *cfg, yyjson_val *root, yyjson_val *ro,
             else
                 rc = cfg_key_store(cfg, d, sbuf, 0, 0);
             break;
+        case CFGK_PIN: {
+            uint8_t raw[MQVPN_PIN_LEN];
+            /* the length check also refuses an embedded NUL */
+            if (!yyjson_is_str(v) || yyjson_get_len(v) != MQVPN_PIN_STR_LEN ||
+                mqvpn_pin_decode(yyjson_get_str(v), raw) < 0) {
+                LOG_ERR("JSON: invalid %s%s; expected 43 base64url characters", scope,
+                        d->json_key);
+                bad = 1;
+                continue;
+            }
+            rc = cfg_key_store(cfg, d, yyjson_get_str(v), 0, 0);
+            break;
+        }
         case CFGK_BOOL:
             if (!yyjson_is_bool(v)) {
                 LOG_ERR("JSON: invalid %s%s; use true or false", scope, d->json_key);
@@ -990,6 +1040,14 @@ static void
 handle_kv(mqvpn_file_config_t *cfg, int section, const char *key, const char *val,
           int lineno, const char *path, int *bad)
 {
+    /* A Pin outside [Server] would be dropped as an unknown key and the
+     * client would connect unpinned: fail the load instead. */
+    if (strcasecmp(key, "Pin") == 0 && section != SEC_SERVER) {
+        LOG_ERR("%s:%d: invalid Pin: it belongs in [Server]", path, lineno);
+        *bad = 1;
+        return;
+    }
+
     /* Complex keys first (lists / repeated keys / rule slots). */
     switch (section) {
     case SEC_INTERFACE:
@@ -1000,7 +1058,7 @@ handle_kv(mqvpn_file_config_t *cfg, int section, const char *key, const char *va
         break;
     case SEC_AUTH:
         if (strcasecmp(key, "User") == 0) {
-            parse_user_pair(cfg, val, lineno, path);
+            if (parse_user_pair(cfg, val, lineno, path) < 0) *bad = 1;
             return;
         }
         break;
@@ -1139,6 +1197,18 @@ mqvpn_config_load_json_filecfg(mqvpn_file_config_t *cfg, const char *json_text)
     yyjson_val *v = NULL;
     char s32[32];
 
+    size_t ki, kmax;
+    yyjson_val *kk, *kv;
+    yyjson_obj_foreach(root, ki, kmax, kk, kv)
+    {
+        (void)kv;
+        if (mqvpn_pin_key_is_miscased(yyjson_get_str(kk))) {
+            LOG_ERR("JSON: invalid pin key '%s'; write it as \"pin\"",
+                    yyjson_get_str(kk));
+            goto out;
+        }
+    }
+
     /* Mode has no INI counterpart (INI infers from Listen/Address). */
     if (json_copy_str(yyjson_obj_get(root, "mode"), s32, sizeof(s32)) == 0) {
         if (strcasecmp(s32, "server") == 0)
@@ -1239,8 +1309,9 @@ mqvpn_config_load_json_filecfg(mqvpn_file_config_t *cfg, const char *json_text)
 
     v = yyjson_obj_get(root, "users");
     if (v && json_read_users(cfg, v) < 0) {
-        LOG_ERR("config: invalid \"users\": use an array of \"name:key\" or "
-                "{\"name\":...,\"key\":...} entries, with names up to 63 bytes");
+        LOG_ERR("config: invalid \"users\": use an array of \"name:key[:ip]\" or "
+                "{\"name\":...,\"key\":...,\"ip\":...} entries, with names up to 63 "
+                "bytes and ip an IPv4 address");
         goto out;
     }
 

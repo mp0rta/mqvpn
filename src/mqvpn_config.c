@@ -12,6 +12,7 @@
 #include "mqvpn_sched_names.h"
 #include "redundant_tx.h"
 #include "json_util.h"
+#include "mqvpn_pin.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -20,9 +21,11 @@
 int mqvpn_config_add_user(mqvpn_config_t *cfg, const char *username, const char *key);
 
 static int
-json_add_user_cb(void *ctx, const char *name, const char *key)
+json_add_user_cb(void *ctx, const char *name, const char *key, const char *ip)
 {
-    return (mqvpn_config_add_user((mqvpn_config_t *)ctx, name, key) == MQVPN_OK) ? 0 : -1;
+    return (mqvpn_config_add_user_ip((mqvpn_config_t *)ctx, name, key, ip) == MQVPN_OK)
+               ? 0
+               : -1;
 }
 
 static int
@@ -168,6 +171,13 @@ mqvpn_config_set_auth_key(mqvpn_config_t *cfg, const char *key)
 int
 mqvpn_config_add_user(mqvpn_config_t *cfg, const char *username, const char *key)
 {
+    return mqvpn_config_add_user_ip(cfg, username, key, NULL);
+}
+
+int
+mqvpn_config_add_user_ip(mqvpn_config_t *cfg, const char *username, const char *key,
+                         const char *ip)
+{
     if (!cfg || !username || !key || username[0] == '\0' || key[0] == '\0' ||
         strlen(username) >= sizeof(cfg->user_names[0])) {
         return MQVPN_ERR_INVALID_ARG;
@@ -179,22 +189,34 @@ mqvpn_config_add_user(mqvpn_config_t *cfg, const char *username, const char *key
             return MQVPN_ERR_INVALID_ARG;
     }
 
+    uint32_t ip4 = 0;
+    if (ip) {
+        struct in_addr a;
+        if (inet_pton(AF_INET, ip, &a) != 1 || a.s_addr == 0)
+            return MQVPN_ERR_INVALID_ARG;
+        ip4 = a.s_addr;
+        /* Global-key logins are named "(global)"; that name must not own an address. */
+        if (strcmp(username, "(global)") == 0) return MQVPN_ERR_INVALID_ARG;
+    }
+
+    int idx = -1;
     for (int i = 0; i < cfg->n_users; i++) {
-        if (strcmp(cfg->user_names[i], username) == 0) {
-            snprintf(cfg->user_keys[i], sizeof(cfg->user_keys[i]), "%s", key);
-            return MQVPN_OK;
+        if (strcmp(cfg->user_names[i], username) == 0) idx = i;
+    }
+    if (ip4) {
+        for (int i = 0; i < cfg->n_users; i++) {
+            if (i != idx && cfg->user_ip4[i] == ip4) return MQVPN_ERR_INVALID_ARG;
         }
     }
 
-    if (cfg->n_users >= MQVPN_MAX_USERS) {
-        return MQVPN_ERR_MAX_CLIENTS;
+    if (idx < 0) {
+        if (cfg->n_users >= MQVPN_MAX_USERS) return MQVPN_ERR_MAX_CLIENTS;
+        idx = cfg->n_users++;
+        snprintf(cfg->user_names[idx], sizeof(cfg->user_names[idx]), "%s", username);
+        cfg->user_ip4[idx] = 0;
     }
-
-    snprintf(cfg->user_names[cfg->n_users], sizeof(cfg->user_names[cfg->n_users]), "%s",
-             username);
-    snprintf(cfg->user_keys[cfg->n_users], sizeof(cfg->user_keys[cfg->n_users]), "%s",
-             key);
-    cfg->n_users++;
+    snprintf(cfg->user_keys[idx], sizeof(cfg->user_keys[idx]), "%s", key);
+    if (ip4) cfg->user_ip4[idx] = ip4;
     return MQVPN_OK;
 }
 
@@ -212,6 +234,7 @@ mqvpn_config_remove_user(mqvpn_config_t *cfg, const char *username)
                        sizeof(cfg->user_names[j - 1]));
                 memcpy(cfg->user_keys[j - 1], cfg->user_keys[j],
                        sizeof(cfg->user_keys[j - 1]));
+                cfg->user_ip4[j - 1] = cfg->user_ip4[j];
             }
             cfg->n_users--;
             return MQVPN_OK;
@@ -236,6 +259,14 @@ mqvpn_config_load_json(mqvpn_config_t *cfg, const char *json_text)
     char tmp[256];
     int iv = 0;
     if (!yyjson_is_obj(root)) goto out;
+
+    size_t ki, kmax;
+    yyjson_val *kk, *kv;
+    yyjson_obj_foreach(root, ki, kmax, kk, kv)
+    {
+        (void)kv;
+        if (mqvpn_pin_key_is_miscased(yyjson_get_str(kk))) goto out;
+    }
 
     /* Lenient keys: a value of the wrong type leaves the field unchanged
      * (json_copy_str / json_get_int write nothing on failure). Strict keys
@@ -268,6 +299,15 @@ mqvpn_config_load_json(mqvpn_config_t *cfg, const char *json_text)
 
     v = yyjson_obj_get(root, "insecure");
     if (yyjson_is_bool(v)) cfg->insecure = yyjson_get_bool(v);
+
+    /* Strict: a malformed pin must never silently become an unpinned config. */
+    v = yyjson_obj_get(root, "pin");
+    if (v) {
+        if (!yyjson_is_str(v) || yyjson_get_len(v) != MQVPN_PIN_STR_LEN ||
+            strlen(yyjson_get_str(v)) != MQVPN_PIN_STR_LEN || /* embedded NUL */
+            mqvpn_config_set_server_pin(cfg, yyjson_get_str(v)) != MQVPN_OK)
+            goto out;
+    }
 
     v = yyjson_obj_get(root, "multipath");
     if (yyjson_is_bool(v)) cfg->multipath = yyjson_get_bool(v);
@@ -552,6 +592,22 @@ mqvpn_config_set_cert_verifier(mqvpn_config_t *cfg, mqvpn_cert_verify_fn fn, voi
     cfg->cert_verify_fn = fn;
     cfg->cert_verify_ctx =
         fn ? ctx : NULL; /* no dangling ctx behind a cleared verifier */
+    return MQVPN_OK;
+}
+
+int
+mqvpn_config_set_server_pin(mqvpn_config_t *cfg, const char *pin)
+{
+    if (!cfg) return MQVPN_ERR_INVALID_ARG;
+    if (!pin || !pin[0]) {
+        cfg->has_server_pin = 0;
+        memset(cfg->server_pin, 0, sizeof(cfg->server_pin));
+        return MQVPN_OK;
+    }
+    uint8_t raw[MQVPN_PIN_LEN];
+    if (mqvpn_pin_decode(pin, raw) != 0) return MQVPN_ERR_INVALID_ARG;
+    memcpy(cfg->server_pin, raw, sizeof(raw));
+    cfg->has_server_pin = 1;
     return MQVPN_OK;
 }
 

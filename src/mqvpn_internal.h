@@ -121,6 +121,8 @@ struct mqvpn_config_s {
     char auth_key[256];
     char user_names[MQVPN_MAX_USERS][64];
     char user_keys[MQVPN_MAX_USERS][256];
+    uint32_t user_ip4[MQVPN_MAX_USERS]; /* fixed tunnel IPv4, network order; 0 = from the
+                                           pool */
     int n_users;
     int insecure;
 
@@ -156,6 +158,11 @@ struct mqvpn_config_s {
     /* Platform certificate verifier (NULL = library root store) */
     mqvpn_cert_verify_fn cert_verify_fn;
     void *cert_verify_ctx;
+
+    /* Pinned server public key (SHA-256 of the leaf SPKI); valid only when
+     * has_server_pin is set. */
+    uint8_t server_pin[32];
+    int has_server_pin;
 
     /* Server-only fields */
     char listen_addr[256];
@@ -213,6 +220,18 @@ void mqvpn_config_apply_reorder(mqvpn_config_t *cfg, const mqvpn_reorder_config_
  * mqvpn_file_config_t) into `cfg`. Shared by the platform layers so every
  * surface honors hybrid config identically. */
 void mqvpn_config_apply_hybrid(mqvpn_config_t *cfg, const mqvpn_hybrid_config_t *src);
+
+/* ─── Client certificate decision (src/mqvpn_client.c) ─── */
+
+/* XQC_TLS_CERT_FLAG_* bits for this config: insecure > pin > verifier > library. */
+int mqvpn_client_cert_verify_flags(const mqvpn_config_t *cfg);
+
+/* The APP_VERIFY decision. 0 = trusted, -1 = reject. With a pin, only the pin is
+ * consulted (the verifier is not called); without one, the verifier. hostname is
+ * the effective SNI. */
+int mqvpn_client_cert_check(const mqvpn_config_t *cfg, const unsigned char *const certs[],
+                            const size_t cert_len[], size_t n_certs,
+                            const char *hostname);
 
 /* ─── Scheduler precondition predicate ─── */
 
@@ -472,10 +491,13 @@ MQVPN_INTERNAL int mqvpn_server_get_client_reinject(const mqvpn_server_t *s,
                                                     mqvpn_internal_client_reinject_t *out,
                                                     int max);
 
-/* Per-client effective downlink scheduler name, for get_status. Side
- * channel like the reinject snapshot: mqvpn_client_info_t is unchanged. */
+/* Per-client values that are not in the public mqvpn_client_info_t, for
+ * get_status. Side channel like the reinject snapshot. vpn_ip / vpn_ip6 are
+ * "" when absent. */
 typedef struct {
     char scheduler[16];
+    char vpn_ip[16];
+    char vpn_ip6[46];
 } mqvpn_internal_client_sched_t;
 
 /* Same session-iteration order and tunnel_established guard as

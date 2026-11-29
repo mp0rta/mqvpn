@@ -10,6 +10,7 @@
 #include "config.h"
 #include "libmqvpn.h" /* MQVPN_RECV_RATE_LIMIT_MAX */
 #include "mqvpn_sched_names.h"
+#include "user_spec.h"
 #include "log.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -1385,6 +1386,111 @@ test_auth_users_ini(void)
 }
 
 static void
+test_auth_users_key_update_keeps_ip(void)
+{
+    const char *ini = "[Auth]\n"
+                      "User = alice:k1:10.0.0.10\n"
+                      "User = alice:k2\n";
+    char *path = write_tmp(ini);
+    mqvpn_file_config_t cfg;
+    mqvpn_config_defaults(&cfg);
+    int rc = mqvpn_config_load(&cfg, path);
+    unlink(path);
+
+    ASSERT_EQ_INT(rc, 0, "key update parse ok");
+    ASSERT_EQ_INT(cfg.n_users, 1, "one user");
+    ASSERT_EQ_STR(cfg.user_keys[0], "k2", "key updated");
+    ASSERT_EQ_STR(cfg.user_ips[0], "10.0.0.10", "ip kept on key-only update");
+}
+
+static void
+check_fixed_ip_users(const mqvpn_file_config_t *cfg, const char *what)
+{
+    static const char *names[] = {"alice", "bob", "carol", "dave"};
+    static const char *keys[] = {"ka", "kb", "kc", "kd"};
+    static const char *ips[] = {"10.0.0.10", "", "", "10.0.0.11"};
+    ASSERT_EQ_INT(cfg->n_users, 4, what);
+    for (int i = 0; i < 4 && i < cfg->n_users; i++) {
+        ASSERT_EQ_STR(cfg->user_names[i], names[i], what);
+        ASSERT_EQ_STR(cfg->user_keys[i], keys[i], what);
+        ASSERT_EQ_STR(cfg->user_ips[i], ips[i], what);
+    }
+}
+
+static void
+test_auth_users_fixed_ip_ini(void)
+{
+    const char *ini = "[Auth]\n"
+                      "User = alice:ka:10.0.0.10\n"
+                      "User = bob:kb\n"
+                      "User = carol:kc\n"
+                      "User = dave:kd:10.0.0.11\n";
+    char *path = write_tmp(ini);
+    mqvpn_file_config_t cfg;
+    mqvpn_config_defaults(&cfg);
+    int rc = mqvpn_config_load(&cfg, path);
+    unlink(path);
+    ASSERT_EQ_INT(rc, 0, "fixed ip ini parse ok");
+    check_fixed_ip_users(&cfg, "fixed ip ini");
+}
+
+static void
+test_auth_users_fixed_ip_json(void)
+{
+    const char *json = "{\"users\":[{\"name\":\"alice\",\"key\":\"ka\","
+                       "\"ip\":\"10.0.0.10\"},\"bob:kb\",\"carol:kc\","
+                       "{\"name\":\"dave\",\"key\":\"kd\",\"ip\":\"10.0.0.11\"}]}";
+    mqvpn_file_config_t cfg;
+    mqvpn_config_defaults(&cfg);
+    int rc = mqvpn_config_load_json_filecfg(&cfg, json);
+    ASSERT_EQ_INT(rc, 0, "fixed ip json parse ok");
+    check_fixed_ip_users(&cfg, "fixed ip json");
+}
+
+static void
+test_auth_users_fixed_ip_json_invalid(void)
+{
+    mqvpn_file_config_t cfg;
+    mqvpn_config_defaults(&cfg);
+    ASSERT_EQ_INT(
+        mqvpn_config_load_json_filecfg(&cfg, "{\"users\":[{\"name\":\"a\",\"key\":\"k\","
+                                             "\"ip\":\"10.0.0.300\"}]}"),
+        -1, "out-of-range ip rejected");
+    mqvpn_config_defaults(&cfg);
+    ASSERT_EQ_INT(
+        mqvpn_config_load_json_filecfg(&cfg, "{\"users\":[{\"name\":\"a\",\"key\":\"k\","
+                                             "\"ip\":\"255.255.255.255junk\"}]}"),
+        -1, "ip with trailing junk rejected");
+}
+
+static void
+test_auth_users_long_name_ini(void)
+{
+    char p63[64];
+    memset(p63, 'P', 63);
+    p63[63] = '\0';
+    char ini[512];
+    snprintf(ini, sizeof(ini), "[Auth]\nUser = %s:k1:10.0.0.10\nUser = %sx:k2\n", p63,
+             p63);
+    char *path = write_tmp(ini);
+    mqvpn_file_config_t cfg;
+    mqvpn_config_defaults(&cfg);
+    int rc = mqvpn_config_load(&cfg, path);
+    unlink(path);
+    ASSERT_EQ_INT(rc, 0, "long name ini parse ok");
+    ASSERT_EQ_INT(cfg.n_users, 1, "64-byte name ignored");
+    ASSERT_EQ_STR(cfg.user_keys[0], "k1", "first user key kept");
+    ASSERT_EQ_STR(cfg.user_ips[0], "10.0.0.10", "first user ip kept");
+
+    char json[512];
+    snprintf(json, sizeof(json), "{\"users\":[\"%s:k1:10.0.0.10\",\"%sx:k2\"]}", p63,
+             p63);
+    mqvpn_config_defaults(&cfg);
+    ASSERT_EQ_INT(mqvpn_config_load_json_filecfg(&cfg, json), -1,
+                  "64-byte name fails json load");
+}
+
+static void
 test_auth_users_ini_invalid_ignored(void)
 {
     const char *ini = "[Interface]\n"
@@ -2648,6 +2754,8 @@ test_json_bool_strict(void)
     ASSERT_EQ_INT(c.hybrid.enabled, 1, "hybrid enabled true");
 }
 
+#define PARITY_PIN "I7FvtHlDziB1xdZGyn_LS3mEDKTQoCGvgGp4_4HRzvM"
+
 static void
 test_ini_json_scalar_parity(void)
 {
@@ -2671,6 +2779,7 @@ test_ini_json_scalar_parity(void)
                       "Address = vpn.parity.test:4433\n"
                       "ServerName = sni.parity.test\n"
                       "Insecure = true\n"
+                      "Pin = " PARITY_PIN "\n"
                       "[TLS]\n"
                       "Cert = /tmp/parity.crt\n"
                       "Key = /tmp/parity.key\n"
@@ -2742,6 +2851,7 @@ test_ini_json_scalar_parity(void)
                        "\"server_addr\":\"vpn.parity.test:4433\","
                        "\"tls_server_name\":\"sni.parity.test\","
                        "\"insecure\":true,"
+                       "\"pin\":\"" PARITY_PIN "\","
                        "\"cert_file\":\"/tmp/parity.crt\","
                        "\"key_file\":\"/tmp/parity.key\","
                        "\"auth_key\":\"parity-secret\","
@@ -2818,6 +2928,8 @@ test_ini_json_scalar_parity(void)
     ASSERT_EQ_INT(a.path_mtu, b.path_mtu, "parity path_mtu");
     ASSERT_EQ_INT(a.pmtud, b.pmtud, "parity pmtud");
     ASSERT_EQ_INT(a.max_clients, b.max_clients, "parity max_clients");
+    ASSERT_EQ_STR(a.server_pin, PARITY_PIN, "parity pin ini");
+    ASSERT_EQ_STR(b.server_pin, PARITY_PIN, "parity pin json");
     ASSERT_EQ_INT((int)a.init_max_path_id, (int)b.init_max_path_id,
                   "parity init_max_path_id");
     ASSERT_EQ_STR(a.reinjection, b.reinjection, "parity reinjection");
@@ -3014,6 +3126,111 @@ test_ini_json_invalid_scalar_parity(void)
                   "invalid hybrid tcp json falls back to auto");
 }
 
+static void
+test_user_spec_split(void)
+{
+    static const struct {
+        const char *in;
+        int rc;
+        const char *name, *key, *ip;
+    } t[] = {
+        {"alice:k", 0, "alice", "k", NULL},
+        {"alice:k:10.0.0.10", 0, "alice", "k", "10.0.0.10"},
+        {"alice:10.0.0.10", 0, "alice", "10.0.0.10", NULL},
+        {" alice : k : 10.0.0.10 ", 0, "alice", "k", "10.0.0.10"},
+        {"alice\t:\tk", 0, "alice", "k", NULL},
+        /* Valid IPv4 that is no client address: split here, refused later. */
+        {"alice:k:255.255.255.255", 0, "alice", "k", "255.255.255.255"},
+        /* Anything else after the second ':' is a mistyped address. */
+        {"alice:k:10.0.0.256", -2, NULL, NULL, NULL},
+        {"alice:k:10.0.0", -2, NULL, NULL, NULL},
+        {"alice:k:10.0.0.1/24", -2, NULL, NULL, NULL},
+        {"alice:k:10,0,0,1", -2, NULL, NULL, NULL},
+        {"alice:k:10.0.0.l", -2, NULL, NULL, NULL},
+        {"alice:k:10.0. 0.1", -2, NULL, NULL, NULL},
+        {"alice:k:fd00::1", -2, NULL, NULL, NULL},
+        {"alice:k:", -2, NULL, NULL, NULL},
+        {"alice:k: ", -2, NULL, NULL, NULL},
+        {"alice:k:10.0.0.1.", -2, NULL, NULL, NULL},
+        {"alice:k:10..0.1", -2, NULL, NULL, NULL},
+        {"alice:k:10.0.0.1.2", -2, NULL, NULL, NULL},
+        {"alice:k:10.0.0.10:", -2, NULL, NULL, NULL},
+        {"alice:a:b", -2, NULL, NULL, NULL},
+        {"alice:a:b:10.0.0.10", -2, NULL, NULL, NULL},
+        {"alice", -1, NULL, NULL, NULL},
+        {":k", -1, NULL, NULL, NULL},
+        {" :k", -1, NULL, NULL, NULL},
+        {"", -1, NULL, NULL, NULL},
+        {"alice:", -1, NULL, NULL, NULL},
+        {"alice: ", -1, NULL, NULL, NULL},
+        {"alice::10.0.0.10", -1, NULL, NULL, NULL},
+    };
+    for (size_t i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+        char buf[64], *n = NULL, *k = NULL, *ip = NULL;
+        snprintf(buf, sizeof(buf), "%s", t[i].in);
+        ASSERT_EQ_INT(mqvpn_user_spec_split(buf, &n, &k, &ip), t[i].rc, t[i].in);
+        if (t[i].rc != 0) continue;
+        ASSERT_EQ_STR(n, t[i].name, t[i].in);
+        ASSERT_EQ_STR(k, t[i].key, t[i].in);
+        ASSERT_TRUE(t[i].ip ? (ip && strcmp(ip, t[i].ip) == 0) : ip == NULL, t[i].in);
+    }
+}
+
+/* A mistyped fixed address must fail the load, not become part of the key. */
+static void
+test_user_spec_mistyped_ip_fails_load(void)
+{
+    mqvpn_file_config_t cfg;
+    char *path = write_tmp("[Auth]\nUser=alice:k:10.0.0.999\n");
+    mqvpn_config_defaults(&cfg);
+    ASSERT_EQ_INT(mqvpn_config_load(&cfg, path), -1, "INI mistyped fixed IP");
+    unlink(path);
+    ASSERT_EQ_INT(cfg.n_users, 0, "INI mistyped fixed IP adds no user");
+
+    mqvpn_config_defaults(&cfg);
+    ASSERT_EQ_INT(
+        mqvpn_config_load_json_filecfg(&cfg, "{\"users\":[\"alice:k:10.0.0.999\"]}"), -1,
+        "JSON mistyped fixed IP");
+    ASSERT_EQ_INT(cfg.n_users, 0, "JSON mistyped fixed IP adds no user");
+
+    /* The object form is how a key that contains ':' is written. */
+    mqvpn_config_defaults(&cfg);
+    ASSERT_EQ_INT(mqvpn_config_load_json_filecfg(
+                      &cfg, "{\"users\":[{\"name\":\"alice\",\"key\":\"a:b\"}]}"),
+                  0, "JSON object key with ':'");
+    ASSERT_EQ_STR(cfg.user_keys[0], "a:b", "JSON object key with ':' kept whole");
+    mqvpn_config_defaults(&cfg);
+    ASSERT_EQ_INT(mqvpn_config_load_json_filecfg(&cfg, "{\"users\":[\"alice:a:b\"]}"), -1,
+                  "JSON string key with ':'");
+
+    path = write_tmp("[Auth]\nUser = alice:a:b\n");
+    mqvpn_config_defaults(&cfg);
+    ASSERT_EQ_INT(mqvpn_config_load(&cfg, path), -1, "INI key with ':'");
+    unlink(path);
+
+    mqvpn_config_defaults(&cfg);
+    ASSERT_EQ_INT(
+        mqvpn_config_load_json_filecfg(&cfg, "{\"users\":[\" bob : k : 10.0.0.9 \"]}"), 0,
+        "JSON string spaces around ':'");
+    ASSERT_EQ_STR(cfg.user_names[0], "bob", "JSON spaced name");
+    ASSERT_EQ_STR(cfg.user_keys[0], "k", "JSON spaced key");
+    ASSERT_EQ_STR(cfg.user_ips[0], "10.0.0.9", "JSON spaced fixed IP");
+
+    path = write_tmp("[Auth]\nUser = alice : k : 10.0.0.9/24\n");
+    mqvpn_config_defaults(&cfg);
+    ASSERT_EQ_INT(mqvpn_config_load(&cfg, path), -1, "INI fixed IP with a prefix length");
+    unlink(path);
+
+    path = write_tmp("[Auth]\nUser = alice : k : 10.0.0.9\n");
+    mqvpn_config_defaults(&cfg);
+    ASSERT_EQ_INT(mqvpn_config_load(&cfg, path), 0, "INI spaces around ':'");
+    unlink(path);
+    ASSERT_EQ_INT(cfg.n_users, 1, "INI spaces around ':' adds the user");
+    ASSERT_EQ_STR(cfg.user_names[0], "alice", "INI spaced name");
+    ASSERT_EQ_STR(cfg.user_keys[0], "k", "INI spaced key");
+    ASSERT_EQ_STR(cfg.user_ips[0], "10.0.0.9", "INI spaced fixed IP");
+}
+
 /* Table-driven round-trip test over MQVPN_SCHED_LIST / MQVPN_CC_LIST
  * (src/mqvpn_sched_names.h): every row must survive from_name(name) ==
  * enum and to_name(enum) == name. This is the mechanical parity check the
@@ -3056,10 +3273,58 @@ test_sched_cc_name_roundtrip(void)
     ASSERT_EQ_INT(mqvpn_reinj_from_name("dgram"), -1, "reinj from_name(dgram)");
 }
 
+static int
+pin_ini_rc(const char *val, mqvpn_file_config_t *c)
+{
+    char ini[1024];
+    snprintf(ini, sizeof(ini), "[Server]\nAddress = h:1\nPin = %s\n", val);
+    char *path = write_tmp(ini);
+    mqvpn_config_defaults(c);
+    int rc = mqvpn_config_load(c, path);
+    unlink(path);
+    return rc;
+}
+
+static void
+test_pin_malformed_is_fatal(void)
+{
+    mqvpn_file_config_t c;
+    char big[601];
+    memset(big, 'A', 600);
+    big[600] = '\0';
+
+    ASSERT_EQ_INT(pin_ini_rc("abc", &c), -1, "pin ini short");
+    ASSERT_EQ_INT(pin_ini_rc(big, &c), -1, "pin ini 600 chars");
+    ASSERT_EQ_INT(pin_ini_rc("I7FvtHlDziB1xdZGyn_LS3mEDKTQoCGvgGp4_4HRzv=", &c), -1,
+                  "pin ini bad char");
+    ASSERT_EQ_INT(pin_ini_rc("", &c), -1, "pin ini empty");
+    ASSERT_EQ_INT(pin_ini_rc(PARITY_PIN, &c), 0, "pin ini valid");
+    ASSERT_EQ_STR(c.server_pin, PARITY_PIN, "pin ini valid stored");
+
+    char json[800];
+    mqvpn_config_defaults(&c);
+    ASSERT_EQ_INT(mqvpn_config_load_json_filecfg(&c, "{\"pin\":\"abc\"}"), -1,
+                  "pin json short");
+    mqvpn_config_defaults(&c);
+    ASSERT_EQ_INT(mqvpn_config_load_json_filecfg(&c, "{\"pin\":123}"), -1,
+                  "pin json non-string");
+    snprintf(json, sizeof(json), "{\"pin\":\"%s\"}", big);
+    mqvpn_config_defaults(&c);
+    ASSERT_EQ_INT(mqvpn_config_load_json_filecfg(&c, json), -1, "pin json 600 chars");
+    snprintf(json, sizeof(json), "{\"pin\":\"%s\"}", PARITY_PIN);
+    mqvpn_config_defaults(&c);
+    ASSERT_EQ_INT(mqvpn_config_load_json_filecfg(&c, json), 0, "pin json valid");
+    ASSERT_EQ_STR(c.server_pin, PARITY_PIN, "pin json valid stored");
+    mqvpn_config_defaults(&c);
+    ASSERT_EQ_INT(c.server_pin[0], '\0', "pin default unset");
+}
+
 int
 main(void)
 {
     test_defaults();
+    test_user_spec_split();
+    test_user_spec_mistyped_ip_fails_load();
     test_file_encoding();
     test_physical_line_numbers();
     test_host_port_strict();
@@ -3132,6 +3397,11 @@ main(void)
     test_subnet6_not_set();
     test_subnet6_duplicate_last_wins();
     test_auth_users_ini();
+    test_auth_users_key_update_keeps_ip();
+    test_auth_users_fixed_ip_ini();
+    test_auth_users_fixed_ip_json();
+    test_auth_users_fixed_ip_json_invalid();
+    test_auth_users_long_name_ini();
     test_auth_users_ini_invalid_ignored();
     test_json_config_load();
     test_json_client_config_load();
@@ -3183,6 +3453,7 @@ main(void)
     test_redundant_ports_ini_json();
     test_redundant_ini_bool();
     test_json_bool_strict();
+    test_pin_malformed_is_fatal();
     test_ini_json_invalid_scalar_parity();
 
     /* JSON parser strictness */
