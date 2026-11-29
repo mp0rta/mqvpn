@@ -14,26 +14,16 @@
 
 #include "platform_internal.h"
 #include "log.h"
+#include "helper_proc.h"
 
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
-#include <errno.h>
-#include <sys/wait.h>
 
 static int
 run_iptables_cmd(const char *const argv[])
 {
-    pid_t pid = fork();
-    if (pid < 0) return -1;
-    if (pid == 0) {
-        execvp(argv[0], (char *const *)argv);
-        _exit(127);
-    }
-    int status = 0;
-    while (waitpid(pid, &status, 0) < 0)
-        if (errno != EINTR) return -1;
-    return (WIFEXITED(status) && WEXITSTATUS(status) == 0) ? 0 : -1;
+    return helper_run(argv, HELPER_OPTS_DEFAULT);
 }
 
 int
