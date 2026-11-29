@@ -25,7 +25,8 @@ cleanup() {
     local ids
     ids=$(docker ps -a --filter "name=$PFX-" -q)
     # shellcheck disable=SC2086
-    if [ -n "$ids" ]; then docker rm -f $ids >/dev/null 2>&1; fi
+    # -v: the helper containers get an anonymous volume from the image's VOLUME line
+    if [ -n "$ids" ]; then docker rm -fv $ids >/dev/null 2>&1; fi
     ids=$(docker volume ls --filter "name=$PFX-" -q)
     # shellcheck disable=SC2086
     if [ -n "$ids" ]; then docker volume rm -f $ids >/dev/null 2>&1; fi
@@ -127,7 +128,7 @@ fixture_vol() { # a volume holding a generated config, key and certificate
         echo "FAIL: $CASE: fixture server not ready: $(docker logs "$name" 2>&1 | tail -5)" >&2
         return 1
     fi
-    docker rm -f "$name" > /dev/null
+    docker rm -fv "$name" > /dev/null
     echo "$vol"
 }
 
@@ -198,10 +199,22 @@ case_image_contents() {
 # strip leading zeros of every group, the way `ip` prints addresses
 norm6() { sed -E 's/(^|:)0+([0-9a-f])/\1\2/g' <<< "$1"; }
 
+# the address the server gives mqvpn0 for a "PREFIX::/LEN" subnet, as `ip` prints
+# it: a zero group next to "::" is folded into it (fdab:1234:0000:: -> fdab:1234::)
+srv_addr6() {
+    local p
+    p=$(norm6 "${1%%::*}")
+    while [[ $p == *:0 ]]; do p=${p%:0}; done
+    echo "$p::1/${1##*/}"
+}
+
 case_first_run_files() {
     local vol n out f sub6 want6 addr6
     assert_eq "norm6 self-check 1" "$(norm6 'fdab:0c12:004f::/112')" "fdab:c12:4f::/112"
     assert_eq "norm6 self-check 2" "$(norm6 'fd00:0000:0a0b::/112')" "fd00:0:a0b::/112"
+    assert_eq "srv_addr6 self-check 1" "$(srv_addr6 'fdab:0c12:004f::/112')" "fdab:c12:4f::1/112"
+    assert_eq "srv_addr6 self-check 2" "$(srv_addr6 'fdab:1234:0000::/112')" "fdab:1234::1/112"
+    assert_eq "srv_addr6 self-check 3" "$(srv_addr6 'fd00:0000:0000::/112')" "fd00::1/112"
     vol=$(new_vol)
     n=$(nm srv)
     run_srv "$n" "$vol"
@@ -214,7 +227,7 @@ case_first_run_files() {
     if ! grep -qE '^Subnet6 = fd' <<< "$out"; then fail "no 'Subnet6 = fd' line in: $out"; fi
     # default bridge: the Docker network has no IPv6, the tunnel still gets its own
     sub6=$(awk -F' = ' '$1 == "Subnet6" { print $2; exit }' <<< "$out")
-    want6=$(norm6 "${sub6%%::*}")::1/${sub6##*/}
+    want6=$(srv_addr6 "$sub6")
     addr6=$(docker exec "$n" ip -6 -o addr show dev mqvpn0 scope global)
     if ! grep -qF "inet6 $want6 " <<< "$addr6"; then
         fail "mqvpn0 lacks 'inet6 $want6' (Subnet6 $sub6); got: $addr6"
@@ -522,7 +535,7 @@ case_recreate_same_link() {
     local cm link
     topo_up
     cm=$(log_mark "$T_CLI")
-    docker rm -f "$T_SRV" > /dev/null || fail "cannot remove the server"
+    docker rm -fv "$T_SRV" > /dev/null || fail "cannot remove the server"
     srv_start "$(cat "$TMP/topo.vol")"
     wait_ready "$T_SRV" || fail "new server not ready: $(docker logs "$T_SRV" 2>&1 | tail -5)"
     link=$(get_link)
