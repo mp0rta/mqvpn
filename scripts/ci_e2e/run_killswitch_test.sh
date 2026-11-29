@@ -176,13 +176,16 @@ ks_rules() {
 # (not death by the signal) and no kill switch rule left.
 # expect_clean_stop <label> <log file> <command that stops $CLIENT_PID>
 expect_clean_stop() {
-    local label="$1" log="$2" stop_cmd="$3" rc=0 left
+    local label="$1" log="$2" stop_cmd="$3" rc=0 left up=0
     for _ in 1 2 3 4 5 6 7 8 9 10; do
-        ip netns exec vpn-client ping -c 1 -W 1 172.16.0.2 >/dev/null 2>&1 && break
+        if ip netns exec vpn-client ping -c 1 -W 1 172.16.0.2 >/dev/null 2>&1; then
+            up=1
+            break
+        fi
         sleep 1
     done
-    if [ -z "$(ks_rules)" ]; then
-        echo "=== Stop by ${label}: FAIL — kill switch never came up ==="
+    if [ "$up" -eq 0 ] || [ -z "$(ks_rules)" ]; then
+        echo "=== Stop by ${label}: FAIL — tunnel or kill switch never came up ==="
         cat "$log"
         exit 1
     fi
