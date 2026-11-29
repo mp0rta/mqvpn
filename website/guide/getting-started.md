@@ -111,7 +111,7 @@ For the first start, use the same port number inside and outside the container: 
 To change the port of a server that already runs, edit the `Listen` line in `server.conf`, then create the container again with the new `-p`. The port is published when the container is created, so a restart alone is not enough:
 
 ```bash
-docker exec mqvpn sed -i 's/^Listen = .*/Listen = 0.0.0.0:10020/' /etc/mqvpn/server.conf
+docker exec mqvpn sed -i '/^\[Interface\]/,/^\[/ s/^Listen = .*/Listen = 0.0.0.0:10020/' /etc/mqvpn/server.conf
 docker rm -f mqvpn
 # then run the docker run command above again, with -p 10020:10020/udp
 ```
@@ -132,7 +132,7 @@ To remove the server and all its data (every client then needs a new link if you
 docker rm -f mqvpn && docker volume rm mqvpn-data
 ```
 
-IPv6: traffic inside the VPN is IPv6 as well as IPv4 by default, so a phone's IPv6 traffic also goes through the VPN. It reaches the internet through the server only when the Docker network has IPv6 (`enable_ipv6: true` in the compose file); otherwise apps fall back to IPv4. On a host whose kernel has IPv6 turned off, leave out `--sysctl net.ipv6.conf.all.forwarding=1` (Docker cannot set it there); the server then runs with IPv4 only. If the container reports that `ip6tables` does not work, put your own `server.conf` without a `Subnet6` line in the volume to run with IPv4 only. To copy a file from the current directory into the volume: `docker run --rm -v mqvpn-data:/etc/mqvpn -v "$PWD/server.conf:/in/server.conf:ro" --entrypoint cp ghcr.io/mp0rta/mqvpn /in/server.conf /etc/mqvpn/server.conf`. See [Configuration](./configuration) for what the file holds.
+IPv6: traffic inside the VPN is IPv6 as well as IPv4 by default, so a phone's IPv6 traffic also goes through the VPN. It reaches the internet through the server only when the Docker network has IPv6 (`enable_ipv6: true` in the compose file); otherwise apps fall back to IPv4. With `docker run`, create a network with `docker network create --ipv6 mqvpn-net` and add `--network mqvpn-net` to the command: this gives the container an IPv6 address and an IPv6 route. On a host whose kernel has IPv6 turned off, leave out `--sysctl net.ipv6.conf.all.forwarding=1` (Docker cannot set it there); the server then runs with IPv4 only. If the container reports that `ip6tables` does not work, put your own `server.conf` without a `Subnet6` line in the volume to run with IPv4 only. To copy a file from the current directory into the volume (the copy gets mode 600, because the file holds the auth key): `docker run --rm -v mqvpn-data:/etc/mqvpn -v "$PWD/server.conf:/in/server.conf:ro" ghcr.io/mp0rta/mqvpn install -m 600 /in/server.conf /etc/mqvpn/server.conf`. See [Configuration](./configuration) for what the file holds.
 
 A Compose file with the same settings is at [`packaging/docker/compose.yaml`](https://github.com/mp0rta/mqvpn/blob/main/packaging/docker/compose.yaml).
 

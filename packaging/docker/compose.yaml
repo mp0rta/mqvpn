@@ -16,14 +16,14 @@ services:
       - /dev/net/tun:/dev/net/tun
     sysctls:
       - net.ipv4.ip_forward=1
-      - net.ipv6.conf.all.forwarding=1
+      - net.ipv6.conf.all.forwarding=1  # delete this line on a host whose kernel has IPv6 turned off
       - net.ipv4.conf.all.accept_local=1
     ports:
       - "${MQVPN_PORT:-443}:${MQVPN_PORT:-443}/udp"
     volumes:
       - mqvpn-data:/etc/mqvpn
     environment:
-      MQVPN_HOST: ${MQVPN_HOST:-}
+      MQVPN_HOST: ${MQVPN_HOST:-}  # taken from the shell or from a .env file next to this compose file
       MQVPN_PORT: ${MQVPN_PORT:-443}
       MQVPN_SUBNET: ${MQVPN_SUBNET:-10.0.0.0/24}
       MQVPN_SUBNET6: ${MQVPN_SUBNET6:-}
