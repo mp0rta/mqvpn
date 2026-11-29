@@ -100,7 +100,6 @@ mqvpn_dns_init(mqvpn_dns_t *dns)
     dns->lock_fd = -1;
     dns->resolv_path = "/etc/resolv.conf";
     dns->backup_path = "/etc/resolv.conf.mqvpn.bak";
-    dns->lock_path = "/run/mqvpn-dns.lock";
 }
 
 /* Copy file src to dst */
@@ -153,24 +152,35 @@ resolv_is_generated(const char *path)
 
 /* Take the lock that marks a running instance as the owner of resolv.conf.
  * The kernel drops it when the process dies, so holding it proves no other
- * instance is alive. Returns 0 with dns->lock_fd set, -1 if another instance
- * holds it, and 0 with lock_fd == -1 when the lock file cannot be created
- * (a read-only /run): the caller then runs without that proof. */
+ * instance is alive. It is held on the backup file, the one place every
+ * instance must be able to write: a lock file elsewhere (/run is read-only
+ * under the systemd unit) would let some instances run without the proof.
+ * Returns 0 with dns->lock_fd set, -1 if another instance holds it, and 0
+ * with lock_fd == -1 when the backup cannot be opened (`create` says whether
+ * to create it). */
 static int
-dns_lock_acquire(mqvpn_dns_t *dns)
+dns_lock_acquire(mqvpn_dns_t *dns, int create)
 {
-    int lfd = open(dns->lock_path, O_CREAT | O_RDWR, 0644);
-    if (lfd < 0) {
-        LOG_WRN("dns: could not create lock file %s: %m (continuing without lock)",
-                dns->lock_path);
-        return 0;
-    }
-    if (flock(lfd, LOCK_EX | LOCK_NB) < 0) {
+    for (;;) {
+        int lfd = open(dns->backup_path, O_RDONLY | (create ? O_CREAT : 0), 0644);
+        if (lfd < 0) {
+            if (create)
+                LOG_WRN("dns: cannot open %s: %m (continuing without lock)",
+                        dns->backup_path);
+            return 0;
+        }
+        if (flock(lfd, LOCK_EX | LOCK_NB) < 0) {
+            close(lfd);
+            return -1;
+        }
+        struct stat st;
+        if (fstat(lfd, &st) == 0 && st.st_nlink > 0) {
+            dns->lock_fd = lfd;
+            return 0;
+        }
+        /* The owner removed the backup while stopping: lock the next one. */
         close(lfd);
-        return -1;
     }
-    dns->lock_fd = lfd;
-    return 0;
 }
 
 static void
@@ -179,7 +189,6 @@ dns_lock_release(mqvpn_dns_t *dns)
     if (dns->lock_fd < 0) return;
     close(dns->lock_fd);
     dns->lock_fd = -1;
-    unlink(dns->lock_path);
 }
 
 int
@@ -203,8 +212,9 @@ mqvpn_dns_apply(mqvpn_dns_t *dns)
 
     /* Prevents multiple mqvpn instances from clobbering each other's
      * resolv.conf backup. */
-    if (dns_lock_acquire(dns) < 0) {
-        LOG_ERR("dns: another mqvpn instance is managing DNS (lock: %s)", dns->lock_path);
+    if (dns_lock_acquire(dns, 1) < 0) {
+        LOG_ERR("dns: another mqvpn instance is managing DNS (lock: %s)",
+                dns->backup_path);
         return -1;
     }
 
@@ -289,15 +299,13 @@ mqvpn_dns_has_stale_backup(const mqvpn_dns_t *dns)
  * backup of the user's file. Put the user's file back, but only when:
  *   - resolv.conf is a generated one. A backup alone proves nothing: the
  *     systemd unit creates an empty one before every start;
- *   - no running instance owns it, which the lock proves. Without the lock
- *     (held, or /run read-only) the file is left alone: mqvpn_dns_apply()
- *     still keeps the backup intact, so a clean stop restores the original. */
+ *   - no running instance owns it, which the lock on the backup proves. */
 void
 mqvpn_dns_restore_stale(mqvpn_dns_t *dns)
 {
     if (!mqvpn_dns_has_stale_backup(dns) || !resolv_is_generated(dns->resolv_path))
         return;
-    if (dns_lock_acquire(dns) < 0 || dns->lock_fd < 0) return;
+    if (dns_lock_acquire(dns, 0) < 0 || dns->lock_fd < 0) return;
 
     LOG_WRN("dns: %s was left by an earlier run, restoring from %s", dns->resolv_path,
             dns->backup_path);

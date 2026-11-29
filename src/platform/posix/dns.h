@@ -23,7 +23,7 @@ typedef struct {
     char tun_name[16];       /* TUN interface name for resolvectl */
     const char *resolv_path; /* default: /etc/resolv.conf */
     const char *backup_path; /* default: /etc/resolv.conf.mqvpn.bak */
-    const char *lock_path;   /* default: /run/mqvpn-dns.lock */
+    const char *lock_path;   /* macOS: /var/run/mqvpn-dns.lock. Linux locks backup_path */
 } mqvpn_dns_t;
 
 /* Initialize with defaults */

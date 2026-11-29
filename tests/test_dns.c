@@ -131,16 +131,11 @@ test_apply_and_restore(void)
     const char *original = "nameserver 192.168.1.1\nsearch local\n";
     write_file(resolv_path, original);
 
-    char lock_path[] = "/tmp/test_dns_lock_XXXXXX";
-    int fd3 = mkstemp(lock_path);
-    close(fd3);
-    unlink(lock_path);
 
     mqvpn_dns_t dns;
     mqvpn_dns_init(&dns);
     dns.resolv_path = resolv_path;
     dns.backup_path = backup_path;
-    dns.lock_path = lock_path;
     mqvpn_dns_add_server(&dns, "1.1.1.1");
     mqvpn_dns_add_server(&dns, "8.8.8.8");
 
@@ -172,7 +167,6 @@ test_apply_and_restore(void)
 
     unlink(resolv_path);
     unlink(backup_path);
-    unlink(lock_path);
 }
 
 static void
@@ -199,11 +193,10 @@ test_restore_without_apply(void)
     ASSERT_EQ_INT(dns.active, 0, "restore no-op when not active");
 }
 
-/* Temp paths for one instance set; the backup and lock start out absent. */
+/* Temp paths for one instance set; the backup starts out absent. */
 typedef struct {
     char resolv[40];
     char backup[40];
-    char lock[40];
 } dns_paths_t;
 
 static void
@@ -211,12 +204,9 @@ dns_paths_make(dns_paths_t *p, const char *original)
 {
     strcpy(p->resolv, "/tmp/test_dns_resolv_XXXXXX");
     strcpy(p->backup, "/tmp/test_dns_backup_XXXXXX");
-    strcpy(p->lock, "/tmp/test_dns_lock_XXXXXX");
     close(mkstemp(p->resolv));
     close(mkstemp(p->backup));
-    close(mkstemp(p->lock));
     unlink(p->backup);
-    unlink(p->lock);
     write_file(p->resolv, original);
 }
 
@@ -225,7 +215,6 @@ dns_paths_remove(const dns_paths_t *p)
 {
     unlink(p->resolv);
     unlink(p->backup);
-    unlink(p->lock);
 }
 
 static void
@@ -234,7 +223,6 @@ dns_on_paths(mqvpn_dns_t *dns, const dns_paths_t *p, const char *server)
     mqvpn_dns_init(dns);
     dns->resolv_path = p->resolv;
     dns->backup_path = p->backup;
-    dns->lock_path = p->lock;
     if (server) mqvpn_dns_add_server(dns, server);
 }
 
@@ -341,15 +329,11 @@ test_lock_contention(void)
 {
     char resolv_path[] = "/tmp/test_dns_resolv3_XXXXXX";
     char backup_path[] = "/tmp/test_dns_backup3_XXXXXX";
-    char lock_path[] = "/tmp/test_dns_lock3_XXXXXX";
     int fd1 = mkstemp(resolv_path);
     close(fd1);
     int fd2 = mkstemp(backup_path);
     close(fd2);
     unlink(backup_path);
-    int fd3 = mkstemp(lock_path);
-    close(fd3);
-    unlink(lock_path);
 
     write_file(resolv_path, "nameserver 192.168.1.1\n");
 
@@ -358,7 +342,6 @@ test_lock_contention(void)
     mqvpn_dns_init(&dns1);
     dns1.resolv_path = resolv_path;
     dns1.backup_path = backup_path;
-    dns1.lock_path = lock_path;
     mqvpn_dns_add_server(&dns1, "1.1.1.1");
     ASSERT_EQ_INT(mqvpn_dns_apply(&dns1), 0, "1st instance apply ok");
 
@@ -367,7 +350,6 @@ test_lock_contention(void)
     mqvpn_dns_init(&dns2);
     dns2.resolv_path = resolv_path;
     dns2.backup_path = backup_path;
-    dns2.lock_path = lock_path;
     mqvpn_dns_add_server(&dns2, "8.8.8.8");
     ASSERT_TRUE(mqvpn_dns_apply(&dns2) != 0, "2nd instance blocked by lock");
     ASSERT_EQ_INT(dns2.active, 0, "2nd instance not active");
@@ -381,18 +363,13 @@ test_lock_contention(void)
 
     unlink(resolv_path);
     unlink(backup_path);
-    unlink(lock_path);
 }
 
 static void
 test_apply_fopen_fail_releases_lock(void)
 {
     /* apply() fails at fopen(resolv_path, "w") → lock must be released */
-    char lock_path[] = "/tmp/test_dns_lock4_XXXXXX";
     char backup_path[] = "/tmp/test_dns_backup4_XXXXXX";
-    int fd = mkstemp(lock_path);
-    close(fd);
-    unlink(lock_path);
     int fd2 = mkstemp(backup_path);
     close(fd2);
     unlink(backup_path);
@@ -401,7 +378,6 @@ test_apply_fopen_fail_releases_lock(void)
     mqvpn_dns_init(&dns);
     dns.resolv_path = "/no/such/directory/resolv.conf"; /* fopen will fail */
     dns.backup_path = backup_path;
-    dns.lock_path = lock_path;
     mqvpn_dns_add_server(&dns, "1.1.1.1");
 
     /* apply should fail */
@@ -410,14 +386,13 @@ test_apply_fopen_fail_releases_lock(void)
     ASSERT_EQ_INT(dns.lock_fd, -1, "lock released after failed apply");
 
     /* Verify lock is actually free — a second instance should succeed in locking */
-    int lfd = open(lock_path, O_CREAT | O_RDWR, 0644);
+    int lfd = open(backup_path, O_RDONLY);
     if (lfd >= 0) {
         int got_lock = (flock(lfd, LOCK_EX | LOCK_NB) == 0);
         ASSERT_TRUE(got_lock, "lock is free after failed apply");
         close(lfd);
     }
 
-    unlink(lock_path);
     unlink(backup_path);
 }
 
@@ -427,15 +402,11 @@ test_restore_fail_releases_lock(void)
     /* restore() fails at copy_file() → lock must still be released */
     char resolv_path[] = "/tmp/test_dns_resolv5_XXXXXX";
     char backup_path[] = "/tmp/test_dns_backup5_XXXXXX";
-    char lock_path[] = "/tmp/test_dns_lock5_XXXXXX";
     int fd1 = mkstemp(resolv_path);
     close(fd1);
     int fd2 = mkstemp(backup_path);
     close(fd2);
     unlink(backup_path);
-    int fd3 = mkstemp(lock_path);
-    close(fd3);
-    unlink(lock_path);
 
     write_file(resolv_path, "nameserver 192.168.1.1\n");
 
@@ -443,7 +414,6 @@ test_restore_fail_releases_lock(void)
     mqvpn_dns_init(&dns);
     dns.resolv_path = resolv_path;
     dns.backup_path = backup_path;
-    dns.lock_path = lock_path;
     mqvpn_dns_add_server(&dns, "1.1.1.1");
 
     /* Apply succeeds */
@@ -458,16 +428,7 @@ test_restore_fail_releases_lock(void)
     ASSERT_EQ_INT(dns.active, 0, "not active after failed restore");
     ASSERT_EQ_INT(dns.lock_fd, -1, "lock released after failed restore");
 
-    /* Verify lock is actually free */
-    int lfd = open(lock_path, O_CREAT | O_RDWR, 0644);
-    if (lfd >= 0) {
-        int got_lock = (flock(lfd, LOCK_EX | LOCK_NB) == 0);
-        ASSERT_TRUE(got_lock, "lock is free after failed restore");
-        close(lfd);
-    }
-
     unlink(resolv_path);
-    unlink(lock_path);
 }
 
 static void
@@ -476,15 +437,11 @@ test_double_apply(void)
     /* apply() twice without restore → second should fail (lock held) */
     char resolv_path[] = "/tmp/test_dns_resolv6_XXXXXX";
     char backup_path[] = "/tmp/test_dns_backup6_XXXXXX";
-    char lock_path[] = "/tmp/test_dns_lock6_XXXXXX";
     int fd1 = mkstemp(resolv_path);
     close(fd1);
     int fd2 = mkstemp(backup_path);
     close(fd2);
     unlink(backup_path);
-    int fd3 = mkstemp(lock_path);
-    close(fd3);
-    unlink(lock_path);
 
     write_file(resolv_path, "nameserver 192.168.1.1\n");
 
@@ -492,7 +449,6 @@ test_double_apply(void)
     mqvpn_dns_init(&dns);
     dns.resolv_path = resolv_path;
     dns.backup_path = backup_path;
-    dns.lock_path = lock_path;
     mqvpn_dns_add_server(&dns, "1.1.1.1");
 
     /* First apply succeeds */
@@ -504,7 +460,6 @@ test_double_apply(void)
     mqvpn_dns_init(&dns2);
     dns2.resolv_path = resolv_path;
     dns2.backup_path = backup_path;
-    dns2.lock_path = lock_path;
     mqvpn_dns_add_server(&dns2, "8.8.8.8");
 
     ASSERT_TRUE(mqvpn_dns_apply(&dns2) != 0, "2nd apply fails (lock held)");
@@ -515,7 +470,6 @@ test_double_apply(void)
 
     unlink(resolv_path);
     unlink(backup_path);
-    unlink(lock_path);
 }
 
 static void
@@ -565,15 +519,11 @@ test_apply_creates_marker(void)
     /* Verify the generated resolv.conf has the mqvpn marker comment */
     char resolv_path[] = "/tmp/test_dns_resolv7_XXXXXX";
     char backup_path[] = "/tmp/test_dns_backup7_XXXXXX";
-    char lock_path[] = "/tmp/test_dns_lock7_XXXXXX";
     int fd1 = mkstemp(resolv_path);
     close(fd1);
     int fd2 = mkstemp(backup_path);
     close(fd2);
     unlink(backup_path);
-    int fd3 = mkstemp(lock_path);
-    close(fd3);
-    unlink(lock_path);
 
     write_file(resolv_path, "nameserver 192.168.1.1\n");
 
@@ -581,7 +531,6 @@ test_apply_creates_marker(void)
     mqvpn_dns_init(&dns);
     dns.resolv_path = resolv_path;
     dns.backup_path = backup_path;
-    dns.lock_path = lock_path;
     mqvpn_dns_add_server(&dns, "1.1.1.1");
     mqvpn_dns_add_server(&dns, "8.8.8.8");
     mqvpn_dns_add_server(&dns, "9.9.9.9");
@@ -606,7 +555,6 @@ test_apply_creates_marker(void)
     mqvpn_dns_restore(&dns);
     unlink(resolv_path);
     unlink(backup_path);
-    unlink(lock_path);
 }
 
 static void
@@ -620,8 +568,6 @@ test_init_defaults(void)
                 "init default resolv_path");
     ASSERT_TRUE(strcmp(dns.backup_path, "/etc/resolv.conf.mqvpn.bak") == 0,
                 "init default backup_path");
-    ASSERT_TRUE(strcmp(dns.lock_path, "/run/mqvpn-dns.lock") == 0,
-                "init default lock_path");
 }
 
 static void
