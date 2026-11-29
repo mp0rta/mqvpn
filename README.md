@@ -232,6 +232,8 @@ A `SHA256SUMS` file is also attached to each release.
 
 ## Quick Start
 
+> **The connection link comes with v0.21.0, which is not released yet.** On v0.20.0, the latest release, `mqvpn-server-info` prints only the auth key, and the client has no `--connect`. Follow the [v0.20.0 Quick Start](https://github.com/mp0rta/mqvpn/blob/v0.20.0/README.md#quick-start) instead.
+
 After installing the server and client (see [Installation](#installation)), show the connection link on the server:
 
 ```bash
