@@ -18,6 +18,7 @@ IMAGE=${1:?usage: run_docker_image_test.sh IMAGE [CASE...]}
 shift
 PFX="mqvpn-it-$$"
 TMP=$(mktemp -d)
+PWD_REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 
 cleanup() {
     local ids
@@ -30,6 +31,13 @@ cleanup() {
     ids=$(docker network ls --filter "name=$PFX-" -q)
     # shellcheck disable=SC2086
     if [ -n "$ids" ]; then docker network rm $ids >/dev/null 2>&1; fi
+    if [ -f "$TMP/compose.files" ]; then
+        # shellcheck disable=SC2046
+        docker compose -p "$PFX-compose" $(cat "$TMP/compose.files") down -v >/dev/null 2>&1
+    fi
+    ids=$(docker images --filter "reference=$PFX-*" -q)
+    # shellcheck disable=SC2086
+    if [ -n "$ids" ]; then docker rmi -f $ids >/dev/null 2>&1; fi
     rm -rf "$TMP"
 }
 trap cleanup EXIT
@@ -362,10 +370,182 @@ case_restart_rules() {
     assert_eq "rule counts (nat forward4 forward6) after restart" "$after" "1 2 2"
 }
 
+# ---- topology: server (published port) + client + outside host ----
+
+T_SRV=$PFX-t-srv T_CLI=$PFX-t-cli T_OUT=$PFX-t-out
+T_NSRV=$PFX-t-nsrv T_NCLI=$PFX-t-ncli T_HELPER=$PFX-helper
+T_PORT=8443
+
+ping_ok() { # CONTAINER ADDR SECS
+    local i
+    for ((i = 0; i < $3; i++)); do
+        if docker exec "$1" ping -c1 -W1 "$2" > /dev/null 2>&1; then return 0; fi
+        sleep 1
+    done
+    return 1
+}
+
+srv_addr() { # 4|6 -> the server's tunnel address
+    local line
+    line=$(docker exec "$T_SRV" ip -br addr show mqvpn0) || return 1
+    if [ "$1" = 4 ]; then
+        awk '{ sub(/\/.*/, "", $3); print $3 }' <<< "$line"  # "mqvpn0 UNKNOWN 10.0.0.1 peer 10.0.0.0/24 fd..::1/112 ..."
+    else
+        awk '{ for (i = 3; i <= NF; i++) if ($i ~ /^[0-9a-f:]+\// && $i !~ /^fe80/) { sub(/\/.*/, "", $i); print $i; exit } }' <<< "$line"
+    fi
+}
+
+client_up() { # MARK: ESTABLISHED after MARK, then the server's tunnel address answers
+    local a4
+    wait_log "$T_CLI" "$1" 'state: .* → ESTABLISHED' 60 ||
+        fail "client not ESTABLISHED: $(docker logs "$T_CLI" 2>&1 | tail -8)"
+    a4=$(srv_addr 4)
+    if [ -z "$a4" ]; then fail "no tunnel IPv4 address on mqvpn0 in the server"; fi
+    ping_ok "$T_CLI" "$a4" 30 || fail "client cannot ping the server tunnel address $a4"
+}
+
+get_link() { # the link the server prints now
+    local out links
+    out=$(docker exec "$T_SRV" mqvpn-server-info) || fail "mqvpn-server-info failed: $out"
+    links=$(grep -o 'mqvpn://[^[:space:]]*' <<< "$out")
+    assert_eq "number of links printed" "$(grep -c . <<< "$links")" 1
+    echo "$links"
+}
+
+srv_start() { # VOL
+    run_srv "$T_SRV" "$1" --network "$T_NSRV" -p "$T_PORT:443/udp" \
+        -e "MQVPN_HOST=$(cat "$TMP/topo.gw"):$T_PORT"
+}
+
+topo_up() {
+    local vol link
+    if [ ! -f "$TMP/topo.ok" ]; then
+        printf 'FROM %s\nRUN apt-get update && apt-get install -y --no-install-recommends iputils-ping\n' "$IMAGE" |
+            docker build -q -t "$T_HELPER" - > /dev/null || fail "cannot build the helper image"
+        docker network create --ipv6 "$T_NSRV" > /dev/null || fail "cannot create network $T_NSRV"
+        docker network create "$T_NCLI" > /dev/null || fail "cannot create network $T_NCLI"
+        docker network inspect --format '{{range .IPAM.Config}}{{.Gateway}} {{end}}' "$T_NCLI" |
+            awk '{ print $1 }' > "$TMP/topo.gw"
+        if [ ! -s "$TMP/topo.gw" ]; then fail "no gateway address on $T_NCLI"; fi
+        vol=$(new_vol)
+        echo "$vol" > "$TMP/topo.vol"
+        srv_start "$vol"
+        wait_ready "$T_SRV" || fail "server not ready: $(docker logs "$T_SRV" 2>&1 | tail -5)"
+        get_link > "$TMP/topo.link"
+        link=$(cat "$TMP/topo.link")
+        docker run -d --name "$T_CLI" "${RUNFLAGS[@]}" --network "$T_NCLI" "$T_HELPER" \
+            mqvpn --connect "$link" > /dev/null || fail "cannot start the client"
+        docker run -d --name "$T_OUT" --cap-add NET_ADMIN --network "$T_NSRV" "$T_HELPER" sleep infinity > /dev/null ||
+            fail "cannot start the outside container"
+        touch "$TMP/topo.ok"
+    fi
+    wait_ready "$T_SRV" || fail "server not ready: $(docker logs "$T_SRV" 2>&1 | tail -5)"
+    client_up 0
+}
+
+out_addr() { docker inspect --format "{{(index .NetworkSettings.Networks \"$T_NSRV\").IPAddress}}" "$T_OUT"; }
+
+case_link_published_port() {
+    local link gw
+    topo_up
+    link=$(get_link)
+    gw=$(cat "$TMP/topo.gw")
+    assert_has "link host" "$link" "mqvpn://$gw:$T_PORT"
+    assert_has "link pin" "$link" "pin="
+    assert_eq "link the client was started with" "$link" "$(cat "$TMP/topo.link")"
+}
+
+case_tunnel_v4_v6() {
+    local a4 a6 r
+    topo_up
+    a4=$(srv_addr 4)
+    a6=$(srv_addr 6)
+    if [ -z "$a6" ]; then fail "no tunnel IPv6 address on mqvpn0 in the server"; fi
+    ping_ok "$T_CLI" "$a4" 10 || fail "ping $a4 failed"
+    ping_ok "$T_CLI" "$a6" 10 || fail "ping $a6 failed"
+    r=$(docker exec "$T_CLI" ip -6 route get 2001:db8::1) || fail "ip -6 route get failed: $r"
+    assert_has "IPv6 route" "$r" "dev mqvpn0"
+}
+
+case_nat_to_outside() {
+    local o r
+    topo_up
+    o=$(out_addr)
+    if [ -z "$o" ]; then fail "no address for the outside container"; fi
+    ping_ok "$T_CLI" "$o" 10 || fail "client cannot ping the outside container $o through the tunnel"
+    r=$(docker exec "$T_CLI" ip route get "$o") || fail "ip route get failed: $r"
+    assert_has "route to $o" "$r" "dev mqvpn0"
+}
+
+case_restart_reconnects() {
+    local sm cm
+    topo_up
+    sm=$(log_mark "$T_SRV")
+    cm=$(log_mark "$T_CLI")
+    docker restart "$T_SRV" > /dev/null || fail "docker restart failed"
+    wait_ready "$T_SRV" "$sm" || fail "server not ready after restart: $(docker logs "$T_SRV" 2>&1 | tail -5)"
+    client_up "$cm"
+}
+
+case_recreate_same_link() {
+    local cm link
+    topo_up
+    cm=$(log_mark "$T_CLI")
+    docker rm -f "$T_SRV" > /dev/null || fail "cannot remove the server"
+    srv_start "$(cat "$TMP/topo.vol")"
+    wait_ready "$T_SRV" || fail "new server not ready: $(docker logs "$T_SRV" 2>&1 | tail -5)"
+    link=$(get_link)
+    assert_eq "link after recreate" "$link" "$(cat "$TMP/topo.link")"
+    client_up "$cm"
+    case_tunnel_v4_v6
+}
+
+case_stop_clean() {
+    local t0 t1 ms code
+    topo_up
+    t0=$(date +%s%N)
+    docker stop "$T_SRV" > /dev/null || fail "docker stop failed"
+    t1=$(date +%s%N)
+    ms=$(((t1 - t0) / 1000000))
+    code=$(docker inspect --format '{{.State.ExitCode}}' "$T_SRV")
+    if [ "$ms" -ge 8000 ]; then fail "docker stop took ${ms} ms, expected under 8000"; fi
+    assert_eq "exit code after docker stop" "$code" 0
+}
+
+compose_run() {
+    docker compose -p "$PFX-compose" -f "$PWD_REPO/packaging/docker/compose.yaml" -f "$TMP/compose.override.yaml" "$@"
+}
+
+case_compose_up() {
+    local id conf out
+    if ! docker compose version > /dev/null 2>&1; then
+        echo "SKIP: compose_up"
+        return 0
+    fi
+    printf 'services:\n  mqvpn:\n    image: %s\n' "$IMAGE" > "$TMP/compose.override.yaml"
+    echo "-f $PWD_REPO/packaging/docker/compose.yaml -f $TMP/compose.override.yaml" > "$TMP/compose.files"
+
+    out=$(MQVPN_HOST=198.51.100.1 compose_run up -d 2>&1) || fail "compose up (a) failed: ${out: -600}"
+    id=$(compose_run ps -q mqvpn)
+    wait_ready "$id" || fail "(a) not ready: $(docker logs "$id" 2>&1 | tail -5)"
+    conf=$(docker exec "$id" cat /etc/mqvpn/server.conf) || fail "(a) cannot read server.conf"
+    assert_has "(a) server.conf" "$conf" "Listen = 0.0.0.0:443"
+    assert_has "(a) server.conf" "$conf" "Subnet = 10.0.0.0/24"
+    compose_run down -v > /dev/null 2>&1 || fail "compose down (a) failed"
+
+    out=$(MQVPN_HOST=198.51.100.1 MQVPN_SUBNET6=fd12:3456:789a::/112 compose_run up -d 2>&1) ||
+        fail "compose up (b) failed: ${out: -600}"
+    id=$(compose_run ps -q mqvpn)
+    wait_ready "$id" || fail "(b) not ready: $(docker logs "$id" 2>&1 | tail -5)"
+    conf=$(docker exec "$id" cat /etc/mqvpn/server.conf) || fail "(b) cannot read server.conf"
+    assert_has "(b) server.conf" "$conf" "Subnet6 = fd12:3456:789a::/112"
+}
+
 ALL_CASES=(no_secret_in_layers image_contents first_run_files no_secret_in_output
     fwd4_off fwd6_off_first_run fwd6_off_explicit fwd6_existing_conf ip6tables_broken
     ipv4_only_own_conf bad_env_keeps_conf env_does_not_rewrite partial_pair_untouched
-    no_tun passthrough restart_rules)
+    no_tun passthrough restart_rules link_published_port tunnel_v4_v6 nat_to_outside
+    restart_reconnects recreate_same_link stop_clean compose_up)
 
 main() {
     local c failed=0
