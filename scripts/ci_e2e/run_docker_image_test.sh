@@ -195,8 +195,13 @@ case_image_contents() {
     assert_eq "entrypoint" "$ep" '["/usr/lib/mqvpn/mqvpn-docker-entrypoint"]'
 }
 
+# strip leading zeros of every group, the way `ip` prints addresses
+norm6() { sed -E 's/(^|:)0+([0-9a-f])/\1\2/g' <<< "$1"; }
+
 case_first_run_files() {
-    local vol n out f sub6 pre6 addr6
+    local vol n out f sub6 want6 addr6
+    assert_eq "norm6 self-check 1" "$(norm6 'fdab:0c12:004f::/112')" "fdab:c12:4f::/112"
+    assert_eq "norm6 self-check 2" "$(norm6 'fd00:0000:0a0b::/112')" "fd00:0:a0b::/112"
     vol=$(new_vol)
     n=$(nm srv)
     run_srv "$n" "$vol"
@@ -209,10 +214,10 @@ case_first_run_files() {
     if ! grep -qE '^Subnet6 = fd' <<< "$out"; then fail "no 'Subnet6 = fd' line in: $out"; fi
     # default bridge: the Docker network has no IPv6, the tunnel still gets its own
     sub6=$(awk -F' = ' '$1 == "Subnet6" { print $2; exit }' <<< "$out")
-    pre6=${sub6%%::*}:
+    want6=$(norm6 "${sub6%%::*}")::1/${sub6##*/}
     addr6=$(docker exec "$n" ip -6 -o addr show dev mqvpn0 scope global)
-    if ! grep -qF "inet6 $pre6" <<< "$addr6"; then
-        fail "mqvpn0 has no global IPv6 address starting with $pre6 (Subnet6 $sub6); got: $addr6"
+    if ! grep -qF "inet6 $want6 " <<< "$addr6"; then
+        fail "mqvpn0 lacks 'inet6 $want6' (Subnet6 $sub6); got: $addr6"
     fi
 }
 
