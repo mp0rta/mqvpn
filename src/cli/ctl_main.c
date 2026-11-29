@@ -11,6 +11,22 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef _WIN32
+#  include <windows.h>
+
+/* argv and getenv are in the ANSI code page; the endpoint code takes UTF-8. */
+static int
+acp_to_utf8(const char *in, char *out, size_t out_len)
+{
+    wchar_t w[CMP_ENDPOINT_MAX * 2];
+    int n = MultiByteToWideChar(CP_ACP, MB_ERR_INVALID_CHARS, in, -1, w,
+                                (int)(sizeof(w) / sizeof(w[0])));
+    if (n <= 0) return -1;
+    return WideCharToMultiByte(CP_UTF8, 0, w, -1, out, (int)out_len, NULL, NULL) > 0 ? 0
+                                                                                     : -1;
+}
+#endif
+
 static void
 usage(FILE *f)
 {
@@ -85,6 +101,17 @@ main(int argc, char **argv)
 
     char ep[CMP_ENDPOINT_MAX];
     if (!o.endpoint) o.endpoint = getenv("MQVPN_CLIENT_ENDPOINT");
+#ifdef _WIN32
+    char ep_utf8[CMP_ENDPOINT_MAX * 3];
+    if (o.endpoint && o.endpoint[0]) {
+        if (acp_to_utf8(o.endpoint, ep_utf8, sizeof(ep_utf8)) != 0) {
+            ctl_emit_error(&o, CMP_E_INVALID_PARAMS,
+                           "endpoint path is not valid in the console code page", NULL);
+            return finish(2);
+        }
+        o.endpoint = ep_utf8;
+    }
+#endif
     if (cmp_endpoint_resolve(o.endpoint, ep, sizeof(ep)) != 0) {
         ctl_emit_error(&o, CMP_E_INVALID_PARAMS, "endpoint path too long", NULL);
         return finish(2);

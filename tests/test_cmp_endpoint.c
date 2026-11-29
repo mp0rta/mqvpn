@@ -67,7 +67,9 @@ endpoint_default_shape(void)
     static const char tail[] = "client.sock";
     size_t n = strlen(def), t = sizeof(tail) - 1;
     CHECK(n >= t && strcmp(def + n - t, tail) == 0);
-#ifdef __linux__
+#ifdef _WIN32
+    CHECK(strstr(def, "\\mqvpn\\client.sock") != NULL);
+#elif defined(__linux__)
     CHECK(strncmp(def, "/run/", 5) == 0 || strncmp(def, "/var/run/", 9) == 0);
 #endif
     char tiny[4];

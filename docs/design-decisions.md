@@ -419,9 +419,13 @@ which it creates `0755`: a process that can write there can swap the path
 between `lstat` and `chmod` or `unlink`, and such a process already controls
 the endpoint. Inside that directory the listener still removes only what
 is provably its own: a stale socket goes only when the lock file's record
-names it and nothing answers on it (an inode number can be reused), and a
+names it and, on POSIX, nothing answers on it (an inode number can be reused;
+a Windows file id is not), and a
 lock file that holds anything but a record is left alone. The socket's group is set explicitly (`SocketGroup`, else the
 client's effective group), because BSD gives a new file the directory's group.
+On Windows the listener creates `%ProgramData%\mqvpn` with a DACL that allows only
+SYSTEM and Administrators, refuses an existing directory whose owner or ACL differs,
+and stamps the same DACL on the socket; `SocketMode` and `SocketGroup` are ignored there.
 Permission is the listener's role, stamped on the connection,
 not a per-call check. There is no fixed buffer: one response is in flight per
 connection, and a per-loop request budget keeps the data plane running while

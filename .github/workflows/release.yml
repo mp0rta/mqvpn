@@ -509,6 +509,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path $tpl | Out-Null
 
           Copy-Item "build/Release/mqvpn.exe" "$staging/"
+          Copy-Item "build/Release/mqvpnctl.exe" "$staging/"
           Copy-Item "third_party/xquic/build/Release/xquic.dll" "$staging/"
           Copy-Item "wintun-extract/wintun/bin/${env:MATRIX_ARCH}/wintun.dll" "$staging/"
           Copy-Item "packaging/windows/README.txt" "$staging/"
@@ -543,6 +544,7 @@ jobs:
           # path-length limits. Explicit list also serves as a manifest.
           $files = @(
             "$staging/mqvpn.exe",
+            "$staging/mqvpnctl.exe",
             "$staging/xquic.dll",
             "$staging/wintun.dll",
             "$staging/README.txt",

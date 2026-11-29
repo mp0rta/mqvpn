@@ -12,6 +12,7 @@ Requirements
 Files in this archive (keep them together in one directory)
 -----------------------------------------------------------
   mqvpn.exe                       client binary (Apache 2.0)
+  mqvpnctl.exe                    command-line tool for the client's management socket
   xquic.dll                       QUIC engine, dynamically linked
   wintun.dll                      TUN device driver, runtime-loaded
   README.txt                      this file

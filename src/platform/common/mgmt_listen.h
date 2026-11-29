@@ -40,6 +40,11 @@ typedef struct mgmt_listen mgmt_listen_t;
  *   7. listen
  * On failure returns NULL with a reason in errbuf, releases the lock and
  * unlinks the socket only if step 4 created it.
+ * Windows (platform/windows): the lock is a share-mode-0 open of the same
+ * file, the identity is the volume serial and file index ("%lu %llu\n"), a
+ * stale socket is recognised by its AF_UNIX reparse tag plus that record (no
+ * connect probe), and steps 1 and 6 set a SYSTEM/Administrators DACL on the
+ * default directory and on the socket instead of mode and group.
  * Trust assumption: the endpoint's parent directory must not be writable by
  * untrusted users (the default directory is root-owned; a custom path is the
  * operator's responsibility).

@@ -3,76 +3,181 @@
 
 /*
  * test_mgmt_conn.c — libevent connection layer of the management IPC.
- * POSIX-only for now; the socket helpers are kept in one block at the top.
+ * The socket and filesystem helpers are kept in one block at the top.
  */
 
 #undef NDEBUG
+#include "mgmt_conn.h"
+#include "cmp_error.h"
+#include "cmp_proto.h"
+#include "log.h"
+
+#include <errno.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
 #ifdef _WIN32
-#  include <stdio.h>
-int
-main(void)
-{
-    puts("test_mgmt_conn: skipped on Windows");
-    return 0;
-}
+#  include <winsock2.h>
+#  include <ws2tcpip.h>
+#  include <afunix.h>
+#  include <windows.h>
+#  include <direct.h>
+#  include <io.h>
 #else
-
-#  include "mgmt_conn.h"
-#  include "cmp_error.h"
-#  include "cmp_proto.h"
-#  include "log.h"
-
-#  include <errno.h>
 #  include <fcntl.h>
 #  include <dirent.h>
 #  include <signal.h>
-#  include <stdint.h>
-#  include <stdio.h>
-#  include <stdlib.h>
-#  include <string.h>
 #  include <sys/resource.h>
 #  include <sys/socket.h>
 #  include <sys/stat.h>
 #  include <sys/un.h>
-#  include <time.h>
 #  include <unistd.h>
+#endif
 
-#  ifndef MSG_NOSIGNAL
-#    define MSG_NOSIGNAL 0 /* macOS: the test ignores SIGPIPE instead */
-#  endif
+#ifndef MSG_NOSIGNAL
+#  define MSG_NOSIGNAL 0 /* macOS: the test ignores SIGPIPE instead */
+#endif
 
 static int g_failed = 0;
 
-#  define CHECK(cond)                                                         \
-      do {                                                                    \
-          if (!(cond)) {                                                      \
-              fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
-              g_failed++;                                                     \
-          }                                                                   \
-      } while (0)
+#define CHECK(cond)                                                         \
+    do {                                                                    \
+        if (!(cond)) {                                                      \
+            fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+            g_failed++;                                                     \
+        }                                                                   \
+    } while (0)
 
-/* ---- POSIX socket helpers (the only OS-specific block) ---- */
+/* ---- socket and filesystem helpers (the only OS-specific block) ---- */
+#ifdef _WIN32
+typedef intptr_t sock_t; /* a SOCKET; (intptr_t)INVALID_SOCKET == -1 */
+#  define PATH_SEP '\\'
+
 static int
-sock_nonblock(int fd)
+sock_nonblock(sock_t fd)
+{
+    u_long one = 1;
+    return ioctlsocket((SOCKET)fd, FIONBIO, &one) == 0 ? 0 : -1;
+}
+
+static void
+sock_close(sock_t fd)
+{
+    closesocket((SOCKET)fd);
+}
+
+static int
+sock_send(sock_t fd, const void *b, size_t n)
+{
+    return send((SOCKET)fd, (const char *)b, (int)n, 0);
+}
+
+static int
+sock_recv(sock_t fd, void *b, size_t n)
+{
+    return recv((SOCKET)fd, (char *)b, (int)n, 0);
+}
+
+static int
+sock_would_block(void)
+{
+    return WSAGetLastError() == WSAEWOULDBLOCK;
+}
+
+static sock_t
+unix_listen(const char *path)
+{
+    SOCKADDR_UN sa;
+    SOCKET fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    memset(&sa, 0, sizeof(sa));
+    sa.sun_family = AF_UNIX;
+    snprintf(sa.sun_path, sizeof(sa.sun_path), "%s", path);
+    if (fd == INVALID_SOCKET) return -1;
+    if (bind(fd, (SOCKADDR *)&sa, sizeof(sa)) != 0 || listen(fd, 16) != 0) {
+        closesocket(fd);
+        return -1;
+    }
+    return (sock_t)fd;
+}
+
+static sock_t
+unix_connect(const char *path)
+{
+    SOCKADDR_UN sa;
+    SOCKET fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    memset(&sa, 0, sizeof(sa));
+    sa.sun_family = AF_UNIX;
+    snprintf(sa.sun_path, sizeof(sa.sun_path), "%s", path);
+    if (fd == INVALID_SOCKET) return -1;
+    if (connect(fd, (SOCKADDR *)&sa, sizeof(sa)) != 0) {
+        closesocket(fd);
+        return -1;
+    }
+    sock_nonblock((sock_t)fd);
+    return (sock_t)fd;
+}
+
+static uint64_t
+now_ms(void)
+{
+    return (uint64_t)GetTickCount64();
+}
+
+static void
+sleep_1ms(void)
+{
+    Sleep(1);
+}
+
+static int
+tmpdir_make(char *buf, size_t n)
+{
+    char tmp[MAX_PATH];
+    DWORD len = GetTempPathA((DWORD)sizeof(tmp), tmp);
+    if (len == 0 || len >= sizeof(tmp)) return -1;
+    snprintf(buf, n, "%smqvpn-mc-%lu", tmp, (unsigned long)GetCurrentProcessId());
+    return _mkdir(buf) == 0 || errno == EEXIST ? 0 : -1;
+}
+
+static void
+file_remove(const char *path)
+{
+    DeleteFileA(path);
+}
+
+static void
+dir_remove(const char *path)
+{
+    _rmdir(path);
+}
+#else
+typedef int sock_t;
+#  define PATH_SEP '/'
+
+static int
+sock_nonblock(sock_t fd)
 {
     int fl = fcntl(fd, F_GETFL, 0);
     return fl < 0 ? -1 : fcntl(fd, F_SETFL, fl | O_NONBLOCK);
 }
 
 static void
-sock_close(int fd)
+sock_close(sock_t fd)
 {
     close(fd);
 }
 
 static int
-sock_send(int fd, const void *b, size_t n)
+sock_send(sock_t fd, const void *b, size_t n)
 {
     return (int)send(fd, b, n, MSG_NOSIGNAL);
 }
 
 static int
-sock_recv(int fd, void *b, size_t n)
+sock_recv(sock_t fd, void *b, size_t n)
 {
     return (int)recv(fd, b, n, 0);
 }
@@ -83,7 +188,7 @@ sock_would_block(void)
     return errno == EAGAIN || errno == EWOULDBLOCK;
 }
 
-static int
+static sock_t
 unix_listen(const char *path)
 {
     struct sockaddr_un sa;
@@ -97,7 +202,7 @@ unix_listen(const char *path)
     return fd;
 }
 
-static int
+static sock_t
 unix_connect(const char *path)
 {
     struct sockaddr_un sa;
@@ -118,6 +223,32 @@ now_ms(void)
     return (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
 }
 
+static void
+sleep_1ms(void)
+{
+    usleep(1000);
+}
+
+static int
+tmpdir_make(char *buf, size_t n)
+{
+    snprintf(buf, n, "/tmp/mqvpn-mc-XXXXXX");
+    return mkdtemp(buf) ? 0 : -1;
+}
+
+static void
+file_remove(const char *path)
+{
+    unlink(path);
+}
+
+static void
+dir_remove(const char *path)
+{
+    rmdir(path);
+}
+#endif
+
 /* ---- fixture ---- */
 static const char *const k_caps[] = {"a"};
 static const mgmt_endpoint_ctx_t k_ctx = {"9.9.9-test", k_caps, 1};
@@ -125,7 +256,7 @@ static const mgmt_endpoint_ctx_t k_ctx = {"9.9.9-test", k_caps, 1};
 static struct event_base *g_eb;
 static mgmt_endpoint_t *g_ep;
 static mgmt_listener_t *g_l;
-static int g_lfd = -1;
+static sock_t g_lfd = -1;
 static char g_dir[128];
 static char g_path[256];
 
@@ -215,16 +346,15 @@ run_for_ms(unsigned ms)
     uint64_t end = now_ms() + ms;
     while (now_ms() < end) {
         event_base_loop(g_eb, EVLOOP_NONBLOCK);
-        usleep(1000);
+        sleep_1ms();
     }
 }
 
 static void
 fixture_start(const mgmt_conn_limits_t *lim)
 {
-    snprintf(g_dir, sizeof(g_dir), "/tmp/mqvpn-mc-XXXXXX");
-    CHECK(mkdtemp(g_dir) != NULL);
-    snprintf(g_path, sizeof(g_path), "%s/s", g_dir);
+    CHECK(tmpdir_make(g_dir, sizeof(g_dir)) == 0);
+    snprintf(g_path, sizeof(g_path), "%s%cs", g_dir, PATH_SEP);
     g_eb = event_base_new();
     g_lfd = unix_listen(g_path);
     CHECK(g_eb && g_lfd >= 0);
@@ -254,8 +384,8 @@ fixture_stop(void)
     event_free(g_guard);
     if (g_lfd >= 0) sock_close(g_lfd);
     g_lfd = -1;
-    unlink(g_path);
-    rmdir(g_dir);
+    file_remove(g_path);
+    dir_remove(g_dir);
     event_base_free(g_eb);
 }
 
@@ -267,7 +397,7 @@ small_limits(mgmt_conn_limits_t *l)
 
 /* ---- client side ---- */
 typedef struct {
-    int fd;
+    sock_t fd;
     size_t len;
     char buf[4096];
 } cl_t;
@@ -385,9 +515,9 @@ pump_wait_eof(cl_t *c)
 }
 
 /* ---- JSON helpers ---- */
-#  define L_HELLO(id)                    \
-      "{\"jsonrpc\":\"2.0\",\"id\":" #id \
-      ",\"method\":\"system.hello\",\"params\":{\"cmp_versions\":[\"1.0\"]}}\n"
+#define L_HELLO(id)                    \
+    "{\"jsonrpc\":\"2.0\",\"id\":" #id \
+    ",\"method\":\"system.hello\",\"params\":{\"cmp_versions\":[\"1.0\"]}}\n"
 
 static int64_t
 resp_id(const char *line)
@@ -885,6 +1015,13 @@ conn_accept_flood_is_budgeted(void)
     fixture_stop();
 }
 
+#ifdef _WIN32
+static void
+conn_accept_error_backs_off(void)
+{
+    puts("SKIP conn_accept_error_backs_off: POSIX only");
+}
+#else
 /* Highest open fd of this process, or -1 when /proc/self/fd is unavailable. */
 static int
 max_open_fd(void)
@@ -951,7 +1088,9 @@ conn_accept_error_backs_off(void)
     fixture_stop();
 }
 
-#  define MAX_CAP_LINES 8
+#endif /* _WIN32 */
+
+#define MAX_CAP_LINES 8
 static char g_cap[MAX_CAP_LINES][1024];
 static int g_cap_n;
 
@@ -1094,8 +1233,13 @@ conn_crlf_tolerated(void)
 int
 main(void)
 {
+#ifdef _WIN32
+    WSADATA wsa;
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return 1;
+#else
     signal(SIGPIPE, SIG_IGN); /* the CLI process ignores it too; libevent writes without
                                  MSG_NOSIGNAL */
+#endif
     conn_hello_then_version();
     conn_pipelined_in_order();
     conn_two_lines_one_segment();
@@ -1120,5 +1264,3 @@ main(void)
     puts("test_mgmt_conn: all passed");
     return 0;
 }
-
-#endif /* _WIN32 */

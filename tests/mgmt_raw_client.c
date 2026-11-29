@@ -26,6 +26,10 @@
 
 #ifdef _WIN32
 #  include <winsock2.h>
+#  include <ws2tcpip.h>
+#  include <afunix.h>
+#  include <windows.h>
+#  define strdup           _strdup
 #  define POLL_FN(p, n, t) WSAPoll((p), (n), (t))
 #  define CLOSE_FD(fd)     closesocket((SOCKET)(fd))
 #  define IO_AGAIN()       (WSAGetLastError() == WSAEWOULDBLOCK)
@@ -71,7 +75,82 @@ file_exists(const char *p)
     return 1;
 }
 
-#ifndef _WIN32
+#ifdef _WIN32
+static wchar_t *
+to_wide(const char *s)
+{
+    int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, NULL, 0);
+    wchar_t *w = n > 0 ? malloc((size_t)n * sizeof(wchar_t)) : NULL;
+    if (w && MultiByteToWideChar(CP_UTF8, 0, s, -1, w, n) <= 0) {
+        free(w);
+        w = NULL;
+    }
+    return w;
+}
+
+/* The listener side of somebody else's program: bind (and listen(1) unless
+ * --hold-lock), never accept. --hold-lock reproduces mqvpn's lock protocol
+ * by hand and stops between bind and listen. */
+static int
+bind_only(const char *path, int hold_lock, const char *stop_file)
+{
+    HANDLE lock = INVALID_HANDLE_VALUE;
+    wchar_t *wpath = to_wide(path);
+    if (!wpath) return 1;
+    if (hold_lock) {
+        char lp[512];
+        snprintf(lp, sizeof(lp), "%s.lock", path);
+        wchar_t *wl = to_wide(lp);
+        if (wl)
+            lock = CreateFileW(wl, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_ALWAYS,
+                               FILE_ATTRIBUTE_NORMAL, NULL);
+        free(wl);
+        if (lock == INVALID_HANDLE_VALUE) {
+            fprintf(stderr, "mgmt_raw_client: cannot lock %s: error %lu\n", lp,
+                    GetLastError());
+            return 1;
+        }
+    }
+    SOCKADDR_UN sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sun_family = AF_UNIX;
+    if (strlen(path) >= sizeof(sa.sun_path)) {
+        fprintf(stderr, "mgmt_raw_client: path too long\n");
+        return 1;
+    }
+    memcpy(sa.sun_path, path, strlen(path));
+    SOCKET fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd == INVALID_SOCKET || bind(fd, (SOCKADDR *)&sa, sizeof(sa)) == SOCKET_ERROR) {
+        fprintf(stderr, "mgmt_raw_client: bind %s: error %d\n", path, WSAGetLastError());
+        return 1;
+    }
+    if (hold_lock) {
+        BY_HANDLE_FILE_INFORMATION bi;
+        char rec[64];
+        DWORD w = 0;
+        HANDLE h = CreateFileW(
+            wpath, FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+            FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, NULL);
+        if (h == INVALID_HANDLE_VALUE) return 1;
+        int ok = GetFileInformationByHandle(h, &bi);
+        CloseHandle(h);
+        if (!ok) return 1;
+        int n = snprintf(
+            rec, sizeof(rec), "%lu %llu\n", (unsigned long)bi.dwVolumeSerialNumber,
+            ((unsigned long long)bi.nFileIndexHigh << 32) | bi.nFileIndexLow);
+        if (!WriteFile(lock, rec, (DWORD)n, &w, NULL) || w != (DWORD)n) return 1;
+    } else if (listen(fd, 1) == SOCKET_ERROR) {
+        fprintf(stderr, "mgmt_raw_client: listen: error %d\n", WSAGetLastError());
+        return 1;
+    }
+    printf("bound %s\n", path);
+    fflush(stdout);
+    while (!stop_file || !file_exists(stop_file))
+        SLEEP_MS(100);
+    return 0;
+}
+#else
 /* The listener side of somebody else's program: bind (and listen(1) unless
  * --hold-lock), never accept. --hold-lock reproduces mqvpn's lock protocol
  * by hand and stops between bind and listen. */
@@ -183,13 +262,7 @@ main(int argc, char **argv)
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return 1;
 #endif
     if (bind_mode) {
-#ifdef _WIN32
-        fprintf(stderr,
-                "mgmt_raw_client: --bind-only is not implemented on this OS yet\n");
-        return 1;
-#else
         return bind_only(path, hold, stop_file);
-#endif
     }
 
     size_t plen = 0;

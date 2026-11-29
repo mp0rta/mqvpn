@@ -1322,6 +1322,31 @@ jobs:
       - name: Smoke-run binary
         run: build/Release/mqvpn.exe --version
 
+      # The management IPC against mgmt_endpoint_host; T21 (ProgramData DACL)
+      # runs only here. python is the runner's Windows Python.
+      - name: Client management IPC integration test
+        shell: bash
+        env:
+          PYTHON: python
+        run: bash scripts/ci_e2e/run_client_mgmt_ipc_test.sh build
+
+      - name: mqvpnctl links no libmqvpn / xquic / libevent
+        shell: pwsh
+        run: |
+          $dumpbin = Get-ChildItem "C:\Program Files\Microsoft Visual Studio\2022\*\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -First 1
+          if (-not $dumpbin) { throw "dumpbin.exe not found" }
+          $out = & $dumpbin.FullName /dependents build/Release/mqvpnctl.exe
+          if ($LASTEXITCODE -ne 0) { throw "dumpbin exited $LASTEXITCODE" }
+          # Only the dependency lines (indented, ending in .dll); the header
+          # "Dump of file ...mqvpnctl.exe" would otherwise match 'mqvpn'.
+          $dlls = $out | Where-Object { $_ -match '^\s+\S+\.dll\s*$' } | ForEach-Object { $_.Trim() }
+          $dlls
+          if (-not $dlls) { throw "no dependency lines parsed" }
+          if ($dlls -match 'event|xquic|mqvpn') { throw "unexpected dependency" }
+
+      - name: Smoke-run mqvpnctl
+        run: build/Release/mqvpnctl.exe --help
+
       # The Windows platform's transport wiring on a real runner: the
       # client's first QUIC Initial must leave through the Winsock bind and
       # reach a local listener, and the listener's Version Negotiation reply
@@ -1345,7 +1370,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: mqvpn-windows-x64
-          path: build/Release/mqvpn.exe
+          path: |
+            build/Release/mqvpn.exe
+            build/Release/mqvpnctl.exe
           retention-days: 7
 
   android:

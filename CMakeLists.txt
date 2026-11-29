@@ -507,15 +507,27 @@ set(MQVPN_MGMT_POSIX_SRCS
 # mqvpn_lib / xquic / libevent (gate below; runtime check in
 # scripts/ci_e2e/run_client_mgmt_ipc_test.sh). libmqvpn.h is included for
 # MQVPN_VERSION_* only.
-if(NOT WIN32 AND NOT ANDROID_CROSS_COMPILE)   # Windows (ctl_sock_win.c) drops only the NOT WIN32 part
+if(NOT ANDROID_CROSS_COMPILE)
+    if(WIN32)
+        set(MQVPN_CTL_SOCK_SRC src/cli/ctl_sock_win.c)
+    else()
+        set(MQVPN_CTL_SOCK_SRC src/cli/ctl_sock_posix.c)
+    endif()
     add_executable(mqvpnctl
         src/cli/ctl_main.c src/cli/ctl_rpc.c src/cli/ctl_cmd_version.c
-        src/cli/ctl_sock_posix.c
+        ${MQVPN_CTL_SOCK_SRC}
         src/common/ipc/cmp_error.c src/common/ipc/cmp_endpoint.c
         third_party/yyjson/yyjson.c)
     target_include_directories(mqvpnctl PRIVATE
         ${CMAKE_SOURCE_DIR}/include ${CMAKE_SOURCE_DIR}/src
         ${CMAKE_SOURCE_DIR}/src/cli ${CMAKE_SOURCE_DIR}/src/common/ipc)
+    if(WIN32)
+        target_link_libraries(mqvpnctl ws2_32)
+    endif()
+    if(MSVC)
+        target_compile_options(mqvpnctl PRIVATE /WX /utf-8)
+        target_compile_definitions(mqvpnctl PRIVATE _CRT_SECURE_NO_WARNINGS)
+    endif()
 endif()
 
 # Everything below requires libevent and a platform layer — skip for Android
@@ -539,6 +551,9 @@ add_executable(mqvpn
     src/platform/windows/net_mon.c
     src/platform/windows/cert_identity.c
     src/platform/windows/cert_verify.c
+    src/platform/windows/mgmt_listen.c
+    src/platform/common/mgmt_conn.c
+    src/platform/common/mgmt_runtime.c
     src/config.c
     src/compat/getopt.c
     src/qr_term.c
@@ -552,27 +567,30 @@ target_include_directories(mqvpn PRIVATE
     ${CMAKE_SOURCE_DIR}/src
     ${CMAKE_SOURCE_DIR}/src/compat
     ${CMAKE_SOURCE_DIR}/src/platform/windows
+    ${CMAKE_SOURCE_DIR}/src/platform/common
     ${WINTUN_INCLUDE_DIR}
 )
 
 if(Libevent_FOUND)
     target_link_libraries(mqvpn
+        mqvpn_mgmt
         mqvpn_lib
         ${XQUIC_LIB}
         libevent::core libevent::extra
         ${SSL_LIB}
         ${CRYPTO_LIB}
-        ws2_32 iphlpapi fwpuclnt ole32 crypt32
+        ws2_32 iphlpapi fwpuclnt ole32 crypt32 advapi32
     )
 else()
     target_include_directories(mqvpn PRIVATE ${EVENT_INCLUDE_DIR})
     target_link_libraries(mqvpn
+        mqvpn_mgmt
         mqvpn_lib
         ${XQUIC_LIB}
         ${EVENT_LIB}
         ${SSL_LIB}
         ${CRYPTO_LIB}
-        ws2_32 iphlpapi fwpuclnt ole32 crypt32
+        ws2_32 iphlpapi fwpuclnt ole32 crypt32 advapi32
     )
 endif()
 
@@ -653,9 +671,47 @@ if(BUILD_TESTING)
     target_include_directories(test_clock_source PRIVATE
         ${CMAKE_SOURCE_DIR}/include ${CMAKE_SOURCE_DIR}/src)
     add_test(NAME test_clock_source COMMAND test_clock_source)
+    # Client management IPC: protocol, connection layer and the AF_UNIX
+    # listener (driven by scripts/ci_e2e/run_client_mgmt_ipc_test.sh).
+    add_executable(test_cmp_error tests/test_cmp_error.c src/common/ipc/cmp_error.c)
+    add_executable(test_cmp_endpoint tests/test_cmp_endpoint.c src/common/ipc/cmp_endpoint.c)
+    add_executable(test_mgmt_dispatch tests/test_mgmt_dispatch.c third_party/yyjson/yyjson.c)
+    target_link_libraries(test_mgmt_dispatch mqvpn_mgmt)
+    add_executable(test_mgmt_conn tests/test_mgmt_conn.c src/platform/common/mgmt_conn.c
+        src/log.c third_party/yyjson/yyjson.c)
+    add_executable(mgmt_endpoint_host tests/mgmt_endpoint_host.c
+        src/platform/common/mgmt_conn.c src/platform/windows/mgmt_listen.c
+        src/log.c third_party/yyjson/yyjson.c)
+    add_executable(mgmt_raw_client tests/mgmt_raw_client.c src/cli/ctl_sock_win.c)
+    target_link_libraries(mgmt_raw_client ws2_32)
+    foreach(t test_mgmt_conn mgmt_endpoint_host)
+        target_link_libraries(${t} mqvpn_mgmt)
+        if(Libevent_FOUND)
+            target_link_libraries(${t} libevent::core libevent::extra ws2_32)
+        else()
+            target_link_libraries(${t} ${EVENT_LIB} ws2_32)
+        endif()
+    endforeach()
+    target_link_libraries(mgmt_endpoint_host advapi32)
+    foreach(t test_cmp_error test_cmp_endpoint test_mgmt_dispatch test_mgmt_conn
+              mgmt_endpoint_host mgmt_raw_client)
+        target_include_directories(${t} PRIVATE
+            ${CMAKE_SOURCE_DIR}/include ${CMAKE_SOURCE_DIR}/src
+            ${CMAKE_SOURCE_DIR}/src/platform/common
+            ${CMAKE_SOURCE_DIR}/src/platform/windows
+            ${CMAKE_SOURCE_DIR}/src/cli ${CMAKE_SOURCE_DIR}/src/common/ipc)
+        if(NOT Libevent_FOUND)
+            target_include_directories(${t} PRIVATE ${EVENT_INCLUDE_DIR})
+        endif()
+        set_target_properties(${t} PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/tests)
+    endforeach()
+    foreach(t test_cmp_error test_cmp_endpoint test_mgmt_dispatch test_mgmt_conn)
+        add_test(NAME ${t} COMMAND ${t})
+    endforeach()
     if(MSVC)
         # same gate as the product build; target-scoped options are not inherited
-        foreach(t test_cert_identity test_cert_verify_win test_bind_winsock test_path_readd test_path_line test_clock_source)
+        foreach(t test_cert_identity test_cert_verify_win test_bind_winsock test_path_readd test_path_line test_clock_source
+                  test_cmp_error test_cmp_endpoint test_mgmt_dispatch test_mgmt_conn mgmt_endpoint_host mgmt_raw_client)
             target_compile_options(${t} PRIVATE /WX /utf-8)
             target_compile_definitions(${t} PRIVATE _CRT_SECURE_NO_WARNINGS)
         endforeach()
@@ -1509,7 +1565,7 @@ endif()
 # ---------- Install ----------
 # Each rule needs a COMPONENT: CPack drops an untagged file from all three debs.
 install(TARGETS mqvpn DESTINATION bin COMPONENT runtime)
-if(NOT WIN32 AND NOT ANDROID_CROSS_COMPILE)   # as above: Windows drops only the NOT WIN32 part
+if(NOT ANDROID_CROSS_COMPILE)
     install(TARGETS mqvpnctl DESTINATION bin COMPONENT runtime)
 endif()
 # No libmqvpn.a: it needs lwIP and BoringSSL archives that no deb ships.
@@ -1713,7 +1769,7 @@ endif() # NOT ANDROID_CROSS_COMPILE
 
 # Configure-time gate, evaluated after every target_link_libraries(mqvpnctl ...):
 # the link list may name only system libraries.
-if(NOT WIN32 AND NOT ANDROID_CROSS_COMPILE)
+if(NOT ANDROID_CROSS_COMPILE)
     get_target_property(_ctl_libs mqvpnctl LINK_LIBRARIES)
     if(_ctl_libs MATCHES "mqvpn_lib|xquic|event")
         message(FATAL_ERROR "mqvpnctl must not link libmqvpn, xquic or libevent: ${_ctl_libs}")

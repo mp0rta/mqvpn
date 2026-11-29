@@ -553,6 +553,14 @@ dispatch_table_sanity(void)
     }
 }
 
+/* rand_r is POSIX-only; an LCG gives the same bytes on every platform. */
+static unsigned
+next_rand(unsigned *s)
+{
+    *s = *s * 1103515245u + 12345u;
+    return (*s >> 16) & 0x7fffu;
+}
+
 static void
 dispatch_never_crashes_fuzzish(void)
 {
@@ -560,9 +568,9 @@ dispatch_never_crashes_fuzzish(void)
     unsigned seed = 12345;
     for (int i = 0; i < 256; i++) {
         char buf[200];
-        size_t len = (size_t)(rand_r(&seed) % 201);
+        size_t len = (size_t)(next_rand(&seed) % 201);
         for (size_t k = 0; k < len; k++)
-            buf[k] = (char)(rand_r(&seed) & 0xff);
+            buf[k] = (char)(next_rand(&seed) & 0xff);
         mgmt_conn_state_t conn = {MGMT_ROLE_ADMIN, (i & 1)};
         mgmt_line_t out = {0};
         int ec = 0;

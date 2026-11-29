@@ -74,6 +74,9 @@ fail() {
 }
 skip() { SKIP=$((SKIP + 1)); echo "SKIP: $1 ($2)"; }
 
+# -S is unreliable for an AF_UNIX reparse point under MSYS.
+is_sock() { if [ "$IS_WIN" -eq 1 ]; then [ -e "$1" ]; else [ -S "$1" ]; fi; }
+
 USE_PY_CLOCK=
 _t=$(date +%s%N 2>/dev/null || true)
 case "$_t" in '' | *[!0-9]*) USE_PY_CLOCK=1 ;; esac
@@ -91,11 +94,15 @@ now_ms() {
 # Sets HPID. Returns 0 once "listening on" is in the file, 1 if it exited or
 # never printed it within 10 s.
 HPID=
+# Windows has no SIGTERM that lets the host clean up: stop_host touches its stop
+# file. Indexed by pid (plain array: macOS ships bash 3.2 without declare -A).
+HSTOP=()
 start_host() {
     local name=$1 i
     shift
-    "$HOST" "$@" >"$TMPD/$name.out" 2>"$TMPD/$name.err" &
+    "$HOST" "$@" --stop-file "$TMPD/$name.stop" >"$TMPD/$name.out" 2>"$TMPD/$name.err" &
     HPID=$!
+    HSTOP[$HPID]=$TMPD/$name.stop
     PIDS+=("$HPID")
     for i in $(seq 1 100); do
         if grep -q 'listening on' "$TMPD/$name.out"; then return 0; fi
@@ -123,7 +130,14 @@ wait_exit() {
     return 1
 }
 
-stop_host() { kill -TERM "$1" 2>/dev/null; wait_exit "$1" 10; }
+stop_host() {
+    if [ "$IS_WIN" -eq 1 ]; then
+        touch "${HSTOP[$1]}"
+    else
+        kill -TERM "$1" 2>/dev/null
+    fi
+    wait_exit "$1" 10
+}
 
 # start_bind NAME ARGS... : background mgmt_raw_client --bind-only.
 start_bind() {
@@ -145,7 +159,7 @@ PING='{"jsonrpc":"2.0","id":%d,"method":"system.ping"}'
 S=$TMPD/a.sock
 
 # ---- T1: host up, socket and lock exist
-if start_host h1 "$S" && [ -S "$S" ] && [ -e "$S.lock" ]; then
+if start_host h1 "$S" && is_sock "$S" && [ -e "$S.lock" ]; then
     pass "T1  host listens, socket and lock file exist"
     H1=$HPID
 else
@@ -294,12 +308,12 @@ done
 if [ -z "$bad" ]; then pass "T10 4 concurrent mqvpnctl version: all exit 0"; else fail "T10 concurrent versions" "$bad"; fi
 
 # ---- T10c: output that cannot be written is not a success
-if [ -c /dev/full ]; then
+if [ "$IS_WIN" -eq 0 ] && [ -c /dev/full ]; then
     "$CTL" --endpoint "$S" version >/dev/full 2>"$TMPD/t10c.err"
     rc=$?
     if [ "$rc" -eq 1 ]; then pass "T10c stdout full -> exit 1"; else fail "T10c stdout full" "exit=$rc" "stderr: $(cat "$TMPD/t10c.err")"; fi
 else
-    skip "T10c stdout full" "no /dev/full"
+    skip "T10c stdout full" "no /dev/full (or Windows)"
 fi
 
 # ---- T10d: --json keeps a local error on stdout as JSON
@@ -527,61 +541,102 @@ else
 fi
 
 # ---- T19: a foreign socket on the path -> host exit 1, socket survives
-if [ "$IS_WIN" -eq 1 ]; then
-    skip "T19 foreign socket" "Windows: --bind-only lands with the Windows port"
-else
-    FP=$TMPD/foreign.sock
-    if start_bind b19 "$FP" --stop-file "$TMPD/b19.stop"; then
-        BPID=$HPID
-        start_host h19 "$FP" >/dev/null
-        wait_exit "$HPID" 5
-        hrc=$WRC
-        "$RAW" "$FP" --timeout-ms 500 >/dev/null 2>&1
-        crc=$? # 8 = connected, nobody answers
-        if [ "$hrc" -eq 1 ] && [ -S "$FP" ] && [ "$crc" -eq 8 ]; then
-            pass "T19 foreign socket on the path: host exit 1, socket intact and connectable"
-        else
-            fail "T19 foreign socket" "host exit=$hrc connect exit=$crc" "stderr: $(cat "$TMPD/h19.err")"
-        fi
-        touch "$TMPD/b19.stop"
-        wait_exit "$BPID" 5
+FP=$TMPD/foreign.sock
+if start_bind b19 "$FP" --stop-file "$TMPD/b19.stop"; then
+    BPID=$HPID
+    start_host h19 "$FP" >/dev/null
+    wait_exit "$HPID" 5
+    hrc=$WRC
+    "$RAW" "$FP" --timeout-ms 500 >/dev/null 2>&1
+    crc=$? # 8 = connected, nobody answers
+    if [ "$hrc" -eq 1 ] && is_sock "$FP" && [ "$crc" -eq 8 ]; then
+        pass "T19 foreign socket on the path: host exit 1, socket intact and connectable"
     else
-        fail "T19 --bind-only start" "stderr: $(cat "$TMPD/b19.err")"
+        fail "T19 foreign socket" "host exit=$hrc connect exit=$crc" "stderr: $(cat "$TMPD/h19.err")"
     fi
+    touch "$TMPD/b19.stop"
+    wait_exit "$BPID" 5
+else
+    fail "T19 --bind-only start" "stderr: $(cat "$TMPD/b19.err")"
 fi
 
 # ---- T20: path replaced under a running host -> host leaves the replacement alone
-if [ "$IS_WIN" -eq 1 ]; then
-    skip "T20 replaced socket" "Windows: --bind-only lands with the Windows port"
-else
-    RP=$TMPD/repl.sock
-    if start_host h20 "$RP"; then
-        H20=$HPID
-        rm -f "$RP"
-        if start_bind b20 "$RP" --stop-file "$TMPD/b20.stop"; then
-            BPID=$HPID
-            stop_host "$H20"
-            hrc=$WRC
-            "$RAW" "$RP" --timeout-ms 500 >/dev/null 2>&1
-            crc=$?
-            if [ "$hrc" -eq 0 ] && [ -S "$RP" ] && [ "$crc" -eq 8 ]; then
-                pass "T20 replaced socket survives the host's shutdown"
-            else
-                fail "T20 replaced socket" "host exit=$hrc connect exit=$crc socket=$([ -S "$RP" ] && echo present || echo gone)"
-            fi
-            touch "$TMPD/b20.stop"
-            wait_exit "$BPID" 5
+RP=$TMPD/repl.sock
+if start_host h20 "$RP"; then
+    H20=$HPID
+    rm -f "$RP"
+    if start_bind b20 "$RP" --stop-file "$TMPD/b20.stop"; then
+        BPID=$HPID
+        stop_host "$H20"
+        hrc=$WRC
+        "$RAW" "$RP" --timeout-ms 500 >/dev/null 2>&1
+        crc=$?
+        if [ "$hrc" -eq 0 ] && is_sock "$RP" && [ "$crc" -eq 8 ]; then
+            pass "T20 replaced socket survives the host's shutdown"
         else
-            fail "T20 --bind-only start" "stderr: $(cat "$TMPD/b20.err")"
-            stop_host "$H20"
+            fail "T20 replaced socket" "host exit=$hrc connect exit=$crc socket=$(is_sock "$RP" && echo present || echo gone)"
         fi
+        touch "$TMPD/b20.stop"
+        wait_exit "$BPID" 5
     else
-        fail "T20 host start" "stderr: $(cat "$TMPD/h20.err")"
+        fail "T20 --bind-only start" "stderr: $(cat "$TMPD/b20.err")"
+        stop_host "$H20"
     fi
+else
+    fail "T20 host start" "stderr: $(cat "$TMPD/h20.err")"
 fi
 
 # ---- T21: Windows ProgramData DACL (the Windows job covers it)
-skip "T21 ProgramData DACL" "Windows only"
+if [ "$IS_WIN" -eq 0 ]; then
+    skip "T21 ProgramData DACL" "Windows only"
+else
+    D21W="$(cygpath -w "${PROGRAMDATA:-C:\\ProgramData}")\\mqvpn"
+    D21U=$(cygpath -u "$D21W")
+    if [ -e "$D21U" ]; then
+        skip "T21 ProgramData DACL" "ProgramData\\mqvpn already exists"
+    else
+        ok21=1
+        d21=
+        # (a) a directory whose ACL admits Users is refused and left alone
+        mkdir "$D21U" && MSYS2_ARG_CONV_EXCL='*' icacls "$D21W" /inheritance:r \
+            /grant "*S-1-5-32-545:(OI)(CI)F" /grant "*S-1-5-32-544:(OI)(CI)F" >/dev/null
+        start_host h21a "$D21W\\client.sock" >/dev/null
+        wait_exit "$HPID" 5
+        if [ "$WRC" -ne 1 ] || ! grep -q 'unexpected owner or ACL' "$TMPD/h21a.err"; then
+            ok21=0
+            d21="foreign ACL: host exit=$WRC stderr: $(cat "$TMPD/h21a.err")"
+        fi
+        rmdir "$D21U" 2>/dev/null || rm -rf "$D21U"
+        # (b) the host creates the directory and the socket with SYSTEM/Administrators only
+        if start_host h21b "$D21W\\client.sock"; then
+            H21=$HPID
+            out=$("$CTL" --endpoint "$D21W\\client.sock" version 2>&1)
+            rc=$?
+            dir_acl=$(MSYS2_ARG_CONV_EXCL='*' icacls "$D21W" 2>&1)
+            sock_acl=$(MSYS2_ARG_CONV_EXCL='*' icacls "$D21W\\client.sock" /L 2>&1)
+            acl_out="$dir_acl
+$sock_acl"
+            aces=$(printf '%s\n' "$acl_out" | grep ':(')
+            sock_aces=$(printf '%s\n' "$sock_acl" | grep ':(')
+            others=$(printf '%s\n' "$aces" | grep -v -e 'SYSTEM' -e 'Administrators')
+            if [ "$rc" -ne 0 ] || [ -z "$aces" ] || [ -z "$sock_aces" ] || [ -n "$others" ]; then
+                ok21=0
+                d21="$d21 created: mqvpnctl exit=$rc: $out; icacls:
+$acl_out"
+            fi
+            stop_host "$H21"
+        else
+            ok21=0
+            d21="$d21 host start failed: $(cat "$TMPD/h21b.err")"
+        fi
+        rm -rf "$D21U"
+        if [ "$ok21" -eq 1 ]; then
+            pass "T21 ProgramData DACL: foreign ACL refused, created directory and socket allow SYSTEM/Administrators only"
+        else
+            fail "T21 ProgramData DACL" "$d21"
+        fi
+    fi
+fi
 
 # ---- T22: full backlog owner -> second host refuses, owner unlinks on stop
 BP=$TMPD/backlog.sock
@@ -610,33 +665,29 @@ else
 fi
 
 # ---- T23: owner stalled between bind and listen
-if [ "$IS_WIN" -eq 1 ]; then
-    skip "T23 stalled owner" "Windows: --bind-only lands with the Windows port"
-else
-    SP=$TMPD/stall.sock
-    if start_bind b23 "$SP" --hold-lock; then
-        BPID=$HPID
-        start_host h23a "$SP" >/dev/null
-        wait_exit "$HPID" 5
-        r1=$WRC
-        kill -KILL "$BPID" 2>/dev/null
-        wait "$BPID" 2>/dev/null
-        if [ "$r1" -eq 1 ] && [ -S "$SP" ] && start_host h23b "$SP"; then
-            out=$("$CTL" --endpoint "$SP" version 2>&1)
-            rc=$?
-            if [ "$rc" -eq 0 ]; then
-                pass "T23 stalled owner: refused while it lives; after kill -9 the stale socket is replaced"
-            else
-                fail "T23 after kill -9" "mqvpnctl exit=$rc: $out"
-            fi
-            stop_host "$HPID"
+SP=$TMPD/stall.sock
+if start_bind b23 "$SP" --hold-lock; then
+    BPID=$HPID
+    start_host h23a "$SP" >/dev/null
+    wait_exit "$HPID" 5
+    r1=$WRC
+    kill -KILL "$BPID" 2>/dev/null
+    wait "$BPID" 2>/dev/null
+    if [ "$r1" -eq 1 ] && is_sock "$SP" && start_host h23b "$SP"; then
+        out=$("$CTL" --endpoint "$SP" version 2>&1)
+        rc=$?
+        if [ "$rc" -eq 0 ]; then
+            pass "T23 stalled owner: refused while it lives; after kill -9 the stale socket is replaced"
         else
-            fail "T23 stalled owner" "first host exit=$r1 socket=$([ -S "$SP" ] && echo present || echo gone)" \
-                "stderr A: $(cat "$TMPD/h23a.err")" "stderr B: $(cat "$TMPD/h23b.err" 2>&1)"
+            fail "T23 after kill -9" "mqvpnctl exit=$rc: $out"
         fi
+        stop_host "$HPID"
     else
-        fail "T23 --bind-only --hold-lock start" "stderr: $(cat "$TMPD/b23.err")"
+        fail "T23 stalled owner" "first host exit=$r1 socket=$(is_sock "$SP" && echo present || echo gone)" \
+            "stderr A: $(cat "$TMPD/h23a.err")" "stderr B: $(cat "$TMPD/h23b.err" 2>&1)"
     fi
+else
+    fail "T23 --bind-only --hold-lock start" "stderr: $(cat "$TMPD/b23.err")"
 fi
 
 # ---- last: the main host stops on SIGTERM and unlinks its socket
