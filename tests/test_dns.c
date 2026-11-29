@@ -280,6 +280,34 @@ test_restore_stale_after_crash(void)
     dns_paths_remove(&p);
 }
 
+/* A restore cut off after it truncated resolv.conf leaves an empty file and
+ * the original still in the backup: the next run must restore it, with or
+ * without an override of its own, and never back up the empty file. */
+static void
+test_restore_cut_off_is_retried(void)
+{
+    char buf[512];
+    dns_paths_t p;
+    dns_paths_make(&p, ORIGINAL_RESOLV);
+    dns_apply_then_crash(&p);
+    write_file(p.resolv, "");
+
+    mqvpn_dns_t dns;
+    dns_on_paths(&dns, &p, "8.8.8.8");
+    ASSERT_EQ_INT(mqvpn_dns_apply(&dns), 0, "apply over a cut-off restore");
+    mqvpn_dns_restore(&dns);
+    read_file(p.resolv, buf, sizeof(buf));
+    ASSERT_EQ_STR(buf, ORIGINAL_RESOLV, "original back after a cut-off restore + run");
+
+    dns_apply_then_crash(&p);
+    write_file(p.resolv, "");
+    dns_on_paths(&dns, &p, NULL);
+    mqvpn_dns_restore_stale(&dns);
+    read_file(p.resolv, buf, sizeof(buf));
+    ASSERT_EQ_STR(buf, ORIGINAL_RESOLV, "startup recovery retries a cut-off restore");
+    dns_paths_remove(&p);
+}
+
 /* A running instance's override looks the same on disk as a crashed one's;
  * only its lock tells them apart. */
 static void
@@ -751,6 +779,7 @@ main(void)
     test_restore_without_apply();
     test_apply_after_crash_keeps_original();
     test_restore_stale_after_crash();
+    test_restore_cut_off_is_retried();
     test_restore_stale_leaves_live_instance();
     test_restore_stale_ignores_foreign_backup();
     test_lock_contention();

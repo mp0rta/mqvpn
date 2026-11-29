@@ -150,6 +150,19 @@ resolv_is_generated(const char *path)
     return n == sizeof(line) - 1 && memcmp(line, RESOLV_GENERATED_MARK, n) == 0;
 }
 
+/* Whether resolv.conf is what a run that died left behind, with the user's
+ * file still in the backup: a generated file, or one emptied by a restore
+ * that was cut off after truncating it. An empty backup proves nothing (the
+ * systemd unit creates one before every start). */
+static int
+resolv_is_leftover(const mqvpn_dns_t *dns)
+{
+    if (resolv_is_generated(dns->resolv_path)) return 1;
+    struct stat rs, bs;
+    return stat(dns->resolv_path, &rs) == 0 && rs.st_size == 0 &&
+           stat(dns->backup_path, &bs) == 0 && bs.st_size > 0;
+}
+
 /* Take the lock that marks a running instance as the owner of resolv.conf.
  * The kernel drops it when the process dies, so holding it proves no other
  * instance is alive. It is held on the backup file, the one place every
@@ -229,7 +242,7 @@ mqvpn_dns_apply(mqvpn_dns_t *dns)
     /* Backup original resolv.conf. The backup must only ever hold the
      * user's file: a resolv.conf that is already ours was left by a run that
      * died before restoring, and the backup beside it is still the original. */
-    if (resolv_is_generated(dns->resolv_path)) {
+    if (resolv_is_leftover(dns)) {
         LOG_WRN("dns: %s was left by an earlier run, keeping the backup at %s",
                 dns->resolv_path, dns->backup_path);
     } else if (copy_file(dns->resolv_path, dns->backup_path) < 0) {
@@ -297,15 +310,20 @@ mqvpn_dns_has_stale_backup(const mqvpn_dns_t *dns)
 /* Startup recovery, called before this run touches DNS. A run that died
  * with its override applied left a generated resolv.conf and, beside it, the
  * backup of the user's file. Put the user's file back, but only when:
- *   - resolv.conf is a generated one. A backup alone proves nothing: the
- *     systemd unit creates an empty one before every start;
+ *   - resolv.conf is such a leftover (resolv_is_leftover()). A backup alone
+ *     proves nothing;
  *   - no running instance owns it, which the lock on the backup proves. */
 void
 mqvpn_dns_restore_stale(mqvpn_dns_t *dns)
 {
-    if (!mqvpn_dns_has_stale_backup(dns) || !resolv_is_generated(dns->resolv_path))
-        return;
+    if (!mqvpn_dns_has_stale_backup(dns)) return;
     if (dns_lock_acquire(dns, 0) < 0 || dns->lock_fd < 0) return;
+    /* Looked at under the lock: an instance stopping and starting again
+     * restores resolv.conf and leaves a new, still empty backup. */
+    if (!resolv_is_leftover(dns)) {
+        dns_lock_release(dns);
+        return;
+    }
 
     LOG_WRN("dns: %s was left by an earlier run, restoring from %s", dns->resolv_path,
             dns->backup_path);
