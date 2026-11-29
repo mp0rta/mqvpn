@@ -437,7 +437,7 @@ Lets the `mqvpnctl` tool talk to a running client over a local socket. Off by de
 | `Enabled` | Start the management socket (`client_mgmt_enabled` in JSON) | `false` |
 | `Endpoint` | Socket path (`client_mgmt_endpoint`). Empty means the system default: `/run/mqvpn/client.sock` on Linux, `/var/run/mqvpn/client.sock` on macOS | empty |
 | `SocketMode` | File mode of the socket, octal (`client_mgmt_socket_mode`) | `0660` |
-| `SocketGroup` | Group that may connect (`client_mgmt_socket_group`). Empty keeps the socket root-only | empty |
+| `SocketGroup` | Group that owns the socket and, with the default mode, may connect (`client_mgmt_socket_group`). Empty uses the group the client runs as: `root` under systemd, `wheel` under launchd | empty |
 
 If the socket cannot be created, the client logs the reason and keeps running without it.
 

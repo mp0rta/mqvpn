@@ -1029,6 +1029,11 @@ jobs:
       - name: Client management IPC integration test
         run: bash scripts/ci_e2e/run_client_mgmt_ipc_test.sh build-darwin
 
+      # T13 (socket mode is the only access control) needs root plus the
+      # `nobody` user; the unprivileged run above skips it.
+      - name: Client management IPC integration test (root, permission boundary)
+        run: sudo -E bash scripts/ci_e2e/run_client_mgmt_ipc_test.sh build-darwin
+
       # The Darwin platform's transport wiring on a real runner: the client's
       # first QUIC Initial must leave through the POSIX bind and reach a local
       # listener, the listener's Version Negotiation reply must come back in
