@@ -159,6 +159,11 @@ struct mqvpn_server_s {
     mqvpn_server_callbacks_t cbs;
     void *user_ctx;
 
+    /* Set once the server has held a credential (at creation or by
+     * add_user) and never cleared: removing the last one then refuses every
+     * client instead of opening the server. */
+    int auth_required;
+
     /* xquic engine */
     xqc_engine_t *engine;
     /* holds a share of the process's xquic clock (mqvpn_xqc_clock_acquire) */
@@ -1389,6 +1394,12 @@ svr_parse_request_headers(mqvpn_server_t *s, xqc_http_headers_t *headers,
 int
 svr_auth_required(const mqvpn_server_t *s)
 {
+    return s->auth_required;
+}
+
+static int
+svr_has_credential(const mqvpn_server_t *s)
+{
     return (s->config.auth_key[0] != '\0') || (s->config.n_users > 0);
 }
 
@@ -2182,6 +2193,7 @@ mqvpn_server_new(const mqvpn_config_t *cfg, const mqvpn_server_callbacks_t *cbs,
     if (!s) return NULL;
 
     memcpy(&s->config, cfg, sizeof(*cfg));
+    s->auth_required = svr_has_credential(s);
     /* Clamp to the caller's struct_size: a platform built against an older
      * (shorter) callbacks struct must not be over-read — appended fields
      * stay NULL (s is calloc'd), which is the "callback unset" state. */
@@ -3134,6 +3146,7 @@ mqvpn_server_add_user_ip(mqvpn_server_t *s, const char *username, const char *ke
     uint32_t old_ip = svr_user_fixed_ip(s, username);
     int rc = mqvpn_config_add_user_ip(&s->config, username, key, ip);
     if (rc != MQVPN_OK) return rc;
+    s->auth_required = 1;
 
     uint32_t new_ip = svr_user_fixed_ip(s, username);
     if (new_ip != old_ip) {
@@ -3188,6 +3201,9 @@ mqvpn_server_remove_user(mqvpn_server_t *s, const char *username)
             xqc_h3_conn_close(s->engine, &conn->cid);
         }
     }
+
+    if (!svr_has_credential(s))
+        LOG_W(s, "no credential left: every client is refused until a user is added");
 
     return MQVPN_OK;
 }

@@ -232,6 +232,8 @@ A `SHA256SUMS` file is also attached to each release.
 
 ## Quick Start
 
+> **The connection link comes with v0.21.0, which is not released yet.** On v0.20.0, the latest release, `mqvpn-server-info` prints only the auth key, and the client has no `--connect`. Follow the [v0.20.0 Quick Start](https://github.com/mp0rta/mqvpn/blob/v0.20.0/README.md#quick-start) instead.
+
 After installing the server and client (see [Installation](#installation)), show the connection link on the server:
 
 ```bash
@@ -847,9 +849,16 @@ mqvpn [--config PATH] --mode client|server [options]
 - [x] Per-client token auth
 - [x] resolvectl DNS support (with resolv.conf fallback)
 - [x] v0.4.0 — Experimental backup_fec scheduler, Windows client, server control API support
-- [ ] netlink API for routing (replace fork+exec of `ip` command)
-- [ ] Performance: GSO/GRO, sendmmsg, native Android I/O
-- [ ] Interop testing (masque-go, QUICHE)
+- [x] Performance: GSO/GRO, sendmmsg, TUN offload
+- [ ] Android: read the TUN in native code, as the UDP sockets already are
+- [ ] Site router use (the client as the gateway for a whole LAN): fixes from a production deployment ([#434](https://github.com/mp0rta/mqvpn/issues/434)), LAN prefixes routed behind a client without NAT ([#327](https://github.com/mp0rta/mqvpn/issues/327))
+- [ ] Dropping duplicate packets at the tunnel ([#519](https://github.com/mp0rta/mqvpn/issues/519))
+- [ ] Hole punching for a server behind NAT ([#516](https://github.com/mp0rta/mqvpn/issues/516))
+- [ ] HTTP/2 over TCP fallback where UDP is blocked ([#374](https://github.com/mp0rta/mqvpn/issues/374))
+- [ ] Link-layer and L4S ECN hints to cut latency spikes ([#535](https://github.com/mp0rta/mqvpn/issues/535))
+- [ ] Evaluation: reorder buffer with TCP ([#481](https://github.com/mp0rta/mqvpn/issues/481))
+- [ ] Evaluation: no congestion control on a single path ([#99](https://github.com/mp0rta/mqvpn/issues/99))
+- [ ] Interop testing: mqvpn against other CONNECT-IP implementations (masque-go, Google QUICHE), and multipath against picoquic and noq
 
 ## Protocol Standards
 mqvpn is designed to comply with the following RFCs as much as possible.

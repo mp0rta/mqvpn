@@ -457,13 +457,14 @@ mqvpn_tun_set_addr6(mqvpn_tun_t *tun, const char *addr6_str, int prefix_len)
     }
 
     /*
-     * First, try to enable IPv6 globally and on this interface via procfs.
-     * These writes may fail if the procfs entries don't exist yet — that's OK,
+     * Enable IPv6 on this interface only. The host-wide switches
+     * (conf/all, conf/default) stay as the administrator set them: writing
+     * them would turn IPv6 on for every other interface, the uplinks
+     * included, and nothing would turn it off again. The kernel checks
+     * disable_ipv6 per interface, so the TUN's own entry is enough.
+     * This write may fail if the procfs entry doesn't exist yet — that's OK,
      * the netlink call below will create inet6_dev as a side effect.
      */
-    tun_write_proc("/proc/sys/net/ipv6/conf/all/disable_ipv6", "0");
-    tun_write_proc("/proc/sys/net/ipv6/conf/default/disable_ipv6", "0");
-
     char path[128];
     snprintf(path, sizeof(path), "/proc/sys/net/ipv6/conf/%s/disable_ipv6", tun->name);
     tun_write_proc(path, "0");
