@@ -13,14 +13,28 @@ struct ServerSettings: Equatable, ProviderConfigSection {
     let serverName: String  // TLS SNI / cert verify name; "" = use host (client.conf ServerName parity)
     let authKey: String     // "" = no Authorization header
     let insecure: Bool
+    /// Server public-key pin, stored EXACTLY as given (not trimmed: trimming would turn a
+    /// damaged pin such as " " into "no pin"). "" = none.
+    let pin: String
 
     /// Trims host + serverName + authKey at construction (Android ConnectScreen parity).
-    init(host: String, port: Int, serverName: String, authKey: String, insecure: Bool) {
+    init(host: String, port: Int, serverName: String, authKey: String, insecure: Bool, pin: String = "") {
         self.host = host.trimmingCharacters(in: .whitespacesAndNewlines)
         self.port = port
         self.serverName = serverName.trimmingCharacters(in: .whitespacesAndNewlines)
         self.authKey = authKey.trimmingCharacters(in: .whitespacesAndNewlines)
         self.insecure = insecure
+        self.pin = pin
+    }
+
+    enum PinUse: Equatable { case none, use(String), refuse }
+
+    /// What the engine must do with the pin. `.refuse` = do not start: the pin cannot be
+    /// combined with `insecure`, and a pin holding U+0000 would reach C as a shorter string.
+    var pinUse: PinUse {
+        if pin.isEmpty { return .none }
+        if insecure || pin.utf8.contains(0) { return .refuse }
+        return .use(pin)
     }
 
     static let emptyDraft = ServerSettings(host: "", port: 443, serverName: "",
@@ -30,7 +44,8 @@ struct ServerSettings: Equatable, ProviderConfigSection {
         static let host = "serverHost", port = "serverPort"
         static let serverName = "serverName"
         static let insecure = "tlsInsecure"
-        static let all = [host, port, serverName, insecure]
+        static let pin = "serverPin"
+        static let all = [host, port, serverName, insecure, pin]
     }
 
     /// EXISTENCE check (not typed parse): a present-but-wrong-type key must
@@ -53,8 +68,10 @@ struct ServerSettings: Equatable, ProviderConfigSection {
         else { return nil }
         let rawName = dict[Key.serverName]
         guard rawName == nil || rawName is String else { return nil }
+        let rawPin = dict[Key.pin]   // optional like serverName
+        guard rawPin == nil || rawPin is String else { return nil }
         self.init(host: host, port: port, serverName: (rawName as? String) ?? "",
-                  authKey: authKey, insecure: insecureN.boolValue)
+                  authKey: authKey, insecure: insecureN.boolValue, pin: (rawPin as? String) ?? "")
     }
 
     func merged(into dict: inout [String: Any]) {
@@ -62,6 +79,7 @@ struct ServerSettings: Equatable, ProviderConfigSection {
         dict[Key.port] = NSNumber(value: port)
         dict[Key.serverName] = serverName
         dict[Key.insecure] = NSNumber(value: insecure)
+        dict[Key.pin] = pin
     }
 
     var isValid: Bool {

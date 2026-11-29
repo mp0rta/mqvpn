@@ -17,6 +17,7 @@ struct AppDraft: Equatable {
     var tlsServerName = ""
     var authKey = ""
     var insecure = false
+    var serverPin = ""
     var reorder = ReorderDraft()
     var hybrid = HybridSettings.disabled
     var split = SplitSettings(scheduler: nil, redundantEnabled: false,
@@ -36,6 +37,28 @@ struct AppDraft: Equatable {
 
     /// nil = not a valid host[:port].
     var server: (host: String, port: Int)? { ServerAddressField.parse(addressText) }
+
+    /// The server part of this draft, or nil while the address does not parse.
+    func serverSettings() -> ServerSettings? {
+        guard let a = server else { return nil }
+        return ServerSettings(host: a.host, port: a.port, serverName: tlsServerName,
+                              authKey: authKey, insecure: insecure, pin: serverPin)
+    }
+
+    /// Copies the server part of `s` into the draft (address text, TLS name, key, insecure, pin).
+    mutating func setServer(_ s: ServerSettings) {
+        addressText = ServerAddressField.format(host: s.host, port: s.port)
+        tlsServerName = s.serverName; authKey = s.authKey; insecure = s.insecure; serverPin = s.pin
+    }
+
+    /// The server part of `link` replaces this draft's: address text, key, pin; insecure off; TLS name cleared.
+    func withLink(_ link: ConnectLink) -> AppDraft {
+        var d = self
+        d.addressText = ServerAddressField.format(host: link.host, port: link.port)
+        d.authKey = link.authKey; d.serverPin = link.pin
+        d.insecure = false; d.tlsServerName = ""
+        return d
+    }
 
     /// The reorder ports that take effect: valid, unique, capped at maxRules.
     var reorderPorts: [Int] {
@@ -87,6 +110,11 @@ protocol DraftStore {
     func persist(_ draft: AppDraft) async throws
 }
 
+enum LinkPrompt: Equatable {
+    case confirm(server: String, pinned: Bool, busy: Bool, error: String?)   // server = ServerAddressField.format(host, port)
+    case rejected(String)
+}
+
 /// The SettingsViewModel contract (Android parity): immediate local edits,
 /// serialized conflated latest-wins autosave of VALID drafts. Foundation +
 /// concurrency only; TunnelController republishes `onChange` to SwiftUI.
@@ -102,9 +130,18 @@ final class SettingsCore {
     var autosave = true
     var editable: () -> Bool = { true }
     var onChange: () -> Void = {}
+    private(set) var linkPrompt: LinkPrompt?
+    /// Bumped whenever the draft's server is replaced from outside the text fields (a link applied, or that apply
+    /// rolled back): input typed under an older epoch is stale and must be discarded, and a shown key hidden.
+    private(set) var inputEpoch = 0
+    private(set) var isLoaded = false
+    var parseLink: (String) -> LinkParse = { _ in .invalid }
+    /// In memory only: never logged, shown in an error or stored.
+    private var pendingLink: ConnectLink?
 
     private let store: DraftStore
     private var worker: Task<Void, Never>?
+    private var loads = 0
 
     init(store: DraftStore) { self.store = store }
 
@@ -113,6 +150,78 @@ final class SettingsCore {
         lastPersisted = persisted ? initial : nil
         fieldErrors = initial.fieldErrors()
         saveError = nil
+        isLoaded = true
+        loads += 1
+        onChange()
+    }
+
+    /// The commit boundary for text typed in a field: like `update`, but only when `inputAt`
+    /// (the epoch the text was typed under) equals the LIVE `inputEpoch`.
+    func update(inputAt: Int, _ transform: (inout AppDraft) -> Void) {
+        guard inputAt == inputEpoch else { return }
+        update(transform)
+    }
+
+    func offerLink(_ text: String) {
+        guard linkPrompt == nil else { return }
+        switch parseLink(text.trimmingCharacters(in: .whitespacesAndNewlines)) {
+        case .invalid: linkPrompt = .rejected("This is not a valid mqvpn link")
+        case .unusableKey: linkPrompt = .rejected("This link's access key can't be used in the app")
+        case .ok(let l):
+            pendingLink = l
+            linkPrompt = .confirm(server: ServerAddressField.format(host: l.host, port: l.port),
+                                  pinned: !l.pin.isEmpty, busy: false, error: nil)
+        }
+        onChange()
+    }
+
+    func confirmLink() async {
+        guard let link = pendingLink, isLoaded,
+              case .confirm(let server, let pinned, false, _)? = linkPrompt else { return }
+        func show(busy: Bool, error: String?) {
+            linkPrompt = .confirm(server: server, pinned: pinned, busy: busy, error: error)
+            onChange()
+        }
+        guard editable() else { return show(busy: false, error: "Disconnect first") }
+        let next = draft.withLink(link)
+        let errors = next.fieldErrors()
+        if !errors.isEmpty {
+            let listed = [AppDraft.Field.address, .reorderPorts, .redundantPorts, .paths].compactMap { errors[$0] }
+            let text = listed.first ?? errors.values.sorted().first ?? ""
+            return show(busy: false, error: "Fix this in Settings first: " + text)
+        }
+        let before = draft
+        let priorSaveError = saveError
+        let loadsBefore = loads
+        update { $0 = next }
+        inputEpoch += 1
+        show(busy: autosave, error: nil)
+        var saved = true
+        if autosave { saved = await flush() }
+        if loads != loadsBefore {   // a reload replaced the draft mid-save: the link is not applied, nothing to put back
+            inputEpoch += 1
+            return show(busy: false, error: "Couldn't save the server. Try again.")
+        }
+        if !saved {
+            // Put the pre-apply draft back: a failed save changes nothing.
+            draft = before
+            fieldErrors = before.fieldErrors()
+            saveError = isPersisted(before) ? nil : priorSaveError   // never the store's text from this attempt
+            inputEpoch += 1
+            show(busy: false, error: "Couldn't save the server. Try again.")   // fixed text: the store's error stays unpublished
+            // An earlier edit whose save had not finished lost its result to this attempt: save it again.
+            if priorSaveError == nil, before.isValid, !isPersisted(before) { startWorker() }
+            return
+        }
+        pendingLink = nil
+        linkPrompt = nil
+        onChange()
+    }
+
+    func dismissLink() {
+        if case .confirm(_, _, true, _)? = linkPrompt { return }
+        pendingLink = nil
+        linkPrompt = nil
         onChange()
     }
 
@@ -148,7 +257,13 @@ final class SettingsCore {
             if worker == nil { startWorker() }
             if let w = worker { await w.value }
         }
-        return lastPersisted == draft
+        return isPersisted(draft)
+    }
+
+    /// `==` on String ignores Unicode normalization, but the access key is sent as bytes.
+    private func isPersisted(_ d: AppDraft) -> Bool {
+        guard let p = lastPersisted else { return false }
+        return p == d && p.authKey.utf8.elementsEqual(d.authKey.utf8)
     }
 
     private func startWorker() {
@@ -162,11 +277,15 @@ final class SettingsCore {
     private func drainLoop() async {
         while true {
             let d = draft
-            guard d.isValid, d != lastPersisted else { return }
+            guard d.isValid, !isPersisted(d) else { return }
             do {
                 try await store.persist(d)
                 lastPersisted = d; saveError = nil
             } catch {
+                if case .confirm(_, _, true, _)? = linkPrompt {   // confirmLink reports it in fixed words
+                    if draft == d { return }
+                    continue
+                }
                 saveError = "Save failed: \(error.localizedDescription)"
                 onChange()
                 if draft == d { return }   // same draft would just fail again

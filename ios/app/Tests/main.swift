@@ -463,6 +463,27 @@ func runPathReadSourceCases() {
 }
 runPathReadSourceCases()
 
+func runLinkParserCases() {
+    let PIN = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    check(LinkParser.parse("mqvpn://h?key=k\u{0}&pin=short") == .invalid, "embedded NUL is refused, not truncated")
+    check(LinkParser.parse("mqvpn://203.0.113.5:8443?key=a%2Fb%3D&pin=\(PIN)")
+          == .ok(ConnectLink(host: "203.0.113.5", port: 8443, authKey: "a/b=", pin: PIN)), "full link")
+    check(LinkParser.parse("mqvpn://[2001:db8::1]?key=k")
+          == .ok(ConnectLink(host: "2001:db8::1", port: 443, authKey: "k", pin: "")), "defaults, IPv6")
+    check(LinkParser.parse("mqvpn://h?key=%E3%82%AD%F0%9F%98%80")
+          == .ok(ConnectLink(host: "h", port: 443, authKey: "キ😀", pin: "")), "UTF-8 key incl. non-BMP")
+    for bad in ["", "https://h?key=k", "mqvpn://h", "mqvpn://h?key=k&PIN=\(PIN)", "mqvpn://h?key=k;pin=\(PIN)",
+                "mqvpn://h?key=k&pin=short", "mqvpn://h?key=k&", "mqvpn://h?key=k&x=1", "mqvpn://u@h?key=k",
+                "mqvpn://h?key=a+b", " mqvpn://h?key=k"] {
+        check(LinkParser.parse(bad) == .invalid, "rejects \(bad.prefix(24))")
+    }
+    check(LinkParser.parse("mqvpn://h?key=%FF") == .unusableKey, "malformed UTF-8 key")
+    check(LinkParser.parse("mqvpn://h?key=%20k") == .unusableKey, "leading space")
+    check(LinkParser.parse("mqvpn://h?key=k%E3%80%80") == .unusableKey, "trailing ideographic space")
+    check(LinkParser.parse("mqvpn://h?key=a%20b") == .ok(ConnectLink(host: "h", port: 443, authKey: "a b", pin: "")), "inner space kept")
+}
+runLinkParserCases()
+
 // ProviderMessage.swift copies these raw values from libmqvpn.h.
 let stateMirror: [(CoreClientState, mqvpn_client_state_t)] = [
     (.idle, MQVPN_STATE_IDLE), (.connecting, MQVPN_STATE_CONNECTING),

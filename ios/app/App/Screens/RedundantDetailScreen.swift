@@ -21,8 +21,9 @@ struct RedundantDetailScreen: View {
             FieldBox(label: "UDP ports",
                      note: e ?? "Leave empty to copy all UDP. Up to \(SplitSettings.maxRedundantPorts) ports, comma-separated.",
                      noteIsError: e != nil) {
-                CommitField(label: "UDP ports", value: d.redundantPortsText, enabled: form.editable) { t in
-                    form.update { $0.redundantPortsText = t }
+                CommitField(label: "UDP ports", value: d.redundantPortsText, epoch: form.inputEpoch,
+                            enabled: form.editable) { t, at in
+                    form.update(inputAt: at) { $0.redundantPortsText = t }
                 }
             }
             if unreadable {

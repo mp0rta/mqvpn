@@ -18,13 +18,17 @@ struct SettingsScreen: View {
     let onNavigate: (SettingsRoute) -> Void
     let onRunSetup: () -> Void
     let onOpenPaths: () -> Void
-    @State private var keyShown = false
+    let onPasteLink: () -> Void
+    @State private var keyShownAt: Int?
     @State private var advOpen = false
     @State private var logOpen = false
 
     private static let clock: DateFormatter = {
         let f = DateFormatter(); f.dateFormat = "HH:mm:ss"; return f
     }()
+    private var keyBinding: Binding<Bool> {
+        Binding(get: { keyShownAt == form.inputEpoch }, set: { keyShownAt = $0 ? form.inputEpoch : nil })
+    }
     private var version: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—"
     }
@@ -67,27 +71,35 @@ struct SettingsScreen: View {
                     let addrNote: String? = s.server == nil
                         ? (form.errors[.address] == AppDraft.errPort ? AppDraft.errPort : addressHint) : nil
                     FieldBox(label: "Address", note: addrNote, noteIsError: addrNote != nil) {
-                        CommitField(label: "Address", value: s.addressText, enabled: editable, keyboard: .URL) { t in
-                            form.update { $0.addressText = t }
+                        CommitField(label: "Address", value: s.addressText, epoch: form.inputEpoch, enabled: editable,
+                                    keyboard: .URL) { t, at in
+                            form.update(inputAt: at) { $0.addressText = t }
                         }
                     }.padding(.vertical, 8)
                     Hairline()
                     FieldBox(label: "TLS server name",
                              note: "The name on the server's certificate, if you connect by IP address") {
                         CommitField(label: "TLS server name", placeholder: "Same as the address",
-                                    value: s.tlsServerName, enabled: editable) { t in form.update { $0.tlsServerName = t } }
+                                    value: s.tlsServerName, epoch: form.inputEpoch,
+                                    enabled: editable) { t, at in form.update(inputAt: at) { $0.tlsServerName = t } }
                     }.padding(.vertical, 8)
                     Hairline()
-                    FieldBox(label: "Access key", trailing: AnyView(ShowHide(shown: $keyShown))) {
-                        CommitField(label: "Access key", value: s.authKey, enabled: editable, secure: !keyShown) { t in
-                            form.update { $0.authKey = t }
+                    FieldBox(label: "Access key", trailing: AnyView(ShowHide(shown: keyBinding))) {
+                        CommitField(label: "Access key", value: s.authKey, epoch: form.inputEpoch, enabled: editable,
+                                    secure: keyShownAt != form.inputEpoch) { t, at in
+                            form.update(inputAt: at) { $0.authKey = t }
                         }
                     }.padding(.vertical, 8)
                     Hairline()
-                    ToggleRow(title: "Trust self-signed certificate", caption: "Only for test servers you own",
-                              isOn: form.binding(\.insecure), enabled: editable, last: true)
+                    if s.serverPin.isEmpty {
+                        ToggleRow(title: "Trust self-signed certificate", caption: "Only for test servers you own",
+                                  isOn: form.binding(\.insecure), enabled: editable, last: true)
+                    } else {
+                        PinnedServerRow(editable: editable) { form.update { $0.serverPin = "" } }
+                    }
                 }
             }
+            SecondaryButton("Paste connection link", action: onPasteLink)
         }
     }
 

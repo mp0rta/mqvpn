@@ -11,6 +11,8 @@ APP="$DIR/../App"
 TMPD="$(mktemp -d)"
 OUT="$TMPD/hosttests"
 trap 'rm -rf "$TMPD"' EXIT
+REPO="$DIR/../../.."
+clang -c -I "$REPO/include" -I "$REPO/src" "$REPO/src/mqvpn_link.c" -o "$TMPD/mqvpn_link.o"
 # libmqvpn.h only for its constants: main.swift checks the Swift mirrors.
 swiftc -framework Security -import-objc-header "$DIR/../../../include/libmqvpn.h" -o "$OUT" \
     "$SHARED/ServerSettings.swift" \
@@ -33,6 +35,9 @@ swiftc -framework Security -import-objc-header "$DIR/../../../include/libmqvpn.h
     "$APP/ChartGeometry.swift" \
     "$APP/Derive.swift" \
     "$APP/SettingsCore.swift" \
+    "$APP/ConnectLink.swift" \
+    "$APP/LinkParser.swift" \
+    "$TMPD/mqvpn_link.o" \
     "$DIR/PureCases.swift" \
     "$DIR/main.swift"
 "$OUT"

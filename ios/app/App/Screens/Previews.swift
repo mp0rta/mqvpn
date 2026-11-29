@@ -104,7 +104,7 @@ struct SettingsScreen_Previews: PreviewProvider {
     static var previews: some View {
         Themed {
             SettingsScreen(form: SettingsForm(draft: PreviewData.draft), events: [], tunnel: nil,
-                           onNavigate: { _ in }, onRunSetup: {}, onOpenPaths: {})
+                           onNavigate: { _ in }, onRunSetup: {}, onOpenPaths: {}, onPasteLink: {})
         }
     }
 }
@@ -113,7 +113,7 @@ struct SetupScreen_Previews: PreviewProvider {
     static var previews: some View {
         Themed {
             SetupScreen(form: SettingsForm(draft: PreviewData.draft), available: [.wifi, .cellular],
-                        finish: { nil }, onDone: {})
+                        finish: { nil }, onDone: {}, onPasteLink: {})
         }
     }
 }
