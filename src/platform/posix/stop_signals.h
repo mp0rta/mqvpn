@@ -22,9 +22,18 @@ typedef struct {
     struct event *ev[MQVPN_N_STOP_SIGNALS];
 } mqvpn_stop_signals_t;
 
+/* 1 when the process was started with `sig` ignored, as nohup does. */
+static inline int
+mqvpn_signal_inherited_ignored(int sig)
+{
+    struct sigaction sa;
+    return sigaction(sig, NULL, &sa) == 0 && sa.sa_handler == SIG_IGN;
+}
+
 /* Route the stop signals to `cb` on `eb`. SIGHUP is one of them because its
  * default action ends the process with no cleanup when the terminal or the
- * SSH session goes away. To stop on another signal, add it to the list. */
+ * SSH session goes away; under nohup it stays ignored. To stop on another
+ * signal, add it to the list. */
 static inline void
 mqvpn_stop_signals_add(mqvpn_stop_signals_t *ss, struct event_base *eb,
                        event_callback_fn cb, void *arg)
@@ -32,6 +41,7 @@ mqvpn_stop_signals_add(mqvpn_stop_signals_t *ss, struct event_base *eb,
     static const int signals[MQVPN_N_STOP_SIGNALS] = {SIGINT, SIGTERM, SIGHUP};
 
     for (int i = 0; i < MQVPN_N_STOP_SIGNALS; i++) {
+        if (signals[i] == SIGHUP && mqvpn_signal_inherited_ignored(SIGHUP)) continue;
         ss->ev[i] = evsignal_new(eb, signals[i], cb, arg);
         if (ss->ev[i]) event_add(ss->ev[i], NULL);
     }

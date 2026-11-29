@@ -154,9 +154,9 @@ if ! kill -0 "$SERVER_PID" 2>/dev/null; then
 fi
 echo "Server running (PID $SERVER_PID)"
 
-# start_ks_client <stdout-and-stderr target>: sets CLIENT_PID.
+# start_ks_client <stdout-and-stderr target> [launcher]: sets CLIENT_PID.
 start_ks_client() {
-    ip netns exec vpn-client "$MQVPN" \
+    ip netns exec vpn-client ${2:-} "$MQVPN" \
         --mode client \
         --server 192.168.100.2:4433 \
         --auth-key "$PSK" \
@@ -203,6 +203,13 @@ echo ""
 echo "=== Stop by SIGHUP (terminal or SSH session gone) ==="
 start_ks_client "${WORK_DIR}/client_hup.log"
 expect_clean_stop "SIGHUP" "${WORK_DIR}/client_hup.log" 'kill -HUP "$CLIENT_PID"'
+
+echo ""
+echo "=== SIGHUP under nohup does not stop the client ==="
+start_ks_client "${WORK_DIR}/client_nohup.log" nohup
+# The final kill fails, and so does the case, if SIGHUP already stopped it.
+expect_clean_stop "SIGTERM after an ignored SIGHUP" "${WORK_DIR}/client_nohup.log" \
+    'kill -HUP "$CLIENT_PID"; sleep 1; kill "$CLIENT_PID" || rc=1'
 
 echo ""
 echo "=== Stop by SIGTERM after the log reader is gone (mqvpn | tee) ==="
