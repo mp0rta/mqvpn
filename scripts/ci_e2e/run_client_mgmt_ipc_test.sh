@@ -518,7 +518,7 @@ for p in "${LPIDS[@]}"; do wait "$p" 2>/dev/null; done
 lines=$(($(total_lines) + 0))
 rcs=$(cat "$TMPD"/t18.*.rc | sort | uniq -c | tr '\n' ' ')
 if grep -qv '^0$' "$TMPD"/t18.*.rc; then
-    bad+=" raw client exit codes: $rcs;"
+    bad+=" raw client exit codes: $rcs; stderr: $(cat "$TMPD"/t18.*.err | sort | uniq -c | head -5 | tr '\n' ' ');"
 fi
 if [ -z "$bad" ]; then
     pass "T18 24 clients flooding: mqvpnctl stays prompt ($info; total $lines lines; raw exits: $rcs)"

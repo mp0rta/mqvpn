@@ -219,7 +219,11 @@ main(int argc, char **argv)
         plen = strlen(payload);
     }
 
-    if (ctl_sock_connect(&s, path, (int)timeout_ms) != CTL_SOCK_OK) return finish(5);
+    int crc = ctl_sock_connect(&s, path, (int)timeout_ms);
+    if (crc != CTL_SOCK_OK) {
+        fprintf(stderr, "mgmt_raw_client: connect failed: ctl_sock error %d\n", crc);
+        return finish(5);
+    }
 
     size_t sent = 0;
     size_t cap = 4096, rlen = 0;

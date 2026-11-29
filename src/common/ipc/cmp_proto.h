@@ -14,6 +14,6 @@
 #define CMP_REQUEST_BUDGET_PER_LOOP      4u
 #define CMP_ACCEPT_BUDGET_PER_LOOP       8u
 #define CMP_LOG_INTERVAL_MS              60000u
-#define CMP_LISTEN_BACKLOG               16
+#define CMP_LISTEN_BACKLOG               32
 
 #endif /* CMP_PROTO_H */
