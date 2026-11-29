@@ -145,7 +145,7 @@ cb_tunnel_config_ready(const mqvpn_tunnel_info_t *info, void *user_ctx)
     } else {
         LOG_INF("manage_routes=off: host routing table left untouched");
     }
-    if (setup_killswitch(p) < 0) {
+    if (killswitch_allow_tun(p) < 0) {
         LOG_ERR("killswitch setup failed, aborting tunnel");
         goto fail;
     }
@@ -190,7 +190,7 @@ cb_tunnel_config_ready(const mqvpn_tunnel_info_t *info, void *user_ctx)
     return;
 
 fail:
-    cleanup_killswitch(p);
+    killswitch_disallow_tun(p);
     if (p->manage_routes) cleanup_routes(p);
     mqvpn_dns_restore(&p->dns);
     if (p->tun.fd >= 0) mqvpn_tun_destroy(&p->tun);
@@ -243,7 +243,8 @@ cb_state_changed(mqvpn_client_state_t old_state, mqvpn_client_state_t new_state,
             p->paths[i].recover_failures = 0;
         if (p->ev_status) event_del(p->ev_status); /* pause — reused on reconnect */
         if (p->ev_recover) event_del(p->ev_recover);
-        cleanup_killswitch(p);
+        /* The kill switch itself stays: the tunnel is down from here on. */
+        killswitch_disallow_tun(p);
         if (p->manage_routes) cleanup_routes(p);
         mqvpn_dns_restore(&p->dns);
         if (p->tun_up) {
@@ -641,6 +642,14 @@ linux_platform_run_client(const mqvpn_client_cfg_t *cfg)
 
     /* Tick timer */
     ctx.ev_tick = event_new(ctx.eb, -1, 0, on_tick_timer, &ctx);
+
+    /* Up before the first packet to the server and until the process exits:
+     * connecting and reconnecting are when traffic would otherwise leave in
+     * the clear. */
+    if (setup_killswitch(&ctx) < 0) {
+        LOG_ERR("killswitch setup failed, aborting");
+        goto cleanup;
+    }
 
     /* Connect */
     if (mqvpn_client_connect(ctx.client) != MQVPN_OK) {

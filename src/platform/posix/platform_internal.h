@@ -122,6 +122,11 @@ struct platform_ctx {
     int killswitch_active;
     int killswitch_enabled;
     char ks_comment[64];
+    /* Linux only: the chain holding the ACCEPT rules, whether ip6tables took
+     * its half, and the TUN name currently let through ("" = none). */
+    char ks_chain[32];
+    int ks_v6_active;
+    char ks_tun[IFNAMSIZ];
     char ks_pf_token[24]; /* Darwin pf enable token (pfctl -E); unused on Linux.
                            * Length vs. real token format: verify on macOS. */
 
@@ -255,6 +260,13 @@ int darwin_pin_socket_to_iface(int fd, const char *ifname, sa_family_t af);
 /* killswitch.c */
 int setup_killswitch(platform_ctx_t *p);
 void cleanup_killswitch(platform_ctx_t *p);
+
+/* linux/killswitch.c — on Linux setup_killswitch() runs once before the
+ * first connect and cleanup_killswitch() once at exit; in between only the
+ * TUN's way through follows the TUN device. No-ops while the kill switch is
+ * off. Declarations are inert on macOS, which does not define them. */
+int killswitch_allow_tun(platform_ctx_t *p);
+void killswitch_disallow_tun(platform_ctx_t *p);
 
 /* darwin/killswitch.c — flushes the pf anchor unconditionally, independent
  * of any platform_ctx_t / killswitch_active state. Darwin-only: called from

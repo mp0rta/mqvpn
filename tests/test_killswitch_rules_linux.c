@@ -3,23 +3,14 @@
 
 /*
  * test_killswitch_rules_linux.c — PATH-stub integration tests for the Linux
- * iptables/ip6tables kill switch (src/platform/linux/killswitch.c):
- * setup_killswitch()/cleanup_killswitch() driven end to end against fake
- * `iptables`/`ip6tables` on PATH (see tests/fake_cmd.h). Linux port of
- * test_killswitch_rules_darwin.c.
+ * iptables/ip6tables kill switch (src/platform/linux/killswitch.c), driven
+ * end to end against fake `iptables`/`ip6tables` on PATH (see
+ * tests/fake_cmd.h). Linux port of test_killswitch_rules_darwin.c.
  *
- * The fakes make every `-D` (delete) invocation exit 1 AFTER logging:
- * cleanup_killswitch loops `while (run_iptables_cmd(del) == 0)` — "delete
- * until iptables says no such rule" — so an always-succeeding fake would
- * spin forever. Failing -D up front bounds each loop to exactly one logged
- * attempt while still recording the exact rule shape being removed.
- * $MQVPN_FAKE_FAIL_SUBSTR stays free for per-scenario insert failures.
- *
- * Every rule needle is pinned to the FULL logged line including the
- * PID-qualified comment tag: the test runs setup_killswitch() in-process,
- * so getpid() here equals the pid production stamps into ks_comment —
- * asserting the complete `-m comment --comment mqvpn-ks:<pid>` tail pins
- * the per-process rule targeting, not just the rule shape.
+ * The two OUTPUT rules are pinned to the FULL logged line including the
+ * PID-qualified comment tag, and the chain name carries the same pid: the
+ * test runs setup_killswitch() in-process, so getpid() here equals the pid
+ * production uses.
  */
 #include "platform_internal.h"
 #include "fake_cmd.h"
@@ -62,14 +53,16 @@ assert_log_order(const char *log, const char *const *needles, int n, const char 
         g_fail++;
 }
 
-/* "mqvpn-ks:<pid>" — matches production's ks_comment because the function
- * under test runs in this very process. Filled once in main(). */
+/* "mqvpn-ks:<pid>" and "MQVPN-KS-<pid>" — match production's ks_comment and
+ * ks_chain because the function under test runs in this very process. Filled
+ * once in main(). */
 static char g_tag[64];
+static char g_chain[32];
 
 #define NEEDLE_MAX 192
 
-/* Builds "<prefix>|-m|comment|--comment|<tag>" — the full logged tail every
- * kill-switch rule carries. */
+/* Builds "<prefix>|-m|comment|--comment|<tag>" — the full logged tail of the
+ * two OUTPUT rules. */
 static void
 tagged(char *buf, const char *prefix)
 {
@@ -79,13 +72,8 @@ tagged(char *buf, const char *prefix)
 static void
 setup_fixture(fake_cmd_env_t *e)
 {
-    /* Deletes always "fail" (no such rule) so cleanup's delete-until-gone
-     * loops terminate after one logged attempt — see the file comment. */
-    const char *body = "case \"$1\" in\n"
-                       "  -D) exit 1 ;;\n"
-                       "esac";
-    fake_cmd_install(e, "iptables", body);
-    fake_cmd_install(e, "ip6tables", body);
+    fake_cmd_install(e, "iptables", ":");
+    fake_cmd_install(e, "ip6tables", ":");
 }
 
 static void
@@ -100,9 +88,8 @@ init_ctx_v4(platform_ctx_t *p)
     mqvpn_resolve_host("203.0.113.9", &p->server_addr, &out_len);
     p->server_addrlen = out_len;
     mqvpn_sa_set_port(&p->server_addr, 51820);
-    /* Production fills server_ip_str in setup_routes(); the kill switch
-     * reads it for the server ACCEPT rule, so the fixture fills it too. */
-    mqvpn_sa_ntop(&p->server_addr, p->server_ip_str, sizeof(p->server_ip_str));
+    /* server_ip_str stays empty on purpose: setup_routes() fills it, and the
+     * kill switch is up before any route is. */
 }
 
 static void
@@ -117,116 +104,101 @@ init_ctx_v6(platform_ctx_t *p)
     mqvpn_resolve_host("2001:db8::9", &p->server_addr, &out_len);
     p->server_addrlen = out_len;
     mqvpn_sa_set_port(&p->server_addr, 51820);
-    mqvpn_sa_ntop(&p->server_addr, p->server_ip_str, sizeof(p->server_ip_str));
 }
 
+/* Builds "<ipt>|<op>|MQVPN-KS-<pid><rest>" — a command on the chain. */
+static void
+on_chain(char *buf, const char *ipt, const char *op, const char *rest)
+{
+    snprintf(buf, NEEDLE_MAX, "%s|%s|%s%s", ipt, op, g_chain, rest);
+}
+
+/* Builds the tagged OUTPUT jump ("-I" or "-D") to the chain. */
+static void
+output_jump(char *buf, const char *ipt, const char *op)
+{
+    char prefix[NEEDLE_MAX / 2];
+    snprintf(prefix, sizeof(prefix), "%s|%s|OUTPUT|-j|%s", ipt, op, g_chain);
+    tagged(buf, prefix);
+}
+
+/* One family's install: chain, its ACCEPTs, then the jump, the DROP last. */
+static void
+assert_family_installed(const char *log, const char *ipt, const char *server_rule,
+                        const char *tag)
+{
+    char n[5][NEEDLE_MAX], drop[NEEDLE_MAX / 2];
+    const char *seq[5];
+    int k = 0;
+    on_chain(n[k], ipt, "-N", "");
+    seq[k] = n[k], k++;
+    on_chain(n[k], ipt, "-A", "|-o|lo|-j|ACCEPT");
+    seq[k] = n[k], k++;
+    if (server_rule) {
+        on_chain(n[k], ipt, "-A", server_rule);
+        seq[k] = n[k], k++;
+    }
+    output_jump(n[k], ipt, "-I");
+    seq[k] = n[k], k++;
+    snprintf(drop, sizeof(drop), "%s|-A|OUTPUT|-j|DROP", ipt);
+    tagged(n[k], drop);
+    seq[k] = n[k], k++;
+    assert_log_order(log, seq, k, tag);
+}
+
+/* One family's removal: both OUTPUT rules, then the chain. */
+static void
+assert_family_removed(const char *log, const char *ipt, const char *tag)
+{
+    char n[4][NEEDLE_MAX], drop[NEEDLE_MAX / 2];
+    snprintf(drop, sizeof(drop), "%s|-D|OUTPUT|-j|DROP", ipt);
+    tagged(n[0], drop);
+    output_jump(n[1], ipt, "-D");
+    on_chain(n[2], ipt, "-F", "");
+    on_chain(n[3], ipt, "-X", "");
+    const char *seq[] = {n[0], n[1], n[2], n[3]};
+    assert_log_order(log, seq, 4, tag);
+}
+
+#define V4_SERVER_RULE "|-p|udp|-d|203.0.113.9/32|--dport|51820|-j|ACCEPT"
+#define V6_SERVER_RULE "|-p|udp|-d|2001:db8::9/128|--dport|51820|-j|ACCEPT"
+
 /* ================================================================
- * 1. v4 server, no v6 data plane: rule set + symmetric cleanup
+ * 1. v4 server: both families blocked, server ACCEPT in iptables only,
+ *    no TUN rule yet; cleanup removes both
  * ================================================================ */
 static void
-test_v4_basic(fake_cmd_env_t *e)
+test_v4_server(fake_cmd_env_t *e)
 {
     fake_cmd_reset(e);
     platform_ctx_t p;
     init_ctx_v4(&p);
 
-    int rc = setup_killswitch(&p);
-    ASSERT_EQ_INT(rc, 0, "v4 setup rc");
+    ASSERT_EQ_INT(setup_killswitch(&p), 0, "v4 setup rc");
     ASSERT_EQ_INT(p.killswitch_active, 1, "v4 killswitch_active");
-    ASSERT_TRUE(strcmp(p.ks_comment, g_tag) == 0, "v4 comment is mqvpn-ks:<pid>");
+    ASSERT_EQ_INT(p.ks_v6_active, 1, "v4 server still blocks IPv6");
+    ASSERT_TRUE(strcmp(p.ks_comment, g_tag) == 0, "comment is mqvpn-ks:<pid>");
+    ASSERT_TRUE(strcmp(p.ks_chain, g_chain) == 0, "chain is MQVPN-KS-<pid>");
 
     char log[8192];
     fake_cmd_read_log(e, log, sizeof(log));
-    char n1[NEEDLE_MAX], n2[NEEDLE_MAX], n3[NEEDLE_MAX], n4[NEEDLE_MAX];
-    tagged(n1, "iptables|-I|OUTPUT|-o|mqvpn0|-j|ACCEPT");
-    tagged(n2, "iptables|-I|OUTPUT|-o|lo|-j|ACCEPT");
-    tagged(n3, "iptables|-A|OUTPUT|-j|DROP");
-    tagged(n4, "iptables|-I|OUTPUT|-p|udp|-d|203.0.113.9/32|--dport|51820|-j|ACCEPT");
-    const char *seq[] = {n1, n2, n3, n4};
-    assert_log_order(log, seq, 4, "v4 setup rule order");
-    ASSERT_TRUE(strstr(log, "ip6tables|") == NULL,
-                "v4-only setup: no ip6tables commands (has_v6=0, v4 server)");
+    assert_family_installed(log, "iptables", V4_SERVER_RULE, "v4 server: iptables");
+    assert_family_installed(log, "ip6tables", NULL, "v4 server: ip6tables");
+    char v6srv[NEEDLE_MAX];
+    on_chain(v6srv, "ip6tables", "-A", "|-p|udp");
+    ASSERT_TRUE(strstr(log, v6srv) == NULL, "v4 server ACCEPT is in iptables only");
+    ASSERT_TRUE(strstr(log, "|-o|mqvpn0|") == NULL, "no TUN rule before the TUN exists");
 
     fake_cmd_reset(e);
     cleanup_killswitch(&p);
-    ASSERT_EQ_INT(p.killswitch_active, 0, "v4 cleanup clears killswitch_active");
+    ASSERT_EQ_INT(p.killswitch_active, 0, "cleanup clears killswitch_active");
     fake_cmd_read_log(e, log, sizeof(log));
-    char c1[NEEDLE_MAX], c2[NEEDLE_MAX], c3[NEEDLE_MAX], c4[NEEDLE_MAX], c5[NEEDLE_MAX],
-        c6[NEEDLE_MAX], c7[NEEDLE_MAX];
-    tagged(c1, "iptables|-D|OUTPUT|-o|mqvpn0|-j|ACCEPT");
-    tagged(c2, "iptables|-D|OUTPUT|-o|lo|-j|ACCEPT");
-    tagged(c3, "iptables|-D|OUTPUT|-j|DROP");
-    tagged(c4, "iptables|-D|OUTPUT|-p|udp|-d|203.0.113.9/32|--dport|51820|-j|ACCEPT");
-    /* cleanup always sweeps the ip6tables TUN/lo/DROP shapes too —
-     * belt-and-braces against a has_v6 flag that changed mid-session. */
-    tagged(c5, "ip6tables|-D|OUTPUT|-o|mqvpn0|-j|ACCEPT");
-    tagged(c6, "ip6tables|-D|OUTPUT|-o|lo|-j|ACCEPT");
-    tagged(c7, "ip6tables|-D|OUTPUT|-j|DROP");
-    const char *cseq[] = {c1, c2, c3, c4, c5, c6, c7};
-    assert_log_order(log, cseq, 7, "v4 cleanup rule order");
+    assert_family_removed(log, "iptables", "cleanup: iptables");
+    assert_family_removed(log, "ip6tables", "cleanup: ip6tables");
 }
 
 /* ================================================================
- * 2. first insert fails -> rc -1, self-cleanup runs, active ends 0
- * ================================================================ */
-static void
-test_insert_failure_self_cleanup(fake_cmd_env_t *e)
-{
-    fake_cmd_reset(e);
-    fake_cmd_set_fail_substr("-I|OUTPUT|-o|mqvpn0");
-
-    platform_ctx_t p;
-    init_ctx_v4(&p);
-
-    int rc = setup_killswitch(&p);
-    ASSERT_EQ_INT(rc, -1, "insert-failure rc");
-    ASSERT_EQ_INT(p.killswitch_active, 0, "insert-failure ends inactive");
-
-    char log[8192];
-    fake_cmd_read_log(e, log, sizeof(log));
-    char d1[NEEDLE_MAX], d2[NEEDLE_MAX];
-    tagged(d1, "iptables|-D|OUTPUT|-o|mqvpn0|-j|ACCEPT");
-    tagged(d2, "iptables|-D|OUTPUT|-j|DROP");
-    ASSERT_TRUE(strstr(log, d1) != NULL,
-                "insert-failure: self-cleanup attempted the TUN delete");
-    ASSERT_TRUE(strstr(log, d2) != NULL,
-                "insert-failure: self-cleanup attempted the DROP delete");
-
-    fake_cmd_clear_fail();
-}
-
-/* ================================================================
- * 2b. server-accept insert fails AFTER the base trio -> self-cleanup
- * ================================================================ */
-static void
-test_server_accept_failure_self_cleanup(fake_cmd_env_t *e)
-{
-    fake_cmd_reset(e);
-    /* Matches only the server ACCEPT insert (-I ... -p udp ...); cleanup's
-     * matching -D also contains the substring, but the fake already fails
-     * every -D after logging, so the injection changes nothing there. */
-    fake_cmd_set_fail_substr("-I|OUTPUT|-p|udp");
-
-    platform_ctx_t p;
-    init_ctx_v4(&p);
-
-    int rc = setup_killswitch(&p);
-    ASSERT_EQ_INT(rc, -1, "server-accept-failure rc");
-    ASSERT_EQ_INT(p.killswitch_active, 0, "server-accept-failure ends inactive");
-
-    char log[8192];
-    fake_cmd_read_log(e, log, sizeof(log));
-    char n1[NEEDLE_MAX], d1[NEEDLE_MAX];
-    tagged(n1, "iptables|-A|OUTPUT|-j|DROP"); /* base trio fully installed */
-    tagged(d1, "iptables|-D|OUTPUT|-j|DROP"); /* then torn down again */
-    const char *seq[] = {n1, d1};
-    assert_log_order(log, seq, 2, "server-accept-failure install-then-teardown");
-
-    fake_cmd_clear_fail();
-}
-
-/* ================================================================
- * 3. v6 server: base v4 trio + ip6tables server/lo/DROP rules
+ * 2. v6 server: the server ACCEPT moves to ip6tables
  * ================================================================ */
 static void
 test_v6_server(fake_cmd_env_t *e)
@@ -235,62 +207,104 @@ test_v6_server(fake_cmd_env_t *e)
     platform_ctx_t p;
     init_ctx_v6(&p);
 
-    int rc = setup_killswitch(&p);
-    ASSERT_EQ_INT(rc, 0, "v6-server setup rc");
-
+    ASSERT_EQ_INT(setup_killswitch(&p), 0, "v6 setup rc");
     char log[8192];
     fake_cmd_read_log(e, log, sizeof(log));
-    char n1[NEEDLE_MAX], n2[NEEDLE_MAX], n3[NEEDLE_MAX], n4[NEEDLE_MAX], n5[NEEDLE_MAX];
-    tagged(n1, "iptables|-I|OUTPUT|-o|mqvpn0|-j|ACCEPT"); /* v4 base rules always */
-    tagged(n2, "iptables|-A|OUTPUT|-j|DROP");
-    tagged(n3, "ip6tables|-I|OUTPUT|-p|udp|-d|2001:db8::9/128|--dport|51820|-j|ACCEPT");
-    tagged(n4, "ip6tables|-I|OUTPUT|-o|lo|-j|ACCEPT");
-    tagged(n5, "ip6tables|-A|OUTPUT|-j|DROP");
-    const char *seq[] = {n1, n2, n3, n4, n5};
-    assert_log_order(log, seq, 5, "v6-server rule order");
-
-    fake_cmd_reset(e);
+    assert_family_installed(log, "iptables", NULL, "v6 server: iptables");
+    assert_family_installed(log, "ip6tables", V6_SERVER_RULE, "v6 server: ip6tables");
     cleanup_killswitch(&p);
-    ASSERT_EQ_INT(p.killswitch_active, 0, "v6-server cleanup clears active");
-    fake_cmd_read_log(e, log, sizeof(log));
-    char d1[NEEDLE_MAX];
-    tagged(d1, "ip6tables|-D|OUTPUT|-p|udp|-d|2001:db8::9/128|--dport|51820|-j|ACCEPT");
-    ASSERT_TRUE(strstr(log, d1) != NULL,
-                "v6-server cleanup deletes the ip6tables server accept");
 }
 
 /* ================================================================
- * 4. v4 server + has_v6 data plane: ip6tables TUN/lo/DROP rules added
+ * 3. the TUN's ACCEPT follows the TUN and nothing else moves
  * ================================================================ */
 static void
-test_v4_server_v6_dataplane(fake_cmd_env_t *e)
+test_tun_rule_follows_tun(fake_cmd_env_t *e)
 {
-    fake_cmd_reset(e);
     platform_ctx_t p;
     init_ctx_v4(&p);
-    p.has_v6 = 1;
+    ASSERT_EQ_INT(setup_killswitch(&p), 0, "setup rc");
 
-    int rc = setup_killswitch(&p);
-    ASSERT_EQ_INT(rc, 0, "v6-dataplane setup rc");
-
-    char log[8192];
-    fake_cmd_read_log(e, log, sizeof(log));
-    char n1[NEEDLE_MAX], n2[NEEDLE_MAX], n3[NEEDLE_MAX], n4[NEEDLE_MAX];
-    tagged(n1, "iptables|-I|OUTPUT|-p|udp|-d|203.0.113.9/32|--dport|51820|-j|ACCEPT");
-    tagged(n2, "ip6tables|-I|OUTPUT|-o|mqvpn0|-j|ACCEPT"); /* then v6 data plane */
-    tagged(n3, "ip6tables|-I|OUTPUT|-o|lo|-j|ACCEPT");
-    tagged(n4, "ip6tables|-A|OUTPUT|-j|DROP");
-    const char *seq[] = {n1, n2, n3, n4};
-    assert_log_order(log, seq, 4, "v6-dataplane rule order");
-    ASSERT_TRUE(strstr(log, "ip6tables|-I|OUTPUT|-p|udp") == NULL,
-                "v6-dataplane: no ip6tables server accept for a v4 server");
+    char log[8192], a4[NEEDLE_MAX], a6[NEEDLE_MAX], d4[NEEDLE_MAX], d6[NEEDLE_MAX];
+    on_chain(a4, "iptables", "-I", "|-o|mqvpn0|-j|ACCEPT");
+    on_chain(a6, "ip6tables", "-I", "|-o|mqvpn0|-j|ACCEPT");
+    on_chain(d4, "iptables", "-D", "|-o|mqvpn0|-j|ACCEPT");
+    on_chain(d6, "ip6tables", "-D", "|-o|mqvpn0|-j|ACCEPT");
 
     fake_cmd_reset(e);
+    ASSERT_EQ_INT(killswitch_allow_tun(&p), 0, "allow rc");
+    fake_cmd_read_log(e, log, sizeof(log));
+    const char *allow[] = {a4, a6};
+    assert_log_order(log, allow, 2, "TUN up: one ACCEPT per family");
+    ASSERT_TRUE(strstr(log, "OUTPUT") == NULL, "TUN up leaves OUTPUT alone");
+
+    /* The tunnel drops (RECONNECTING): only the TUN rule goes. */
+    fake_cmd_reset(e);
+    killswitch_disallow_tun(&p);
+    ASSERT_EQ_INT(p.killswitch_active, 1, "kill switch stays up without the TUN");
+    fake_cmd_read_log(e, log, sizeof(log));
+    const char *gone[] = {d4, d6};
+    assert_log_order(log, gone, 2, "TUN down: its ACCEPT removed");
+    ASSERT_TRUE(strstr(log, "OUTPUT") == NULL && strstr(log, "|-F|") == NULL,
+                "TUN down leaves the block in place");
+
+    fake_cmd_reset(e);
+    killswitch_disallow_tun(&p);
+    fake_cmd_read_log(e, log, sizeof(log));
+    ASSERT_TRUE(log[0] == '\0', "a second TUN down runs no commands");
+
+    /* A TUN that comes back under another name replaces the old rule. */
+    ASSERT_EQ_INT(killswitch_allow_tun(&p), 0, "allow again rc");
+    snprintf(p.tun.name, sizeof(p.tun.name), "mqvpn1");
+    fake_cmd_reset(e);
+    ASSERT_EQ_INT(killswitch_allow_tun(&p), 0, "allow renamed rc");
+    fake_cmd_read_log(e, log, sizeof(log));
+    char n4[NEEDLE_MAX];
+    on_chain(n4, "iptables", "-I", "|-o|mqvpn1|-j|ACCEPT");
+    const char *renamed[] = {d4, d6, n4};
+    assert_log_order(log, renamed, 3, "renamed TUN: old rule out, new rule in");
+
+    fake_cmd_set_fail_substr("|-I|");
+    ASSERT_EQ_INT(killswitch_allow_tun(&p), -1, "allow failure rc");
+    ASSERT_EQ_INT(p.killswitch_active, 1, "a failed TUN rule keeps the block");
+    fake_cmd_clear_fail();
     cleanup_killswitch(&p);
 }
 
 /* ================================================================
- * 5. gating: disabled or already-active setup is a silent no-op
+ * 4. a failing command undoes what was installed and reports -1
+ * ================================================================ */
+static void
+test_setup_failure_undoes(fake_cmd_env_t *e)
+{
+    char log[8192];
+    platform_ctx_t p;
+
+    fake_cmd_reset(e);
+    fake_cmd_set_fail_substr("iptables|-A|OUTPUT|-j|DROP");
+    init_ctx_v4(&p);
+    ASSERT_EQ_INT(setup_killswitch(&p), -1, "iptables failure rc");
+    ASSERT_EQ_INT(p.killswitch_active, 0, "iptables failure ends inactive");
+    fake_cmd_read_log(e, log, sizeof(log));
+    assert_family_removed(log, "iptables", "iptables failure: undone");
+    ASSERT_TRUE(strstr(log, "ip6tables|-N") == NULL,
+                "iptables failure: ip6tables not started");
+    fake_cmd_clear_fail();
+
+    /* IPv6 left open is not a kill switch: with a v6 server, or on any host
+     * that has IPv6, an ip6tables failure fails the whole setup. */
+    fake_cmd_reset(e);
+    fake_cmd_set_fail_substr("ip6tables|-N");
+    init_ctx_v6(&p);
+    ASSERT_EQ_INT(setup_killswitch(&p), -1, "ip6tables failure rc (v6 server)");
+    ASSERT_EQ_INT(p.killswitch_active, 0, "ip6tables failure ends inactive");
+    fake_cmd_read_log(e, log, sizeof(log));
+    assert_family_removed(log, "iptables", "ip6tables failure: iptables undone");
+    fake_cmd_clear_fail();
+}
+
+/* ================================================================
+ * 5. gating: disabled / already-active / inactive are no-ops
  * ================================================================ */
 static void
 test_gating_noops(fake_cmd_env_t *e)
@@ -302,8 +316,11 @@ test_gating_noops(fake_cmd_env_t *e)
     init_ctx_v4(&p);
     p.killswitch_enabled = 0;
     ASSERT_EQ_INT(setup_killswitch(&p), 0, "disabled setup rc");
+    ASSERT_EQ_INT(killswitch_allow_tun(&p), 0, "disabled allow rc");
+    killswitch_disallow_tun(&p);
+    cleanup_killswitch(&p);
     fake_cmd_read_log(e, log, sizeof(log));
-    ASSERT_TRUE(log[0] == '\0', "disabled setup runs no commands");
+    ASSERT_TRUE(log[0] == '\0', "a disabled kill switch runs no commands");
 
     fake_cmd_reset(e);
     init_ctx_v4(&p);
@@ -311,19 +328,13 @@ test_gating_noops(fake_cmd_env_t *e)
     ASSERT_EQ_INT(setup_killswitch(&p), 0, "already-active setup rc");
     fake_cmd_read_log(e, log, sizeof(log));
     ASSERT_TRUE(log[0] == '\0', "already-active setup runs no commands");
-
-    /* cleanup on a never-activated ctx is likewise a no-op */
-    fake_cmd_reset(e);
-    init_ctx_v4(&p);
-    cleanup_killswitch(&p);
-    fake_cmd_read_log(e, log, sizeof(log));
-    ASSERT_TRUE(log[0] == '\0', "inactive cleanup runs no commands");
 }
 
 int
 main(void)
 {
     snprintf(g_tag, sizeof(g_tag), "mqvpn-ks:%d", (int)getpid());
+    snprintf(g_chain, sizeof(g_chain), "MQVPN-KS-%d", (int)getpid());
 
     fake_cmd_env_t e;
     if (fake_cmd_env_init(&e) < 0) {
@@ -332,11 +343,10 @@ main(void)
     }
     setup_fixture(&e);
 
-    test_v4_basic(&e);
-    test_insert_failure_self_cleanup(&e);
-    test_server_accept_failure_self_cleanup(&e);
+    test_v4_server(&e);
     test_v6_server(&e);
-    test_v4_server_v6_dataplane(&e);
+    test_tun_rule_follows_tun(&e);
+    test_setup_failure_undoes(&e);
     test_gating_noops(&e);
 
     fake_cmd_env_cleanup(&e);

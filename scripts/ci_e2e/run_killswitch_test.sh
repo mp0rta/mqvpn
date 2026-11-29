@@ -96,6 +96,10 @@ ip link set veth-s netns vpn-server
 
 ip netns exec vpn-client ip addr add 192.168.100.1/24 dev veth-c
 ip netns exec vpn-server ip addr add 192.168.100.2/24 dev veth-s
+# Native IPv6 on the underlay, outside the IPv4-only tunnel: the kill switch
+# has to block it too.
+ip netns exec vpn-client ip addr add fd00:77::1/64 dev veth-c nodad
+ip netns exec vpn-server ip addr add fd00:77::2/64 dev veth-s nodad
 ip netns exec vpn-client ip link set veth-c up
 ip netns exec vpn-server ip link set veth-s up
 ip netns exec vpn-client ip link set lo up
@@ -132,26 +136,38 @@ ip netns exec vpn-server iptables -I FORWARD -o mqvpn0 -d "$SUBNET" -j ACCEPT \
 echo "=== Verifying underlay connectivity ==="
 ip netns exec vpn-client ping -c 1 -W 1 192.168.100.2 >/dev/null
 echo "OK: client -> server underlay"
+ip netns exec vpn-client ping -6 -c 1 -W 1 fd00:77::2 >/dev/null
+echo "OK: client -> server underlay (IPv6)"
 ip netns exec vpn-server ping -c 1 -W 1 172.16.0.2 >/dev/null
 echo "OK: server -> external WAN"
 
-echo "=== Starting VPN server ==="
-ip netns exec vpn-server "$MQVPN" \
-    --mode server \
-    --listen 192.168.100.2:4433 \
-    --subnet "$SUBNET" \
-    --cert "${WORK_DIR}/server.crt" \
-    --key "${WORK_DIR}/server.key" \
-    --auth-key "$PSK" \
-    --log-level debug > "${WORK_DIR}/server.log" 2>&1 &
-SERVER_PID=$!
-sleep 2
+# start_server <auth key>: sets SERVER_PID.
+start_server() {
+    ip netns exec vpn-server "$MQVPN" \
+        --mode server \
+        --listen 192.168.100.2:4433 \
+        --subnet "$SUBNET" \
+        --cert "${WORK_DIR}/server.crt" \
+        --key "${WORK_DIR}/server.key" \
+        --auth-key "$1" \
+        --log-level debug > "${WORK_DIR}/server.log" 2>&1 &
+    SERVER_PID=$!
+    sleep 2
+    if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+        echo "=== FAIL: Server process died ==="
+        cat "${WORK_DIR}/server.log"
+        exit 1
+    fi
+}
 
-if ! kill -0 "$SERVER_PID" 2>/dev/null; then
-    echo "=== FAIL: Server process died ==="
-    cat "${WORK_DIR}/server.log"
-    exit 1
-fi
+stop_server() {
+    kill "$SERVER_PID" 2>/dev/null || true
+    wait "$SERVER_PID" 2>/dev/null || true
+    SERVER_PID=""
+}
+
+echo "=== Starting VPN server ==="
+start_server "$PSK"
 echo "Server running (PID $SERVER_PID)"
 
 # start_ks_client <stdout-and-stderr target> [launcher]: sets CLIENT_PID.
@@ -162,7 +178,7 @@ start_ks_client() {
         --auth-key "$PSK" \
         --insecure \
         --kill-switch \
-        --no-reconnect \
+        ${KS_CLIENT_RECONNECT:---no-reconnect} \
         --log-level debug > "$1" 2>&1 &
     CLIENT_PID=$!
 }
@@ -264,9 +280,7 @@ echo "=== Test 2 (Kill switch rules exist): PASS ==="
 
 echo ""
 echo "=== Test 3: Kill server, verify traffic is blocked ==="
-kill "$SERVER_PID" 2>/dev/null || true
-wait "$SERVER_PID" 2>/dev/null || true
-SERVER_PID=""
+stop_server
 echo "Server killed. Waiting for client to detect disconnect..."
 sleep 5
 
@@ -319,3 +333,71 @@ fi
 echo "OK: no kill switch rules remaining"
 echo ""
 echo "=== Test 4 (Rules cleaned up): PASS ==="
+
+# The tunnel being down is when the kill switch matters: while the client
+# connects for the first time and while it reconnects, nothing may leave in
+# the clear. The clear-traffic probe is a ping to the server's underlay
+# address over IPv4 and over IPv6; only the tunnel's own UDP may reach it.
+expect_clear_blocked() {
+    if [ -z "$(ks_rules)" ]; then
+        echo "=== Test 5 ($1): FAIL — no kill switch rule ==="
+        cat "${WORK_DIR}/client_down.log"
+        exit 1
+    fi
+    if ip netns exec vpn-client ping -c 1 -W 1 192.168.100.2 >/dev/null 2>&1 ||
+            ip netns exec vpn-client ping -6 -c 1 -W 1 fd00:77::2 >/dev/null 2>&1; then
+        echo "=== Test 5 ($1): FAIL — clear traffic left the host ==="
+        ks_rules
+        ip netns exec vpn-client ip6tables -S OUTPUT
+        exit 1
+    fi
+    echo "OK: clear traffic blocked $1"
+}
+
+wait_tunnel() {
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+        ip netns exec vpn-client ping -c 1 -W 1 172.16.0.2 >/dev/null 2>&1 && return 0
+        sleep 1
+    done
+    echo "=== Test 5 ($1): FAIL — tunnel did not come up ==="
+    cat "${WORK_DIR}/client_down.log"
+    exit 1
+}
+
+echo ""
+echo "=== Test 5: Blocked while the tunnel is down (connecting, reconnecting) ==="
+# The server is still down from Test 3.
+KS_CLIENT_RECONNECT=" " start_ks_client "${WORK_DIR}/client_down.log"
+sleep 3
+expect_clear_blocked "before the first connection"
+
+start_server "$PSK"
+wait_tunnel "first connection"
+expect_clear_blocked "with the tunnel up"
+
+# A server that restarts with another key resets the connection and then
+# refuses the client: it stays in its reconnect loop.
+stop_server
+start_server "not-the-clients-key"
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    ip netns exec vpn-client ping -c 1 -W 1 172.16.0.2 >/dev/null 2>&1 || true
+    grep -q "RECONNECTING" "${WORK_DIR}/client_down.log" && break
+    sleep 1
+done
+if ! grep -q "RECONNECTING" "${WORK_DIR}/client_down.log"; then
+    echo "=== Test 5: FAIL — client never started reconnecting ==="
+    cat "${WORK_DIR}/client_down.log"
+    exit 1
+fi
+expect_clear_blocked "while reconnecting"
+sleep 3
+expect_clear_blocked "while reconnecting (later attempt)"
+
+stop_server
+start_server "$PSK"
+wait_tunnel "reconnection"
+expect_clear_blocked "after reconnecting"
+expect_clean_stop "SIGTERM after a reconnection" "${WORK_DIR}/client_down.log" \
+    'kill "$CLIENT_PID"'
+echo ""
+echo "=== Test 5 (Blocked while the tunnel is down): PASS ==="
