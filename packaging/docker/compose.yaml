@@ -17,6 +17,7 @@ services:
     sysctls:
       - net.ipv4.ip_forward=1
       - net.ipv6.conf.all.forwarding=1
+      - net.ipv4.conf.all.accept_local=1
     ports:
       - "${MQVPN_PORT:-443}:${MQVPN_PORT:-443}/udp"
     volumes:

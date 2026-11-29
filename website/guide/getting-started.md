@@ -72,6 +72,7 @@ docker run -d --name mqvpn --restart unless-stopped \
   --cap-drop all --cap-add NET_ADMIN --cap-add NET_BIND_SERVICE \
   --device /dev/net/tun \
   --sysctl net.ipv4.ip_forward=1 --sysctl net.ipv6.conf.all.forwarding=1 \
+  --sysctl net.ipv4.conf.all.accept_local=1 \
   -p 443:443/udp -v mqvpn-data:/etc/mqvpn \
   ghcr.io/mp0rta/mqvpn
 ```
@@ -81,6 +82,7 @@ What the flags do:
 - `--cap-drop all --cap-add NET_ADMIN --cap-add NET_BIND_SERVICE` takes away all special rights of the container, then gives back two: setting up the VPN network and its routing, and listening on a port below 1024 such as 443.
 - `--device /dev/net/tun` gives the container the tunnel device that the VPN needs.
 - `--sysctl net.ipv4.ip_forward=1 --sysctl net.ipv6.conf.all.forwarding=1` sets two kernel settings inside the container, so that it passes VPN traffic on to the internet (IPv4 and IPv6).
+- `--sysctl net.ipv4.conf.all.accept_local=1` lets the server's "destination unreachable" replies for tunnel addresses that are not in use reach the sender.
 - `-p 443:443/udp` publishes the VPN port.
 - `-v mqvpn-data:/etc/mqvpn` keeps the config, certificate and keys in a Docker volume.
 - `--restart unless-stopped` starts the server again after a reboot.

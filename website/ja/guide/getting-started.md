@@ -72,6 +72,7 @@ docker run -d --name mqvpn --restart unless-stopped \
   --cap-drop all --cap-add NET_ADMIN --cap-add NET_BIND_SERVICE \
   --device /dev/net/tun \
   --sysctl net.ipv4.ip_forward=1 --sysctl net.ipv6.conf.all.forwarding=1 \
+  --sysctl net.ipv4.conf.all.accept_local=1 \
   -p 443:443/udp -v mqvpn-data:/etc/mqvpn \
   ghcr.io/mp0rta/mqvpn
 ```
@@ -81,6 +82,7 @@ docker run -d --name mqvpn --restart unless-stopped \
 - `--cap-drop all --cap-add NET_ADMIN --cap-add NET_BIND_SERVICE` は、コンテナの特別な権限をいったんすべて外し、次の 2 つだけを戻します。VPN のネットワークと経路を設定する権限と、443 のような 1024 未満のポートで待ち受ける権限です。
 - `--device /dev/net/tun` は、VPN に必要なトンネルデバイスをコンテナに渡します。
 - `--sysctl net.ipv4.ip_forward=1 --sysctl net.ipv6.conf.all.forwarding=1` は、コンテナ内のカーネル設定を 2 つ変えます。VPN の通信をインターネットへ中継できるようにします（IPv4 と IPv6）。
+- `--sysctl net.ipv4.conf.all.accept_local=1` は、使われていないトンネルアドレス宛ての「宛先到達不能」の応答が、送信元に届くようにします。
 - `-p 443:443/udp` は VPN のポートを公開します。
 - `-v mqvpn-data:/etc/mqvpn` は、設定・証明書・鍵を Docker ボリュームに保存します。
 - `--restart unless-stopped` は、再起動後にサーバーを自動で起動し直します。

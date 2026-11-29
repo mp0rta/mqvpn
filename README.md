@@ -206,6 +206,7 @@ docker run -d --name mqvpn --restart unless-stopped \
   --cap-drop all --cap-add NET_ADMIN --cap-add NET_BIND_SERVICE \
   --device /dev/net/tun \
   --sysctl net.ipv4.ip_forward=1 --sysctl net.ipv6.conf.all.forwarding=1 \
+  --sysctl net.ipv4.conf.all.accept_local=1 \
   -p 443:443/udp -v mqvpn-data:/etc/mqvpn \
   ghcr.io/mp0rta/mqvpn
 ```

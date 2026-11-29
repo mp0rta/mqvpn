@@ -44,7 +44,8 @@ trap cleanup EXIT
 
 RUNFLAGS=(--cap-drop all --cap-add NET_ADMIN --cap-add NET_BIND_SERVICE
     --device /dev/net/tun
-    --sysctl net.ipv4.ip_forward=1 --sysctl net.ipv6.conf.all.forwarding=1)
+    --sysctl net.ipv4.ip_forward=1 --sysctl net.ipv6.conf.all.forwarding=1
+    --sysctl net.ipv4.conf.all.accept_local=1)
 START_LINE='mqvpn: show the connection link and QR code with: docker exec -it <container> mqvpn-server-info'
 IPV6_HINT='--sysctl net.ipv6.conf.all.forwarding=1'
 CASE=""
@@ -541,11 +542,22 @@ case_compose_up() {
     assert_has "(b) server.conf" "$conf" "Subnet6 = fd12:3456:789a::/112"
 }
 
+case_accept_local_icmp() {
+    local a4 un sip out
+    topo_up
+    a4=$(srv_addr 4)
+    un=${a4%.*}.200
+    sip=$(docker inspect --format "{{(index .NetworkSettings.Networks \"$T_NSRV\").IPAddress}}" "$T_SRV")
+    docker exec "$T_OUT" ip route replace "${a4%.*}.0/24" via "$sip" || fail "cannot add the route to $sip"
+    out=$(docker exec "$T_OUT" ping -c 3 -W 2 "$un" 2>&1)
+    assert_has "ping to unused tunnel address $un" "$out" "Destination Host Unreachable"
+}
+
 ALL_CASES=(no_secret_in_layers image_contents first_run_files no_secret_in_output
     fwd4_off fwd6_off_first_run fwd6_off_explicit fwd6_existing_conf ip6tables_broken
     ipv4_only_own_conf bad_env_keeps_conf env_does_not_rewrite partial_pair_untouched
     no_tun passthrough restart_rules link_published_port tunnel_v4_v6 nat_to_outside
-    restart_reconnects recreate_same_link stop_clean compose_up)
+    restart_reconnects recreate_same_link accept_local_icmp stop_clean compose_up)
 
 main() {
     local c failed=0
