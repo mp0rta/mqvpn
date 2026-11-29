@@ -199,7 +199,7 @@ curl -fsSL https://github.com/mp0rta/mqvpn/releases/latest/download/install.sh \
 
 #### Docker
 
-Available from release 0.21.0. Run the server in a container; the host's firewall and forwarding settings stay as they are.
+From release 0.21.0 you can run the server in a container. The forwarding and NAT settings that mqvpn makes go inside the container; Docker itself manages the host rules that publishing the port needs.
 
 ```bash
 docker run -d --name mqvpn --restart unless-stopped \
