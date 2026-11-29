@@ -858,7 +858,7 @@ mqvpn [--config PATH] --mode client|server [options]
 - [ ] Link-layer and L4S ECN hints to cut latency spikes ([#535](https://github.com/mp0rta/mqvpn/issues/535))
 - [ ] Evaluation: reorder buffer with TCP ([#481](https://github.com/mp0rta/mqvpn/issues/481))
 - [ ] Evaluation: no congestion control on a single path ([#99](https://github.com/mp0rta/mqvpn/issues/99))
-- [ ] Interop testing: mqvpn against other CONNECT-IP implementations (masque-go, QUICHE), and multipath against picoquic and noq
+- [ ] Interop testing: mqvpn against other CONNECT-IP implementations (masque-go, Google QUICHE), and multipath against picoquic and noq
 
 ## Protocol Standards
 mqvpn is designed to comply with the following RFCs as much as possible.
