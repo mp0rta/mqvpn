@@ -18,8 +18,10 @@
 #ifndef MQVPN_HELPER_PROC_H
 #define MQVPN_HELPER_PROC_H
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <stdlib.h>
 #include <sys/syscall.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -32,10 +34,23 @@ typedef struct {
 
 #define HELPER_OPTS_DEFAULT ((helper_opts_t){.stdout_fd = -1})
 
-/* For a kernel before 5.9, or a seccomp filter without close_range. */
+/* For a kernel before 5.9, or a seccomp filter without close_range. Closes
+ * what /proc lists as open, so the cost does not grow with RLIMIT_NOFILE
+ * (trying every number takes 0.4 s per helper at a limit of 1048576); only
+ * without /proc does it try every number below open_max. */
 static inline void
 helper_close_fds_one_by_one(long open_max)
 {
+    DIR *d = opendir("/proc/self/fd");
+    if (d) {
+        const struct dirent *e;
+        while ((e = readdir(d)) != NULL) {
+            int fd = atoi(e->d_name); /* 0 for "." and ".." */
+            if (fd >= 3 && fd != dirfd(d)) close(fd);
+        }
+        closedir(d);
+        return;
+    }
     for (int fd = 3; fd < open_max; fd++)
         close(fd);
 }
