@@ -529,14 +529,14 @@ xqc_h3_request_recv_headers(xqc_h3_request_t *h3_request, uint8_t *fin)
 }
 
 /* One ADDRESS_ASSIGN capsule (RFC 9484 §4.7.1): request id 0, IPv4
- * 10.0.0.2/24, with fin. */
+ * 10.0.0.2/32 as the server sends it, with fin. */
 ssize_t
 xqc_h3_request_recv_body(xqc_h3_request_t *h3_request, unsigned char *recv_buf,
                          size_t recv_buf_size, uint8_t *fin)
 {
     (void)h3_request;
     static const unsigned char body[] = {
-        XQC_H3_CAPSULE_ADDRESS_ASSIGN, 7, 0, 4, 10, 0, 0, 2, 24};
+        XQC_H3_CAPSULE_ADDRESS_ASSIGN, 7, 0, 4, 10, 0, 0, 2, 32};
     assert(recv_buf_size >= sizeof(body));
     memcpy(recv_buf, body, sizeof(body));
     *fin = 1;
