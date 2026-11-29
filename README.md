@@ -197,6 +197,21 @@ curl -fsSL https://github.com/mp0rta/mqvpn/releases/latest/download/install.sh \
 
 > **Note:** Connecting with the link is safe with the self-signed certificate the install generates, because the link carries the fingerprint of the server's public key (the "pin"). To run the server under a domain name, replace the certificate with one from a certificate authority such as Let's Encrypt; both are supported. `--insecure` skips the server check and is for testing only; if a client config still has `Insecure = true`, remove that line when you use a pin or a link. Point `--cert` (or `Cert` / `cert_file` in a config file) at the full chain file (for Let's Encrypt, `fullchain.pem`): clients do not fetch missing intermediates.
 
+#### Docker
+
+Available from release 0.21.0. Run the server in a container; the host's firewall and forwarding settings stay as they are.
+
+```bash
+docker run -d --name mqvpn --restart unless-stopped \
+  --cap-drop all --cap-add NET_ADMIN --cap-add NET_BIND_SERVICE \
+  --device /dev/net/tun \
+  --sysctl net.ipv4.ip_forward=1 --sysctl net.ipv6.conf.all.forwarding=1 \
+  -p 443:443/udp -v mqvpn-data:/etc/mqvpn \
+  ghcr.io/mp0rta/mqvpn
+```
+
+Show the connection link and QR code with `docker exec -it mqvpn mqvpn-server-info`. Details: [getting started guide](website/guide/getting-started.md#docker).
+
 ### Client (Debian and Ubuntu)
 
 Download the latest `mqvpn` deb from [Releases](https://github.com/mp0rta/mqvpn/releases/latest):

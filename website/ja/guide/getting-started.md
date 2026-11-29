@@ -63,6 +63,69 @@ curl -fsSL https://github.com/mp0rta/mqvpn/releases/latest/download/install.sh \
 
 スクリプトは `mqvpn-server-info` もインストールし、最後に実行します。そのため deb と同じく `sudo mqvpn-server-info` が使えます。アンインストールするには `--uninstall` を付けて再実行します（`--purge` で設定ファイルも削除）。
 
+#### Docker
+
+リリース 0.21.0 から使えます。サーバーをコンテナで動かしたいときに使います。ホストのファイアウォールや転送の設定は変わりません。
+
+```bash
+docker run -d --name mqvpn --restart unless-stopped \
+  --cap-drop all --cap-add NET_ADMIN --cap-add NET_BIND_SERVICE \
+  --device /dev/net/tun \
+  --sysctl net.ipv4.ip_forward=1 --sysctl net.ipv6.conf.all.forwarding=1 \
+  -p 443:443/udp -v mqvpn-data:/etc/mqvpn \
+  ghcr.io/mp0rta/mqvpn
+```
+
+各オプションの役割は次のとおりです。
+
+- `--cap-drop all --cap-add NET_ADMIN --cap-add NET_BIND_SERVICE` は、コンテナの特別な権限をいったんすべて外し、次の 2 つだけを戻します。VPN のネットワークと経路を設定する権限と、443 のような 1024 未満のポートで待ち受ける権限です。
+- `--device /dev/net/tun` は、VPN に必要なトンネルデバイスをコンテナに渡します。
+- `--sysctl net.ipv4.ip_forward=1 --sysctl net.ipv6.conf.all.forwarding=1` は、コンテナ内のカーネル設定を 2 つ変えます。VPN の通信をインターネットへ中継できるようにします（IPv4 と IPv6）。
+- `-p 443:443/udp` は VPN のポートを公開します。
+- `-v mqvpn-data:/etc/mqvpn` は、設定・証明書・鍵を Docker ボリュームに保存します。
+- `--restart unless-stopped` は、再起動後にサーバーを自動で起動し直します。
+
+最初の起動で、設定・証明書・認証キーがボリュームに作られます。コンテナは、リンクも認証キーも `docker logs` には出しません。接続リンクと QR コードを表示するには、次を実行します。
+
+```bash
+docker exec -it mqvpn mqvpn-server-info
+```
+
+`mqvpn-server-info` は、アドレスを指定せずにリンクを表示するたびに、`ifconfig.me` に HTTPS で 1 回問い合わせて、サーバーの公開アドレスを調べます。コンテナの起動時には何も調べません。問い合わせをなくすには、`MQVPN_HOST` に公開アドレスを設定します（下を参照）。
+
+設定は環境変数で行います。`-e NAME=VALUE` で追加します。
+
+| 変数 | 意味 | デフォルト |
+|------|------|-----------|
+| `MQVPN_HOST` | リンクに入れる公開アドレス（`ADDR` または `ADDR:PORT`）。設定するとアドレスの問い合わせをしません。 | なし |
+| `MQVPN_PORT` | サーバーが待ち受ける UDP ポート | `443` |
+| `MQVPN_SUBNET` | クライアント用の IPv4 サブネット | `10.0.0.0/24` |
+| `MQVPN_SUBNET6` | クライアント用の IPv6 サブネット | 自動生成 |
+
+`MQVPN_PORT`・`MQVPN_SUBNET`・`MQVPN_SUBNET6` は、設定を最初に作るときだけ使われます。そのあとは、ボリューム内の `server.conf` が正になります。値を変えるには、そのファイルを編集してコンテナを再起動します。誤った値が `server.conf` に残っていると（たとえば数字でないポート）、コンテナは起動のたびに停止します。`MQVPN_HOST` は、リンクを表示するたびに読まれます。
+
+コンテナの内側と外側は同じポート番号にします。例: `-e MQVPN_PORT=10020 -p 10020:10020/udp`。外側に別のポート番号を公開する場合は、`MQVPN_HOST=ADDR:PORT` でリンクにそのポートを伝えます。
+
+ボリュームには認証キーとサーバーの鍵が入っています。消さないでください。失うとサーバーが新しい鍵を作り、すべてのクライアントに新しいリンクが必要になります。
+
+更新するには、新しいタグを pull し、同じ `docker run` コマンドでコンテナを作り直します。設定はボリュームに残ります。
+
+```bash
+docker pull ghcr.io/mp0rta/mqvpn
+docker rm -f mqvpn
+# そのあと、上の docker run コマンドをもう一度実行します
+```
+
+サーバーとデータをすべて削除するには、次を実行します（作り直すと、すべてのクライアントに新しいリンクが必要です）。
+
+```bash
+docker rm -f mqvpn && docker volume rm mqvpn-data
+```
+
+IPv6: VPN の内側では、デフォルトで IPv4 に加えて IPv6 も使います。そのためスマートフォンの IPv6 通信も VPN を通ります。サーバーを通ってインターネットに出られるのは、Docker のネットワークが IPv6 に対応しているとき（compose ファイルの `enable_ipv6: true`）だけです。そうでない場合、アプリは IPv4 に切り替わります。カーネルで IPv6 が無効になっているホストでは、`--sysctl net.ipv6.conf.all.forwarding=1` を外してください（Docker はそこで設定できません）。サーバーは IPv4 のみで動きます。コンテナが `ip6tables` が動かないと報告した場合は、`Subnet6` の行がない自分の `server.conf` をボリュームに置くと、IPv4 のみで動かせます。
+
+同じ設定の Compose ファイルは [`packaging/docker/compose.yaml`](https://github.com/mp0rta/mqvpn/blob/main/packaging/docker/compose.yaml) にあります。
+
 ::: warning
 どちらのインストール方法でも、サーバーに証明書がない場合は自己署名証明書が生成されます。その証明書のままでも、リンクを使えば安全に接続できます。リンクにサーバーの公開鍵の指紋（「ピン」）が入っていて、クライアントが本物のサーバーかどうかを見分けられるからです。ドメイン名でサーバーを運用したい場合は、Let's Encrypt などの認証局の証明書に置き換えてください。どちらも正式な運用方法です。`--insecure` はサーバーの確認を一切行わないので、テスト専用です。クライアントの設定ファイルに `Insecure = true` が残っている場合は、ピンやリンクを使うときにその行を削除してください。deb はすでにある証明書をそのまま使います。
 `--cert` (設定ファイルでは `Cert` / `cert_file`) には fullchain (Let's Encrypt では `fullchain.pem`) を指定してください。クライアントは足りない中間証明書を取りに行きません。

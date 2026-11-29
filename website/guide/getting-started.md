@@ -63,6 +63,69 @@ curl -fsSL https://github.com/mp0rta/mqvpn/releases/latest/download/install.sh \
 
 The script also installs `mqvpn-server-info` and runs it at the end, so `sudo mqvpn-server-info` works the same way as on the deb. To uninstall, re-run the script with `--uninstall` (add `--purge` to also remove config files).
 
+#### Docker
+
+Available from release 0.21.0. Use the image if you want the server in a container: the firewall and forwarding settings of the host stay as they are.
+
+```bash
+docker run -d --name mqvpn --restart unless-stopped \
+  --cap-drop all --cap-add NET_ADMIN --cap-add NET_BIND_SERVICE \
+  --device /dev/net/tun \
+  --sysctl net.ipv4.ip_forward=1 --sysctl net.ipv6.conf.all.forwarding=1 \
+  -p 443:443/udp -v mqvpn-data:/etc/mqvpn \
+  ghcr.io/mp0rta/mqvpn
+```
+
+What the flags do:
+
+- `--cap-drop all --cap-add NET_ADMIN --cap-add NET_BIND_SERVICE` takes away all special rights of the container, then gives back two: setting up the VPN network and its routing, and listening on a port below 1024 such as 443.
+- `--device /dev/net/tun` gives the container the tunnel device that the VPN needs.
+- `--sysctl net.ipv4.ip_forward=1 --sysctl net.ipv6.conf.all.forwarding=1` sets two kernel settings inside the container, so that it passes VPN traffic on to the internet (IPv4 and IPv6).
+- `-p 443:443/udp` publishes the VPN port.
+- `-v mqvpn-data:/etc/mqvpn` keeps the config, certificate and keys in a Docker volume.
+- `--restart unless-stopped` starts the server again after a reboot.
+
+The first start creates the config, the certificate and the auth key in the volume. The container does not print the link or the auth key in `docker logs`. To show the connection link and the QR code:
+
+```bash
+docker exec -it mqvpn mqvpn-server-info
+```
+
+Each time it shows the link without an address given, `mqvpn-server-info` asks `ifconfig.me` (one request over HTTPS) for the public address of the server. Nothing is looked up when the container starts. To ask nothing, set `MQVPN_HOST` to your public address (see below).
+
+Settings are environment variables; add them with `-e NAME=VALUE`:
+
+| Variable | Meaning | Default |
+|----------|---------|---------|
+| `MQVPN_HOST` | Public address in the link, `ADDR` or `ADDR:PORT`. Set it to skip the lookup of the address. | none |
+| `MQVPN_PORT` | UDP port the server listens on | `443` |
+| `MQVPN_SUBNET` | IPv4 subnet for the clients | `10.0.0.0/24` |
+| `MQVPN_SUBNET6` | IPv6 subnet for the clients | generated |
+
+`MQVPN_PORT`, `MQVPN_SUBNET` and `MQVPN_SUBNET6` apply only when the config is first created. After that, the `server.conf` file in the volume is what counts; to change a value, edit that file and restart the container. A wrong value that stays in `server.conf` (for example a port that is not a number) still stops the container at every start. `MQVPN_HOST` is read each time the link is shown.
+
+Use the same port number inside and outside the container: `-e MQVPN_PORT=10020 -p 10020:10020/udp`. If you publish a different outside port, tell the link about it with `MQVPN_HOST=ADDR:PORT`.
+
+The volume holds the auth key and the server key. Keep it. If it is lost, the server makes new keys and every client needs a new link.
+
+To update, pull a newer tag and create the container again with the same `docker run` command. The volume keeps your settings.
+
+```bash
+docker pull ghcr.io/mp0rta/mqvpn
+docker rm -f mqvpn
+# then run the docker run command above again
+```
+
+To remove the server and all its data (every client then needs a new link if you set it up again):
+
+```bash
+docker rm -f mqvpn && docker volume rm mqvpn-data
+```
+
+IPv6: traffic inside the VPN is IPv6 as well as IPv4 by default, so a phone's IPv6 traffic also goes through the VPN. It reaches the internet through the server only when the Docker network has IPv6 (`enable_ipv6: true` in the compose file); otherwise apps fall back to IPv4. On a host whose kernel has IPv6 turned off, leave out `--sysctl net.ipv6.conf.all.forwarding=1` (Docker cannot set it there); the server then runs with IPv4 only. If the container reports that `ip6tables` does not work, put your own `server.conf` without a `Subnet6` line in the volume to run with IPv4 only.
+
+A Compose file with the same settings is at [`packaging/docker/compose.yaml`](https://github.com/mp0rta/mqvpn/blob/main/packaging/docker/compose.yaml).
+
 ::: warning
 Both install methods generate a self-signed certificate when the server has none. Connecting with the link is safe with that certificate, because the link carries the fingerprint of the server's public key (the "pin"), which lets the client recognise the real server. If you want to run the server under a domain name, replace the certificate with one from a certificate authority such as Let's Encrypt. Both are fully supported ways to run a server. `--insecure` skips the server check completely and is for testing only. If an existing client config still has `Insecure = true`, remove that line when you use a pin or a link. The deb keeps a certificate that is already in place.
 Point `--cert` (or `Cert` / `cert_file` in a config file) at the full chain file (for Let's Encrypt, `fullchain.pem`): clients do not fetch missing intermediates.
