@@ -665,6 +665,48 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun `a failed save puts an unparsable address edit back`() = runTest(testDispatcher) {
+        advanceUntilIdle()
+        viewModel.editAddress("not a host!!")
+        advanceUntilIdle()
+        coEvery { mockRepository.save(any()) } throws IOException("SENTINEL")
+        offerOk()
+
+        viewModel.confirmLink()
+        advanceUntilIdle()
+
+        assertEquals("not a host!!", viewModel.addressText.value)
+        assertTrue(viewModel.addressTextInvalid.value)
+    }
+
+    @Test
+    fun `an edit waiting to be saved is still saved after a failed link save`() = runTest(testDispatcher) {
+        val firstSave = CompletableDeferred<Unit>()
+        val saved = mutableListOf<DemoSettings>()
+        var calls = 0
+        coEvery { mockRepository.save(any()) } coAnswers {
+            val d = firstArg<DemoSettings>()
+            calls += 1
+            if (calls == 1) firstSave.await()
+            if (d.serverPin.isNotEmpty()) throw IOException("SENTINEL")
+            saved += d
+        }
+        advanceUntilIdle()
+        viewModel.update { it.copy(killSwitch = true) }
+        advanceUntilIdle()
+        viewModel.update { it.copy(authKey = "typed") }
+        offerOk()
+        viewModel.confirmLink()
+        advanceUntilIdle()
+        firstSave.complete(Unit)
+        advanceUntilIdle()
+
+        val typed = testSettings.copy(killSwitch = true, authKey = "typed")
+        assertEquals(typed, viewModel.draft.value)
+        assertEquals(typed, saved.last())
+    }
+
+    @Test
     fun `a link offered before the settings load is kept until they do`() = runTest(testDispatcher) {
         val emitter = MutableSharedFlow<DemoSettings>()
         val repo = mockk<SettingsRepository>(relaxed = true).also {
