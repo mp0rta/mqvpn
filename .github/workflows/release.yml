@@ -918,7 +918,6 @@ jobs:
         with:
           name: image-${{ matrix.arch }}
           path: image-${{ matrix.arch }}.tar
-          retention-days: 7
 
   publish-image:
     # Pushes the images build-image tested (docker load, no rebuild) and

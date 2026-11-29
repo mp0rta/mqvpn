@@ -7,8 +7,9 @@
 #   IMAGE  a built image, for example mqvpn:test
 #   CASE   case names to run; all cases when none is given
 #
-# Needs only a working `docker` (no root). Nothing here reaches the internet:
-# the server is told its public address with MQVPN_HOST.
+# Needs a working `docker` (no root), jq, timeout and GNU tar. Only the topology
+# cases touch the internet (apt-get installs ping into a helper image); the server
+# is told its public address with MQVPN_HOST.
 # Every container and volume is named mqvpn-it-<pid>-... and removed by the
 # EXIT trap, which is installed before the first resource is created.
 
@@ -195,7 +196,7 @@ case_image_contents() {
 }
 
 case_first_run_files() {
-    local vol n out f
+    local vol n out f sub6 pre6 addr6
     vol=$(new_vol)
     n=$(nm srv)
     run_srv "$n" "$vol"
@@ -206,6 +207,13 @@ case_first_run_files() {
     done
     out=$(docker exec "$n" cat /etc/mqvpn/server.conf)
     if ! grep -qE '^Subnet6 = fd' <<< "$out"; then fail "no 'Subnet6 = fd' line in: $out"; fi
+    # default bridge: the Docker network has no IPv6, the tunnel still gets its own
+    sub6=$(awk -F' = ' '$1 == "Subnet6" { print $2; exit }' <<< "$out")
+    pre6=${sub6%%::*}:
+    addr6=$(docker exec "$n" ip -6 -o addr show dev mqvpn0 scope global)
+    if ! grep -qF "inet6 $pre6" <<< "$addr6"; then
+        fail "mqvpn0 has no global IPv6 address starting with $pre6 (Subnet6 $sub6); got: $addr6"
+    fi
 }
 
 case_no_secret_in_output() {
@@ -346,6 +354,21 @@ case_no_tun() {
     expect_exit "$n" 1 "--device /dev/net/tun"
 }
 
+case_no_net_admin() {
+    local vol n rc
+    RUNFLAGS=(--cap-drop all --cap-add NET_BIND_SERVICE
+        --device /dev/net/tun
+        --sysctl net.ipv4.ip_forward=1 --sysctl net.ipv6.conf.all.forwarding=1)
+    vol=$(new_vol)
+    n=$(nm srv)
+    run_srv "$n" "$vol"
+    expect_exit "$n" 1 "--cap-add NET_ADMIN"
+    in_vol "$vol" test -e /etc/mqvpn/server.conf
+    rc=$?
+    if [ "$rc" = 0 ]; then fail "server.conf was created"; fi
+    assert_eq "exit code of test -e (1 = file absent, else the helper failed)" "$rc" 1
+}
+
 case_passthrough() {
     local out rc
     out=$(docker run --rm "$IMAGE" mqvpn --genkey) || fail "mqvpn --genkey exited non-zero"
@@ -356,6 +379,8 @@ case_passthrough() {
     assert_eq "exit code of sh -c 'exit 7'" "$rc" 7
 }
 
+# A restart gives the container a fresh network setup, so the rules are built once;
+# the NAT script is not idempotent: a runtime that kept the old rules would double the counts.
 case_restart_rules() {
     local n vol mark before after
     vol=$(new_vol)
@@ -550,13 +575,14 @@ case_accept_local_icmp() {
     sip=$(docker inspect --format "{{(index .NetworkSettings.Networks \"$T_NSRV\").IPAddress}}" "$T_SRV")
     docker exec "$T_OUT" ip route replace "${a4%.*}.0/24" via "$sip" || fail "cannot add the route to $sip"
     out=$(docker exec "$T_OUT" ping -c 3 -W 2 "$un" 2>&1)
+    docker exec "$T_OUT" ip route del "${a4%.*}.0/24" || fail "cannot remove the route to ${a4%.*}.0/24"
     assert_has "ping to unused tunnel address $un" "$out" "Destination Host Unreachable"
 }
 
 ALL_CASES=(no_secret_in_layers image_contents first_run_files no_secret_in_output
     fwd4_off fwd6_off_first_run fwd6_off_explicit fwd6_existing_conf ip6tables_broken
     ipv4_only_own_conf bad_env_keeps_conf env_does_not_rewrite partial_pair_untouched
-    no_tun passthrough restart_rules link_published_port tunnel_v4_v6 nat_to_outside
+    no_tun no_net_admin passthrough restart_rules link_published_port tunnel_v4_v6 nat_to_outside
     restart_reconnects recreate_same_link accept_local_icmp stop_clean compose_up)
 
 main() {

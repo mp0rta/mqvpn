@@ -21,6 +21,8 @@ fi
 [ "$(cat /proc/sys/net/ipv4/ip_forward)" = 1 ] ||
     die "IPv4 forwarding is off in this container. Add: --sysctl net.ipv4.ip_forward=1"
 
+iptables -L FORWARD >/dev/null 2>&1 || die "iptables does not work in this container. Add: --cap-add NET_ADMIN"
+
 # A first run that will generate Subnet6 needs working IPv6 first.
 if [ ! -e /etc/mqvpn/server.conf ] && [ -z "${MQVPN_SUBNET6:-}" ] && [ -d /proc/sys/net/ipv6 ]; then
     [ "$(cat /proc/sys/net/ipv6/conf/all/forwarding)" = 1 ] || die "$IPV6_MSG"
