@@ -16,6 +16,7 @@
 #include "mqvpn_bind_posix.h"
 #include "tun.h"
 #include "dns.h"
+#include "stop_signals.h"
 
 #include <arpa/inet.h>
 #include <net/if.h>
@@ -62,8 +63,7 @@ struct platform_ctx {
     struct event_base *eb;
     struct event *ev_tick;
     struct event *ev_tun;
-    struct event *ev_sigint;
-    struct event *ev_sigterm;
+    mqvpn_stop_signals_t stop_signals;
     struct event *ev_status;  /* periodic status log timer */
     struct event *ev_recover; /* periodic dropped-path re-add timer (3s) */
 
