@@ -23,7 +23,7 @@ typedef struct {
     char tun_name[16];       /* TUN interface name for resolvectl */
     const char *resolv_path; /* default: /etc/resolv.conf */
     const char *backup_path; /* default: /etc/resolv.conf.mqvpn.bak */
-    const char *lock_path;   /* default: /run/mqvpn-dns.lock */
+    const char *lock_path;   /* macOS: /var/run/mqvpn-dns.lock. Linux locks backup_path */
 } mqvpn_dns_t;
 
 /* Initialize with defaults */
@@ -38,10 +38,11 @@ int mqvpn_dns_apply(mqvpn_dns_t *dns);
 /* Restore original resolv.conf from backup. */
 void mqvpn_dns_restore(mqvpn_dns_t *dns);
 
-/* Check if a stale backup exists (e.g. from crash). */
+/* Whether a backup file exists. On its own this does not mean a crash. */
 int mqvpn_dns_has_stale_backup(const mqvpn_dns_t *dns);
 
-/* Restore from stale backup (startup recovery). */
+/* Startup recovery: undo the override an earlier run died with. A no-op
+ * unless that is what is on disk and no running instance owns it. */
 void mqvpn_dns_restore_stale(mqvpn_dns_t *dns);
 
 /* Darwin backup-file line helpers (darwin/dns.c; non-static for unit tests).
