@@ -3061,6 +3061,9 @@ TEST(remove_last_user_keeps_auth_required)
     fx_cli_t *cl[] = {&stranger, &v};
     fx_pump(&lb, cl, 2, done_ready, &stranger, 1500);
     ASSERT_EQ(stranger.ready, 0);
+    /* The removed user's connection closes asynchronously: wait for it. */
+    ev_want_t gone = {'D', 1};
+    fx_pump(&lb, cl, 2, done_ev, &gone, 10000);
     ASSERT_EQ(mqvpn_server_get_n_clients(lb.svr), 0);
 
     ASSERT_EQ(mqvpn_server_add_user(lb.svr, "carol", "kc"), MQVPN_OK);
