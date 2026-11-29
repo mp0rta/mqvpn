@@ -145,9 +145,12 @@ gen_subnet6() {
 # Skip Subnet6 when the kernel has IPv6 disabled (ipv6.disable=1) or
 # ip6tables does not work: mqvpn-server-nat.sh runs sysctl and ip6tables
 # under set -e and would fail ExecStartPre.
+# The forwarding file may be read-only when it already holds 1 (a container's
+# /proc/sys is read-only): the NAT script skips the write in that case.
 probe_ipv6() {
+    local fwd=/proc/sys/net/ipv6/conf/all/forwarding
     [ -d /proc/sys/net/ipv6 ] || return 1
-    [ -w /proc/sys/net/ipv6/conf/all/forwarding ] || return 1
+    [ -w "$fwd" ] || [ "$(cat "$fwd" 2>/dev/null)" = 1 ] || return 1
     ip6tables -L FORWARD >/dev/null 2>&1 || return 1
     return 0
 }
