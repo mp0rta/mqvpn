@@ -849,8 +849,12 @@ mqvpn [--config PATH] --mode client|server [options]
 - [x] Per-client token auth
 - [x] resolvectl DNS support (with resolv.conf fallback)
 - [x] v0.4.0 — Experimental backup_fec scheduler, Windows client, server control API support
-- [ ] netlink API for routing (replace fork+exec of `ip` command)
-- [ ] Performance: GSO/GRO, sendmmsg, native Android I/O
+- [x] Performance: GSO/GRO, sendmmsg, TUN offload, native Android I/O
+- [ ] Site router use (the client as the gateway for a whole LAN): fixes from a production deployment ([#434](https://github.com/mp0rta/mqvpn/issues/434)), LAN prefixes routed behind a client without NAT ([#327](https://github.com/mp0rta/mqvpn/issues/327)), OpenWrt ([#161](https://github.com/mp0rta/mqvpn/issues/161))
+- [ ] Connectivity: HTTP/2 over TCP fallback where UDP is blocked ([#374](https://github.com/mp0rta/mqvpn/issues/374)), hole punching for a server behind NAT ([#516](https://github.com/mp0rta/mqvpn/issues/516))
+- [ ] Real-time traffic (SRT/RTP/WebRTC/gaming): a scheduler for jitter-sensitive streams ([#73](https://github.com/mp0rta/mqvpn/issues/73)), dropping duplicate packets at the tunnel ([#519](https://github.com/mp0rta/mqvpn/issues/519)), link-layer and L4S ECN hints ([#535](https://github.com/mp0rta/mqvpn/issues/535))
+- [ ] Library: packet-callback send mode, for transports that are not a socket ([#218](https://github.com/mp0rta/mqvpn/issues/218))
+- [ ] Evaluations: reorder buffer with TCP ([#481](https://github.com/mp0rta/mqvpn/issues/481)), SRT/RTMP ([#270](https://github.com/mp0rta/mqvpn/issues/270)), no congestion control on a single path ([#99](https://github.com/mp0rta/mqvpn/issues/99))
 - [ ] Interop testing (masque-go, QUICHE)
 
 ## Protocol Standards
