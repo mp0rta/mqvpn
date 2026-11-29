@@ -190,22 +190,28 @@ class MqvpnTunnel internal constructor(
             return rc
         }
 
-        /** [reactorHandle]: the executor's NativeReactorWaiter.reactorHandle. */
-        internal fun create(config: MqvpnConfig, callbacks: TunnelCallbacks, reactorHandle: Long): MqvpnTunnel {
+        /** Validates [config] and returns a filled native config handle the caller owns (configFree). Throws IllegalArgumentException. */
+        internal fun buildNativeConfig(config: MqvpnConfig): Long {
             // Also guards startTunnel callers that bypass MqvpnManager.connect() (restored-config
             // path); note the service executor only logs a throw here.
             config.hostIdentifierError()?.let { throw IllegalArgumentException(it) }
-            require(reactorHandle != 0L) { "reactor handle required" }
             // the native setter refuses anything else, and a tunnel with the
             // default size instead would not be what was asked for
             require(config.pathMtu == 0 || config.pathMtu in 1280..9000) {
                 "pathMtu must be 0 or 1280-9000, not ${config.pathMtu}"
+            }
+            require(config.serverPin.isNullOrEmpty() || !config.insecure) {
+                "serverPin cannot be combined with insecure"
             }
             val cfg = NativeBridge.configNew()
             NativeBridge.configSetServer(cfg, config.serverAddress, config.serverPort)
             config.tlsServerName?.let { NativeBridge.configSetTlsServerName(cfg, it) }
             NativeBridge.configSetAuthKey(cfg, config.authKey)
             NativeBridge.configSetInsecure(cfg, config.insecure)
+            if (!config.serverPin.isNullOrEmpty() && NativeBridge.configSetServerPin(cfg, config.serverPin) != 0) {
+                NativeBridge.configFree(cfg)
+                throw IllegalArgumentException("serverPin is not a valid pin")
+            }
             NativeBridge.configSetScheduler(cfg, config.scheduler.native)
             NativeBridge.configSetRequestServerScheduler(cfg, config.requestServerScheduler)
             NativeBridge.configSetCc(cfg, config.cc.native)
@@ -218,15 +224,21 @@ class MqvpnTunnel internal constructor(
             NativeBridge.configSetHybridEnabled(cfg, config.hybridEnabled)
             NativeBridge.configSetHybridTcpMode(cfg, config.hybridTcpMode.native)
             NativeBridge.configSetAndroidClock(cfg)
-            val plan = planReorder(config)
-            applyReorder(cfg, plan)
+            applyReorder(cfg, planReorder(config))
             applyRedundant(cfg, config)
+            return cfg
+        }
+
+        /** [reactorHandle]: the executor's NativeReactorWaiter.reactorHandle. */
+        internal fun create(config: MqvpnConfig, callbacks: TunnelCallbacks, reactorHandle: Long): MqvpnTunnel {
+            require(reactorHandle != 0L) { "reactor handle required" }
+            val cfg = buildNativeConfig(config)
             val handle = NativeBridge.clientNew(cfg, callbacks)
             if (handle == 0L) {
                 NativeBridge.configFree(cfg) // the config is ours until a client owns a copy
                 throw IllegalStateException("mqvpn_client_new failed")
             }
-            return MqvpnTunnel(handle, cfg, reactorHandle, plan.enabled)
+            return MqvpnTunnel(handle, cfg, reactorHandle, config.reorderEnabled)
         }
     }
 }

@@ -691,6 +691,20 @@ JNI_FN(configSetAuthKey)(JNIEnv *env, jobject thiz, jlong cfg, jstring key)
     return rc;
 }
 
+/* configSetServerPin(cfg, pin) → int */
+JNIEXPORT jint JNICALL
+JNI_FN(configSetServerPin)(JNIEnv *env, jobject thiz, jlong cfg, jstring pin)
+{
+    (void)thiz;
+    if (!cfg || !pin) return MQVPN_ERR_INVALID_ARG;
+    const char *p = (*env)->GetStringUTFChars(env, pin, NULL);
+    if (!p) return MQVPN_ERR_INVALID_ARG;
+
+    int rc = mqvpn_config_set_server_pin((mqvpn_config_t *)(intptr_t)cfg, p);
+    (*env)->ReleaseStringUTFChars(env, pin, p);
+    return rc;
+}
+
 /* configSetInsecure(cfg, insecure) → int */
 JNIEXPORT jint JNICALL
 JNI_FN(configSetInsecure)(JNIEnv *env, jobject thiz, jlong cfg, jboolean insecure)
@@ -1389,6 +1403,61 @@ JNI_FN(getPaths)(JNIEnv *env, jobject thiz, jlong client)
 }
 
 /*
+ * linkParse(link) → Array<Any>?: [host(String), port(Integer), authKey(byte[]),
+ * pin(String, "" = none)]. NULL without a pending exception = not a valid link;
+ * NULL with one = allocation failure. The key leaves as raw bytes (the parser
+ * accepts bytes >= 0x80), never as a String. The link struct holds the key and
+ * is wiped on every exit.
+ */
+JNIEXPORT jobjectArray JNICALL
+JNI_FN(linkParse)(JNIEnv *env, jobject thiz, jstring link)
+{
+    (void)thiz;
+    if (!link) return NULL;
+    const char *s = (*env)->GetStringUTFChars(env, link, NULL);
+    if (!s) return NULL;
+
+    mqvpn_link_t l;
+    memset(&l, 0, sizeof(l));
+    l.struct_size = sizeof(l);
+    int rc = mqvpn_link_parse(s, &l);
+    (*env)->ReleaseStringUTFChars(env, link, s);
+
+    jobjectArray out = NULL;
+    if (rc != MQVPN_OK) goto done;
+
+    jclass objClass = (*env)->FindClass(env, "java/lang/Object");
+    if (!objClass) goto done;
+    jclass intCls = (*env)->FindClass(env, "java/lang/Integer");
+    if (!intCls) goto done;
+    jmethodID intOf =
+        (*env)->GetStaticMethodID(env, intCls, "valueOf", "(I)Ljava/lang/Integer;");
+    if (!intOf) goto done;
+
+    jobjectArray arr = (*env)->NewObjectArray(env, 4, objClass, NULL);
+    if (!arr) goto done;
+
+    jobject v = (*env)->NewStringUTF(env, l.host);
+    if (jni_store_element(env, arr, 0, v) < 0) goto done;
+    v = (*env)->CallStaticObjectMethod(env, intCls, intOf, (jint)l.port);
+    if (jni_store_element(env, arr, 1, v) < 0) goto done;
+
+    size_t klen = strlen(l.auth_key);
+    jbyteArray kb = (*env)->NewByteArray(env, (jsize)klen);
+    if (!kb) goto done;
+    (*env)->SetByteArrayRegion(env, kb, 0, (jsize)klen, (const jbyte *)l.auth_key);
+    if (jni_store_element(env, arr, 2, kb) < 0) goto done;
+
+    v = (*env)->NewStringUTF(env, l.pin);
+    if (jni_store_element(env, arr, 3, v) < 0) goto done;
+    out = arr;
+
+done:
+    memset(&l, 0, sizeof(l));
+    return out;
+}
+
+/*
  * getInterest(client) → IntArray: [nextTimerMs, tunReadable, isIdle]
  */
 JNIEXPORT jintArray JNICALL
@@ -1614,5 +1683,20 @@ JNI_TEST_FN(nativeFireUpcallsForTest)(JNIEnv *env, jobject thiz, jlong client)
     jni_reconnect_scheduled(9, ctx);
     jni_tunnel_closed(MQVPN_ERR_AUTH, ctx);
     return JNI_TRUE;
+}
+
+/* nativeConfigServerPin(cfg): the 32 pin bytes held by the config handle, or
+ * NULL when none is set. */
+JNIEXPORT jbyteArray JNICALL
+JNI_TEST_FN(nativeConfigServerPin)(JNIEnv *env, jobject thiz, jlong cfg)
+{
+    (void)thiz;
+    const mqvpn_config_t *c = (const mqvpn_config_t *)(intptr_t)cfg;
+    if (!c || !c->has_server_pin) return NULL;
+    jbyteArray out = (*env)->NewByteArray(env, (jsize)sizeof(c->server_pin));
+    if (!out) return NULL;
+    (*env)->SetByteArrayRegion(env, out, 0, (jsize)sizeof(c->server_pin),
+                               (const jbyte *)c->server_pin);
+    return out;
 }
 #endif /* MQVPN_JNI_TEST_SEAMS */

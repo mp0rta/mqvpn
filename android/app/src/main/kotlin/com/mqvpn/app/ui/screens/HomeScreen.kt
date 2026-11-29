@@ -97,19 +97,22 @@ fun HomeScreen(
     // address box also blocks: the draft then holds a server the user already typed over.
     val addrInvalid by settingsVm.addressTextInvalid.collectAsStateWithLifecycle()
     val connectNow = {
+        // The job can be cancelled (tab change, rotation) before or after it starts: release the gate from
+        // the job itself unless connect() took it over.
+        var handed = false
         scope.launch {
             settingsVm.flush()
             if (!settingsVm.addressTextInvalid.value) {
-                settingsVm.draft.value?.takeIf { it.isValid() }?.let(vm::connect)
+                settingsVm.draft.value?.takeIf { it.isValid() }?.let { handed = true; vm.connect(it) }
             }
-        }
+        }.invokeOnCompletion { if (!handed) vm.abortConnect() }
         Unit
     }
 
     val vpnPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) connectNow()
+        if (result.resultCode == Activity.RESULT_OK) connectNow() else vm.abortConnect()
     }
 
     val startConnectFlow = {
@@ -122,7 +125,10 @@ fun HomeScreen(
     // (the tunnel must work without it).
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
-    ) { _ -> startConnectFlow() }
+    ) { _ ->
+        // singleTask: an incoming link closes the permission dialog; don't connect under the link prompt.
+        if (settingsVm.linkPrompt.value != null) vm.abortConnect() else startConnectFlow()
+    }
 
     val isOn = state is MqvpnState.Connected
     val isConnecting = state is MqvpnState.Connecting || pending
@@ -147,6 +153,7 @@ fun HomeScreen(
                         when (state) {
                             is MqvpnState.Connected, is MqvpnState.Reconnecting -> vm.disconnect()
                             is MqvpnState.Disconnected, is MqvpnState.Error -> {
+                                vm.beginConnect()
                                 val needsNotificationPermission =
                                     Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                                         ContextCompat.checkSelfPermission(
