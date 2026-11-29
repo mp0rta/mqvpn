@@ -227,6 +227,8 @@ class SettingsViewModel @Inject constructor(
             return
         }
         val before = draft
+        val beforeAddressText = addressText.value
+        val beforeUnsaved = requestedGen != landedGen.value
         if (!update { next }) {
             _linkPrompt.value = shown.copy(error = "Disconnect first")
             return
@@ -240,9 +242,12 @@ class SettingsViewModel @Inject constructor(
                 pendingLink = null
                 _linkPrompt.value = null
             } else {
-                // Put the pre-apply draft back without queuing a save: a failed save changes nothing.
+                // Put the pre-apply state back: a failed save changes nothing.
                 _draft.value = before
                 _fieldErrors.value = before.fieldErrors()
+                savedState[ADDRESS_TEXT_KEY] = beforeAddressText
+                // An earlier edit still waiting to be saved was replaced in the queue by this attempt: save it again.
+                if (beforeUnsaved && before.isValid()) queue.trySend(++requestedGen to before)
                 // Fixed text: saveError interpolates an exception message.
                 _linkPrompt.value = shown.copy(busy = false, error = "Couldn't save the server. Try again.")
             }
