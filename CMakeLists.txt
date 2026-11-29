@@ -1429,6 +1429,9 @@ if(BUILD_TESTING)
     add_test(NAME test_nat_config
         COMMAND bash ${CMAKE_SOURCE_DIR}/tests/test_nat_config.sh
             $<TARGET_FILE:mqvpn-nat-config> ${CMAKE_SOURCE_DIR}/scripts/mqvpn-server-nat.sh)
+    add_test(NAME test_server_info
+        COMMAND bash ${CMAKE_SOURCE_DIR}/tests/test_server_info.sh
+            ${CMAKE_SOURCE_DIR}/scripts/mqvpn-server-info.sh)
 
     # Exit-at-CLOSED shell test (runs the built mqvpn binary). Needs no root,
     # no server and no TUN — the client reaches CLOSED on a handshake that is

@@ -8,8 +8,9 @@
 # Usage:
 #   sudo mqvpn-server-info [--host ADDR[:PORT]] [--user NAME]
 #
-# --host sets the public address in the link. Without it the address is looked
-# up once, only when the server's own address is not public.
+# --host sets the public address in the link; without it MQVPN_HOST is used.
+# With neither, the address is looked up once (https://ifconfig.me), only when
+# the server's own address is not public.
 # --user puts that user's key in the link instead of the global auth key.
 
 set -euo pipefail
@@ -18,7 +19,7 @@ CONF=/etc/mqvpn/server.conf
 
 err() { echo "mqvpn-server-info: $*" >&2; exit 1; }
 
-usage() { echo "usage: mqvpn-server-info [--host ADDR[:PORT]] [--user NAME]" >&2; exit 2; }
+usage() { echo "usage: mqvpn-server-info [--host ADDR[:PORT]] [--user NAME]  (MQVPN_HOST sets the default host)" >&2; exit 2; }
 
 HOST=""
 LINK_ARGS=()
@@ -31,6 +32,11 @@ while [ $# -gt 0 ]; do
         *)        usage ;;
     esac
 done
+
+HOST=${HOST:-${MQVPN_HOST:-}}
+
+# Without systemd (a container) there is no service status and no sudo.
+if command -v systemctl >/dev/null 2>&1; then HAVE_SYSTEMD=1 SUDO='sudo '; else HAVE_SYSTEMD=0 SUDO=''; fi
 
 [ "$(id -u)" -eq 0 ] || err "run as root (use sudo): $CONF is readable only by root"
 [ -f "$CONF" ] || err "$CONF not found. Run: sudo dpkg-reconfigure mqvpn-server"
@@ -48,19 +54,22 @@ SUBNET6=$(conf_value Interface Subnet6)
 PORT=${PORT:-443}
 SUBNET=${SUBNET:-10.0.0.0/24}
 
-STATUS=$(systemctl is-active mqvpn-server 2>/dev/null) || true
-
 echo ""
-echo "  mqvpn-server: ${STATUS:-unknown}"
-echo ""
+if [ "$HAVE_SYSTEMD" -eq 1 ]; then
+    STATUS=$(systemctl is-active mqvpn-server 2>/dev/null) || true
+    echo "  mqvpn-server: ${STATUS:-unknown}"
+    echo ""
+fi
 echo "  Config:    $CONF"
 echo "  Auth key:  $AUTH_KEY"
 echo "  Port:      ${PORT}/udp"
 echo "  Subnet:    $SUBNET"
 if [ -n "$SUBNET6" ]; then echo "  Subnet6:   $SUBNET6"; fi
 echo ""
-echo "  Show this again: sudo mqvpn-server-info"
-echo ""
+if [ "$HAVE_SYSTEMD" -eq 1 ]; then
+    echo "  Show this again: sudo mqvpn-server-info"
+    echo ""
+fi
 
 # --- Connection link and QR code ---
 # mqvpn must inherit stdout: captured output is no terminal and draws no QR.
@@ -84,7 +93,7 @@ lookup_host() {
     local fam=-4 re='^[0-9]{1,3}(\.[0-9]{1,3}){3}$' ip=""
     if [[ "$LISTEN" == *"["* ]]; then fam=-6; re='^[0-9A-Fa-f:]+$'; fi
     command -v curl >/dev/null 2>&1 || return 0
-    ip=$(curl -fsS "$fam" --max-time 5 ifconfig.me 2>/dev/null) || return 0
+    ip=$(curl -fsS "$fam" --max-time 5 https://ifconfig.me 2>/dev/null) || return 0
     [[ "$ip" =~ $re ]] || return 0
     if [ "$fam" = -6 ]; then
         [[ "$ip" == *:* ]] || return 0
@@ -112,13 +121,13 @@ if [ "$link_rc" -ne 0 ]; then
         cat "$tmp_err" >&2
     fi
     if [ -z "$AUTH_KEY" ] && [ ${#LINK_ARGS[@]} -eq 0 ]; then
-        echo "  Connection link: not shown. There is no shared auth key; run: sudo mqvpn-server-info --user NAME"
+        echo "  Connection link: not shown. There is no shared auth key; run: ${SUDO}mqvpn-server-info --user NAME"
     elif [ ${#LINK_ARGS[@]} -gt 0 ]; then
         # the name is not echoed back: NAME:KEY typed by mistake would show the key
         echo "  Connection link: not shown. Check the name given to --user against the User lines in"
-        echo "  $CONF, then run: sudo mqvpn-server-info --user NAME --host <public address>"
+        echo "  $CONF, then run: ${SUDO}mqvpn-server-info --user NAME --host <public address>"
     else
-        echo "  Connection link: not shown. Run: sudo mqvpn-server-info --host <public address>"
+        echo "  Connection link: not shown. Run: ${SUDO}mqvpn-server-info --host <public address>"
     fi
     echo ""
 fi
