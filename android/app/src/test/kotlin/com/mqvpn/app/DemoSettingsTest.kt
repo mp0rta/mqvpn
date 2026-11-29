@@ -9,8 +9,10 @@ import com.mqvpn.app.data.SplitChoice
 import com.mqvpn.app.data.applySplitChoice
 import com.mqvpn.app.data.roleOf
 import com.mqvpn.app.data.splitChoice
+import com.mqvpn.app.data.withLink
 import com.mqvpn.app.data.withRole
 import com.mqvpn.sdk.core.model.MqvpnConfig
+import com.mqvpn.sdk.core.model.MqvpnLink
 import com.mqvpn.sdk.network.PathType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -25,6 +27,52 @@ import org.junit.Test
  * validation predicates.
  */
 class DemoSettingsTest {
+
+    private companion object {
+        const val PIN = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    }
+
+    private val link = MqvpnLink("203.0.113.5", 8443, "a/b=", PIN)
+
+    @Test
+    fun `withLink replaces the server and nothing else`() {
+        val before = DemoSettings(
+            serverAddress = "old.example.com", serverPort = 443, tlsServerName = "cert.example.com",
+            authKey = "oldkey", insecure = true, killSwitch = true, reorderEnabled = true,
+            reorderPorts = "443,8443", pathCellular = false,
+        )
+        val after = before.withLink(link)
+        assertEquals(
+            before.copy(
+                serverAddress = "203.0.113.5", serverPort = 8443, tlsServerName = "",
+                authKey = "a/b=", insecure = false, serverPin = PIN,
+            ),
+            after,
+        )
+    }
+
+    @Test
+    fun `a link without a pin clears the stored pin`() {
+        assertEquals("", DemoSettings(serverPin = PIN).withLink(link.copy(pin = "")).serverPin)
+    }
+
+    @Test
+    fun `toMqvpnConfig carries the pin and maps empty to null`() {
+        val s = DemoSettings(serverAddress = "h", authKey = "k")
+        assertEquals(PIN, s.copy(serverPin = PIN).toMqvpnConfig().serverPin)
+        assertNull(s.toMqvpnConfig().serverPin)
+    }
+
+    @Test
+    fun `the pin survives the config's JSON round trip and an unrelated edit`() {
+        val s = DemoSettings().withLink(link).copy(killSwitch = true)
+        assertEquals(PIN, MqvpnConfig.fromJson(s.toMqvpnConfig().toJson()).serverPin)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun `toMqvpnConfig refuses a pin with insecure`() {
+        DemoSettings(serverAddress = "h", authKey = "k", serverPin = PIN, insecure = true).toMqvpnConfig()
+    }
 
     // -- defaults -----------------------------------------------------------
 

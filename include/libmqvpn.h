@@ -1239,6 +1239,10 @@ MQVPN_API int mqvpn_server_add_user(mqvpn_server_t *server, const char *username
 MQVPN_API int mqvpn_server_add_user_ip(mqvpn_server_t *server, const char *username,
                                        const char *key, const char *ip);
 
+/* Remove a user and close its sessions. A server that has held a credential
+ * (a global key or a user) keeps requiring one: after the last user of a
+ * server without a global key is removed, every client is refused until a
+ * user is added again. */
 MQVPN_API int mqvpn_server_remove_user(mqvpn_server_t *server, const char *username);
 
 /* Fill names[0..max-1] with current user names. Returns the count. */

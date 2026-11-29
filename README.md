@@ -232,6 +232,8 @@ A `SHA256SUMS` file is also attached to each release.
 
 ## Quick Start
 
+> **The connection link comes with v0.21.0, which is not released yet.** On v0.20.0, the latest release, `mqvpn-server-info` prints only the auth key, and the client has no `--connect`. Follow the [v0.20.0 Quick Start](https://github.com/mp0rta/mqvpn/blob/v0.20.0/README.md#quick-start) instead.
+
 After installing the server and client (see [Installation](#installation)), show the connection link on the server:
 
 ```bash
@@ -253,7 +255,7 @@ sudo mqvpn --connect 'mqvpn://203.0.113.5:443?key=YOUR_KEY&pin=YOUR_PIN' \
     --dns 1.1.1.1 --dns 8.8.8.8
 ```
 
-> **The link and QR code contain the auth key.** Treat them like a password. The Android and iOS apps do not read the QR code yet; any QR reader shows the `mqvpn://…` text. On a server with a private address (as on AWS or GCP), `mqvpn-server-info` asks `ifconfig.me` once for the public address; use `--host ADDR[:PORT]` to give it yourself and ask nothing. Without the link, use `--server`, `--auth-key` and `--pin`; see the [getting started guide](website/guide/getting-started.md).
+> **The link and QR code contain the auth key.** Treat them like a password. The Android app takes the link: scan the QR code with the phone's camera or a QR reader and open the `mqvpn://` link, or copy the link and tap **Paste connection link** (on the setup screen or in Settings › Server). The app asks before it changes the server. If your camera app does not open the link, copy the text and paste it. The iOS app does not take the link yet. On a server with a private address (as on AWS or GCP), `mqvpn-server-info` asks `ifconfig.me` once for the public address; use `--host ADDR[:PORT]` to give it yourself and ask nothing. Without the link, use `--server`, `--auth-key` and `--pin`; see the [getting started guide](website/guide/getting-started.md).
 
 > **Notes:**
 > - On Linux, without `--path`, the client uses the default interface (single path); multipath requires two or more `--path` flags. On Windows, `--path` is always required (one or more); see `docs/windows_build.md`.
@@ -847,9 +849,16 @@ mqvpn [--config PATH] --mode client|server [options]
 - [x] Per-client token auth
 - [x] resolvectl DNS support (with resolv.conf fallback)
 - [x] v0.4.0 — Experimental backup_fec scheduler, Windows client, server control API support
-- [ ] netlink API for routing (replace fork+exec of `ip` command)
-- [ ] Performance: GSO/GRO, sendmmsg, native Android I/O
-- [ ] Interop testing (masque-go, QUICHE)
+- [x] Performance: GSO/GRO, sendmmsg, TUN offload
+- [ ] Android: read the TUN in native code, as the UDP sockets already are
+- [ ] Site router use (the client as the gateway for a whole LAN): fixes from a production deployment ([#434](https://github.com/mp0rta/mqvpn/issues/434)), LAN prefixes routed behind a client without NAT ([#327](https://github.com/mp0rta/mqvpn/issues/327))
+- [ ] Dropping duplicate packets at the tunnel ([#519](https://github.com/mp0rta/mqvpn/issues/519))
+- [ ] Hole punching for a server behind NAT ([#516](https://github.com/mp0rta/mqvpn/issues/516))
+- [ ] HTTP/2 over TCP fallback where UDP is blocked ([#374](https://github.com/mp0rta/mqvpn/issues/374))
+- [ ] Link-layer and L4S ECN hints to cut latency spikes ([#535](https://github.com/mp0rta/mqvpn/issues/535))
+- [ ] Evaluation: reorder buffer with TCP ([#481](https://github.com/mp0rta/mqvpn/issues/481))
+- [ ] Evaluation: no congestion control on a single path ([#99](https://github.com/mp0rta/mqvpn/issues/99))
+- [ ] Interop testing: mqvpn against other CONNECT-IP implementations (masque-go, Google QUICHE), and multipath against picoquic and noq
 
 ## Protocol Standards
 mqvpn is designed to comply with the following RFCs as much as possible.

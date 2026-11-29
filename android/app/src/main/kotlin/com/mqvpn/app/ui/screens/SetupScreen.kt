@@ -50,6 +50,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mqvpn.app.data.DemoSettings
 import com.mqvpn.app.data.ServerAddressField
 import com.mqvpn.app.ui.MqvpnViewModel
+import com.mqvpn.app.ui.PasteLinkButton
 import com.mqvpn.app.ui.SettingsViewModel
 import com.mqvpn.app.ui.components.UseOffSegmented
 import com.mqvpn.app.ui.theme.LocalMqColors
@@ -69,7 +70,8 @@ fun SetupScreen(vm: MqvpnViewModel, settingsVm: SettingsViewModel, onDone: () ->
     val addrText by settingsVm.addressText.collectAsStateWithLifecycle()
     val addr = addrText
         ?: if (s.serverAddress.isBlank()) "" else ServerAddressField.format(s.serverAddress, s.serverPort)
-    var keyShown by rememberSaveable { mutableStateOf(false) }
+    val keyShown by settingsVm.keyShown.collectAsStateWithLifecycle()
+    val editable by settingsVm.isEditable.collectAsStateWithLifecycle()
     val parsed = ServerAddressField.parse(addr)
 
     Column(
@@ -99,6 +101,7 @@ fun SetupScreen(vm: MqvpnViewModel, settingsVm: SettingsViewModel, onDone: () ->
                         "Your server admin gives you these two values. On your own server, run mqvpn --genkey to create a key.",
                         color = c.t2, fontSize = 13.sp, lineHeight = 19.sp,
                     )
+                    PasteLinkButton(settingsVm)
                     OutlinedTextField(
                         value = addr,
                         onValueChange = settingsVm::editAddress,
@@ -116,19 +119,26 @@ fun SetupScreen(vm: MqvpnViewModel, settingsVm: SettingsViewModel, onDone: () ->
                         singleLine = true,
                         visualTransformation = if (keyShown) VisualTransformation.None else PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        trailingIcon = { TextButton({ keyShown = !keyShown }) { Text(if (keyShown) "Hide" else "Show", color = c.accent, fontSize = 12.sp) } },
+                        trailingIcon = { TextButton(settingsVm::toggleKeyShown) { Text(if (keyShown) "Hide" else "Show", color = c.accent, fontSize = 12.sp) } },
                         modifier = Modifier.fillMaxWidth(),
                     )
                     MqCard(padding = PaddingValues14) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Column(Modifier.weight(1f)) {
-                                Text("Trust self-signed certificate", color = c.text, fontSize = 13.sp)
-                                Text(
-                                    "Only for test servers you own. Turn off once your server has a real certificate.",
-                                    color = c.t2, fontSize = 11.sp, lineHeight = 15.sp,
-                                )
+                            if (s.serverPin.isNotEmpty()) {
+                                Text("Server key pinned", color = c.text, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                                TextButton({ settingsVm.update { it.copy(serverPin = "") } }, enabled = editable) {
+                                    Text("Remove", color = c.accent, fontSize = 12.sp)
+                                }
+                            } else {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Trust self-signed certificate", color = c.text, fontSize = 13.sp)
+                                    Text(
+                                        "Only for test servers you own. Turn off once your server has a real certificate.",
+                                        color = c.t2, fontSize = 11.sp, lineHeight = 15.sp,
+                                    )
+                                }
+                                Switch(s.insecure, { v -> settingsVm.update { it.copy(insecure = v) } })
                             }
-                            Switch(s.insecure, { v -> settingsVm.update { it.copy(insecure = v) } })
                         }
                     }
                     Text("Android will ask for VPN permission the first time you connect.", color = c.t2, fontSize = 12.sp, lineHeight = 17.sp)
