@@ -7,6 +7,7 @@ import android.os.Parcel
 import com.mqvpn.sdk.core.model.MqvpnConfig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -14,6 +15,15 @@ import org.robolectric.RobolectricTestRunner
 
 @RunWith(RobolectricTestRunner::class)
 class MqvpnConfigTest {
+
+    @Test fun `serverPin survives the JSON round trip`() {
+        val c = MqvpnConfig(serverAddress = "h", authKey = "k", serverPin = PIN)
+        assertEquals(PIN, MqvpnConfig.fromJson(c.toJson()).serverPin)
+    }
+
+    @Test fun `JSON written before serverPin existed reads as no pin`() {
+        assertNull(MqvpnConfig.fromJson("""{"serverAddress":"h","authKey":"k"}""").serverPin)
+    }
 
     @Test
     fun `default config has expected values`() {
@@ -212,3 +222,5 @@ class MqvpnConfigTest {
         assertEquals(c, MqvpnConfig.fromJson(c.toJson()))
     }
 }
+
+private const val PIN = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"

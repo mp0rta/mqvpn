@@ -255,7 +255,7 @@ sudo mqvpn --connect 'mqvpn://203.0.113.5:443?key=YOUR_KEY&pin=YOUR_PIN' \
     --dns 1.1.1.1 --dns 8.8.8.8
 ```
 
-> **The link and QR code contain the auth key.** Treat them like a password. The Android and iOS apps do not read the QR code yet; any QR reader shows the `mqvpn://…` text. On a server with a private address (as on AWS or GCP), `mqvpn-server-info` asks `ifconfig.me` once for the public address; use `--host ADDR[:PORT]` to give it yourself and ask nothing. Without the link, use `--server`, `--auth-key` and `--pin`; see the [getting started guide](website/guide/getting-started.md).
+> **The link and QR code contain the auth key.** Treat them like a password. The Android and iOS apps take the link: scan the QR code with the phone's camera and open the `mqvpn://` link, or copy the link and tap **Paste connection link** (on the setup screen or in Settings › Server). The app asks before it changes the server. If your camera app does not open the link, copy the text and paste it. On a server with a private address (as on AWS or GCP), `mqvpn-server-info` asks `ifconfig.me` once for the public address; use `--host ADDR[:PORT]` to give it yourself and ask nothing. Without the link, use `--server`, `--auth-key` and `--pin`; see the [getting started guide](website/guide/getting-started.md).
 
 > **Notes:**
 > - On Linux, without `--path`, the client uses the default interface (single path); multipath requires two or more `--path` flags. On Windows, `--path` is always required (one or more); see `docs/windows_build.md`.

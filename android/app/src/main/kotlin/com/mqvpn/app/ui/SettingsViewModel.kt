@@ -6,9 +6,14 @@ package com.mqvpn.app.ui
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mqvpn.app.data.ConnectGate
 import com.mqvpn.app.data.DemoSettings
+import com.mqvpn.app.data.LinkParser
 import com.mqvpn.app.data.ServerAddressField
 import com.mqvpn.app.data.SettingsRepository
+import com.mqvpn.app.data.withLink
+import com.mqvpn.sdk.core.model.LinkParse
+import com.mqvpn.sdk.core.model.MqvpnLink
 import com.mqvpn.sdk.core.MqvpnManager
 import com.mqvpn.sdk.core.model.MqvpnState
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -19,27 +24,35 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
-/** Backs the settings screen; scoped to the settings NavBackStackEntry. */
+/** Backs the settings screen; activity-scoped (MainActivity gets it with `by viewModels()`). */
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     private val repository: SettingsRepository,
-    manager: MqvpnManager,
+    private val manager: MqvpnManager,
     private val savedState: SavedStateHandle,
+    private val linkParser: LinkParser,
+    private val gate: ConnectGate,
 ) : ViewModel() {
 
     private val _loadError = MutableStateFlow<String?>(null)
     val loadError: StateFlow<String?> = _loadError.asStateFlow()
 
-    /** False while a session is live (Connecting/Connected/Reconnecting): the settings are locked. */
-    val isEditable: StateFlow<Boolean> = manager.vpnState
-        .map { it.isEditableState() }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, manager.vpnState.value.isEditableState())
+    /** False while a session is live (Connecting/Connected/Reconnecting) or a connect is under way: the settings are locked. */
+    val isEditable: StateFlow<Boolean> = combine(manager.vpnState, gate.requested) { s, r -> s.isEditableState() && !r }
+        .stateIn(
+            viewModelScope, SharingStarted.Eagerly,
+            manager.vpnState.value.isEditableState() && !gate.requested.value,
+        )
+
+    // The guard for edits: reads the sources, since a stateIn cache can lag them by a dispatch.
+    private fun canEdit() = manager.vpnState.value.isEditableState() && !gate.requested.value
 
     private val _saveError = MutableStateFlow<String?>(null)
     /** A failed DataStore write; the draft keeps the edit. */
@@ -143,7 +156,7 @@ class SettingsViewModel @Inject constructor(
 
     /** The one entry point for address-box edits (the address and port are one text field). */
     fun editAddress(text: String) {
-        if (!isEditable.value) return
+        if (!canEdit()) return
         savedState[ADDRESS_TEXT_KEY] = text
         ServerAddressField.parse(text)?.let { p ->
             update { it.copy(serverAddress = p.address, serverPort = p.port) }
@@ -153,14 +166,98 @@ class SettingsViewModel @Inject constructor(
     /**
      * Applies [transform] to the draft at once; persists the whole draft only while
      * every field is valid (any invalid field blocks all persists, its error is in [fieldErrors]).
-     * Ignored while a session is live ([isEditable] false).
+     * Ignored while a session is live or a connect is under way ([isEditable] false).
+     * Returns whether the edit was accepted (false: locked, or no draft yet).
      */
-    fun update(transform: (DemoSettings) -> DemoSettings) {
-        if (!isEditable.value) return
-        val next = transform(_draft.value ?: return)
+    fun update(transform: (DemoSettings) -> DemoSettings): Boolean {
+        if (!canEdit()) return false
+        val next = transform(_draft.value ?: return false)
         _draft.value = next
         _fieldErrors.value = next.fieldErrors()
         if (next.isValid()) queue.trySend(++requestedGen to next)
+        return true
+    }
+
+    private val _linkPrompt = MutableStateFlow<LinkPrompt?>(null)
+    val linkPrompt: StateFlow<LinkPrompt?> = _linkPrompt.asStateFlow()
+
+    // Plain field on purpose: it holds the access key, so it never goes to saved state.
+    private var pendingLink: MqvpnLink? = null
+
+    private val _keyShown = MutableStateFlow(false)
+    /** Whether the access key is shown in clear text; not saved state. */
+    val keyShown: StateFlow<Boolean> = _keyShown.asStateFlow()
+
+    fun toggleKeyShown() {
+        _keyShown.value = !_keyShown.value
+    }
+
+    /** Deep link or pasted text. Trims surrounding whitespace; ignored while a prompt is showing. */
+    fun offerLink(text: String) {
+        if (_linkPrompt.value != null) return
+        val unusable = LinkPrompt.Rejected("This link's access key can't be used in the app")
+        when (val r = linkParser.parse(text.trim())) {
+            LinkParse.Invalid -> _linkPrompt.value = LinkPrompt.Rejected("This is not a valid mqvpn link")
+            LinkParse.UnusableKey -> _linkPrompt.value = unusable
+            is LinkParse.Ok -> {
+                if (r.link.authKey != r.link.authKey.trim()) {
+                    _linkPrompt.value = unusable
+                } else {
+                    pendingLink = r.link
+                    _linkPrompt.value = LinkPrompt.Confirm(
+                        ServerAddressField.format(r.link.host, r.link.port), r.link.pin.isNotEmpty(),
+                    )
+                }
+            }
+        }
+    }
+
+    fun confirmLink() {
+        val link = pendingLink ?: return
+        val shown = _linkPrompt.value as? LinkPrompt.Confirm ?: return
+        val draft = _draft.value ?: return
+        if (shown.busy) return
+        if (!canEdit()) {
+            _linkPrompt.value = shown.copy(error = "Disconnect first")
+            return
+        }
+        val next = draft.withLink(link)
+        if (!next.isValid()) {
+            _linkPrompt.value = shown.copy(error = "Fix this in Settings first: " + next.fieldErrors().values.first())
+            return
+        }
+        val before = draft
+        val beforeAddressText = addressText.value
+        val beforeUnsaved = requestedGen != landedGen.value
+        if (!update { next }) {
+            _linkPrompt.value = shown.copy(error = "Disconnect first")
+            return
+        }
+        _keyShown.value = false
+        savedState[ADDRESS_TEXT_KEY] = null
+        _linkPrompt.value = shown.copy(busy = true, error = null)
+        viewModelScope.launch {
+            flush()
+            if (_saveError.value == null) {
+                pendingLink = null
+                _linkPrompt.value = null
+            } else {
+                // Put the pre-apply state back: a failed save changes nothing.
+                _draft.value = before
+                _fieldErrors.value = before.fieldErrors()
+                savedState[ADDRESS_TEXT_KEY] = beforeAddressText
+                // An earlier edit still waiting to be saved was replaced in the queue by this attempt: save it again.
+                if (beforeUnsaved && before.isValid()) queue.trySend(++requestedGen to before)
+                // Fixed text: saveError interpolates an exception message.
+                _linkPrompt.value = shown.copy(busy = false, error = "Couldn't save the server. Try again.")
+            }
+        }
+    }
+
+    fun dismissLink() {
+        if ((_linkPrompt.value as? LinkPrompt.Confirm)?.busy == true) return
+        pendingLink = null
+        _linkPrompt.value = null
     }
 
     /**
@@ -189,4 +286,10 @@ private fun DemoSettings.fieldErrors(): Map<String, String> = buildMap {
 private fun MqvpnState.isEditableState(): Boolean = when (this) {
     MqvpnState.Disconnected, is MqvpnState.Error -> true
     MqvpnState.Connecting, is MqvpnState.Reconnecting, is MqvpnState.Connected -> false
+}
+
+sealed interface LinkPrompt {
+    /** [server] is "host:port" via ServerAddressField.format. [error] is set when apply was refused or the save failed. */
+    data class Confirm(val server: String, val pinned: Boolean, val busy: Boolean = false, val error: String? = null) : LinkPrompt
+    data class Rejected(val message: String) : LinkPrompt
 }

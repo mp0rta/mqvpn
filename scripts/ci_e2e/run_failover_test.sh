@@ -51,6 +51,7 @@ IP_B_SERVER="10.216.0.1/24"
 SERVER_ADDR="10.116.0.1"
 TUNNEL_IP="10.0.0.1"
 IPERF_PORT=5216
+CTRL_PORT=9216
 
 # B sends no data, probe or keep-alive while A works (mp0rta/xquic#133);
 # the margin allows a few stray packets. Anything near the iperf3 rate means
@@ -115,19 +116,42 @@ run_iperf() {
         > "${WORK_DIR}/iperf.log" 2>&1
 }
 
+# What a failed traffic check needs to be explained: when B carried its
+# bytes (it is sampled twice a second while iperf3 runs), what the server
+# reports for each path, and both logs.
+dump_failover_state() {
+    echo "  B bytes since the check started, by time (s):"
+    awk 'NR == 1 { t0 = $1; b0 = $2 } { printf "    %5.1f %d\n", $1 - t0, $2 - b0 }' \
+        "${WORK_DIR}/b_samples.log"
+    echo "  server get_status:"
+    printf '%s' '{"cmd":"get_status"}' |
+        ip netns exec "$NS_SERVER" nc -q1 127.0.0.1 "$CTRL_PORT" 2>/dev/null | head -c 16384
+    echo ""
+    echo "  client log (tail):"; grep -v '\[xquic\]' "${WORK_DIR}/client.log" | tail -30
+    echo "  server log (tail):"; grep -v '\[xquic\]' "${WORK_DIR}/server.log" | tail -30
+}
+
 # B idle and A busy while iperf3 runs: $1 label, $2 iperf3 flag
 check_primary_only() {
-    local a0 b0 a1 b1 p0 p1
+    local a0 b0 a1 b1 p0 p1 sampler
     a0=$(srv_bytes "$VETH_A1"); b0=$(srv_bytes "$VETH_B1"); p0=$(srv_pkts "$VETH_B1")
+    while :; do
+        echo "$(date +%s.%N) $(srv_bytes "$VETH_B1")"
+        sleep 0.5
+    done > "${WORK_DIR}/b_samples.log" &
+    sampler=$!
     if ! run_iperf "$2" 4; then
+        kill "$sampler" 2>/dev/null; wait "$sampler" 2>/dev/null || true
         fail "$1: iperf3 failed"; tail -5 "${WORK_DIR}/iperf.log"; return
     fi
+    kill "$sampler" 2>/dev/null; wait "$sampler" 2>/dev/null || true
     a1=$(srv_bytes "$VETH_A1"); b1=$(srv_bytes "$VETH_B1"); p1=$(srv_pkts "$VETH_B1")
     local da=$((a1 - a0)) db=$((b1 - b0)) dp=$((p1 - p0))
     if [ "$da" -ge "$A_BUSY_MIN" ] && [ "$db" -le "$B_IDLE_MAX" ] && [ "$dp" -le "$B_IDLE_PKTS" ]; then
         pass "$1: A carried $da bytes, B $db bytes in $dp packets"
     else
         fail "$1: A carried $da bytes, B $db bytes in $dp packets (want A >= $A_BUSY_MIN, B <= $B_IDLE_MAX bytes and <= $B_IDLE_PKTS packets)"
+        dump_failover_state
     fi
 }
 
@@ -181,6 +205,7 @@ ip netns exec "$NS_SERVER" "$MQVPN" \
     --key "${WORK_DIR}/server.key" \
     --auth-key "$PSK" \
     --scheduler wlb --allow-client-scheduler \
+    --control-port "$CTRL_PORT" \
     --log-level "$LOG_LEVEL" > "${WORK_DIR}/server.log" 2>&1 &
 SERVER_PID=$!
 sleep 2
