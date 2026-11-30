@@ -40,7 +40,7 @@ put(mqvpn_dgram_fq_t *q, uint8_t flow, uint8_t seq)
 {
     uint8_t p[PKT];
     mk(p, flow, seq);
-    mqvpn_dgram_fq_enqueue(q, flow, 1000u + flow, p, PKT);
+    mqvpn_dgram_fq_enqueue(q, flow, 1000u + flow, 0, p, PKT);
 }
 
 /* Records what was sent; refuses (AGAIN) once `budget` sends were taken,
@@ -54,9 +54,10 @@ typedef struct {
 } sink_t;
 
 static int
-sink_send(void *ctx, uint32_t flow_hash, const uint8_t *frame, size_t len)
+sink_send(void *ctx, uint32_t flow_hash, size_t stamp_off, uint8_t *frame, size_t len)
 {
     sink_t *s = ctx;
+    (void)stamp_off;
     assert(len == PKT);
     if (s->budget >= 0 && s->n >= s->budget) return MQVPN_DGRAM_FQ_AGAIN;
     if (frame[1] == s->fail_seq) return -1;
@@ -141,7 +142,7 @@ test_drop_from_fattest(void)
     for (int i = 0; i < 20; i++) {
         uint8_t p[PKT];
         mk(p, 1, (uint8_t)i);
-        dropped += mqvpn_dgram_fq_enqueue(q, 1, 1001, p, PKT);
+        dropped += mqvpn_dgram_fq_enqueue(q, 1, 1001, 0, p, PKT);
     }
     assert(dropped == 11);
     assert(mqvpn_dgram_fq_dropped(q) == 11);
@@ -169,10 +170,10 @@ typedef struct {
 } reenter_t;
 
 static int
-reenter_send(void *ctx, uint32_t flow_hash, const uint8_t *frame, size_t len)
+reenter_send(void *ctx, uint32_t flow_hash, size_t stamp_off, uint8_t *frame, size_t len)
 {
     reenter_t *r = ctx;
-    int rc = sink_send(&r->sink, flow_hash, frame, len);
+    int rc = sink_send(&r->sink, flow_hash, stamp_off, frame, len);
     r->nested += mqvpn_dgram_fq_drain(r->q, reenter_send, r);
     return rc;
 }
@@ -267,15 +268,77 @@ test_key_not_hint(void)
     uint8_t p[PKT];
     for (int i = 0; i < 6; i++) {
         mk(p, 1, (uint8_t)i);
-        mqvpn_dgram_fq_enqueue(q, 11, 99, p, PKT);
+        mqvpn_dgram_fq_enqueue(q, 11, 99, 0, p, PKT);
     }
     mk(p, 2, 0);
-    mqvpn_dgram_fq_enqueue(q, 12, 99, p, PKT);
+    mqvpn_dgram_fq_enqueue(q, 12, 99, 0, p, PKT);
     sink_t s;
     sink_init(&s);
     assert(mqvpn_dgram_fq_drain(q, sink_send, &s) == 7);
     assert(s.flow[1] == 2); /* second out, not last */
     assert(s.hash[1] == 99);
+    mqvpn_dgram_fq_free(q);
+}
+
+/* A send that ends the tunnel frees the queue it is called from: nothing more
+ * is sent, and nothing is read after the free (ASan checks). */
+typedef struct {
+    mqvpn_dgram_fq_t *q;
+    int n, free_at, rc;
+} freer_t;
+
+static int
+freer_send(void *ctx, uint32_t flow_hash, size_t stamp_off, uint8_t *frame, size_t len)
+{
+    freer_t *f = ctx;
+    (void)flow_hash;
+    (void)stamp_off;
+    if (++f->n == f->free_at) {
+        mqvpn_dgram_fq_free(f->q);
+        memset(frame, 0, len); /* the packet being sent is still there */
+        return f->rc;
+    }
+    return 0;
+}
+
+static void
+test_free_during_drain(void)
+{
+    static const int rcs[] = {0, -1, MQVPN_DGRAM_FQ_AGAIN};
+    for (int k = 0; k < 3; k++) {
+        mqvpn_dgram_fq_t *q = mqvpn_dgram_fq_new(100 * PKT, PKT);
+        for (int i = 0; i < 6; i++)
+            put(q, (uint8_t)(i % 2), (uint8_t)i);
+        freer_t f = {.q = q, .free_at = 3, .rc = rcs[k]};
+        assert(mqvpn_dgram_fq_drain(q, freer_send, &f) == (size_t)(2 + (rcs[k] == 0)));
+        assert(f.n == 3);
+    }
+}
+
+/* stamp_off comes back with the packet, and what send wrote into the frame is
+ * still there when it is offered again. */
+static int
+stamp_send(void *ctx, uint32_t flow_hash, size_t stamp_off, uint8_t *frame, size_t len)
+{
+    int *n = ctx;
+    (void)flow_hash;
+    (void)len;
+    assert(stamp_off == 8);
+    assert(frame[8] == (*n ? 0x5a : 0xab));
+    frame[8] = 0x5a;
+    return (*n)++ ? 0 : MQVPN_DGRAM_FQ_AGAIN;
+}
+
+static void
+test_stamp_off_kept(void)
+{
+    mqvpn_dgram_fq_t *q = mqvpn_dgram_fq_new(10 * PKT, PKT);
+    uint8_t p[PKT];
+    mk(p, 1, 0);
+    mqvpn_dgram_fq_enqueue(q, 1, 1, 8, p, PKT);
+    int n = 0;
+    assert(mqvpn_dgram_fq_drain(q, stamp_send, &n) == 0);
+    assert(mqvpn_dgram_fq_drain(q, stamp_send, &n) == 1);
     mqvpn_dgram_fq_free(q);
 }
 
@@ -304,6 +367,8 @@ main(void)
     RUN(test_key_not_hint);
     RUN(test_free_nonempty);
     RUN(test_reentrant_drain);
+    RUN(test_free_during_drain);
+    RUN(test_stamp_off_kept);
     printf("%d tests passed\n", g_run);
     return 0;
 }

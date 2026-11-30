@@ -937,6 +937,15 @@ mqvpn_client_test_set_dgram_fq(mqvpn_client_t *c, int on)
     return on && !c->conn->dgram_fq ? -1 : 0;
 }
 
+/* Test-only: closes the CONNECT-IP stream, the H3 connection stays open. */
+MQVPN_INTERNAL
+int
+mqvpn_client_test_close_tunnel_stream(mqvpn_client_t *c)
+{
+    if (!c || !c->conn || !c->conn->masque_request) return -1;
+    return xqc_h3_request_close(c->conn->masque_request);
+}
+
 MQVPN_INTERNAL
 int64_t
 mqvpn_client_test_dgram_fq_dropped(const mqvpn_client_t *c)
@@ -4300,17 +4309,34 @@ tun_xqc_send(mqvpn_client_t *c, cli_conn_t *conn, const uint8_t *buf, size_t n,
 }
 
 static int
-cli_fq_send(void *ctx, uint32_t flow_hash, const uint8_t *frame, size_t len)
+cli_fq_send(void *ctx, uint32_t flow_hash, size_t stamp_off, uint8_t *frame, size_t len)
 {
     cli_conn_t *conn = ctx;
     mqvpn_client_t *c = conn->client;
     uint64_t dgram_id;
-    xqc_int_t xret = tun_xqc_send(c, conn, frame, len, &dgram_id, flow_hash, UINT64_MAX);
-    if (xret == -XQC_EAGAIN) return MQVPN_DGRAM_FQ_AGAIN;
+    uint8_t *out = frame;
+    mqvpn_rgate_verdict_t rv = MQVPN_RGATE_RAW;
+    mqvpn_reorder_tx_peek_t peek = {0};
+    if (stamp_off) {
+        size_t udp_mss = 0;
+        if (conn->dgram_mss > 0)
+            udp_mss = xqc_h3_ext_masque_udp_mss(conn->dgram_mss, conn->masque_stream_id);
+        rv = mqvpn_rgate_restamp(conn->reorder_tx, conn->peer_reorder_supported,
+                                 c->config.reorder.mode, frame, len, stamp_off,
+                                 client_now_us(c), (uint32_t)udp_mss, &peek, &out, &len);
+        if (rv != MQVPN_RGATE_STAMP && rv != MQVPN_RGATE_RAW) return -1;
+    }
+    xqc_int_t xret = tun_xqc_send(c, conn, out, len, &dgram_id, flow_hash, UINT64_MAX);
+    if (xret == -XQC_EAGAIN) {
+        if (out != frame) mqvpn_rgate_unmove(frame, stamp_off);
+        return MQVPN_DGRAM_FQ_AGAIN;
+    }
     if (xret < 0) {
         LOG_D(c, "queued datagram send failed: xret=%d", xret);
         return -1;
     }
+    if (rv == MQVPN_RGATE_STAMP)
+        mqvpn_reorder_tx_commit(conn->reorder_tx, &peek, client_now_us(c));
     c->dgram_sent++;
     return 0;
 }
@@ -4442,12 +4468,13 @@ tun_send_datagram(mqvpn_client_t *c, cli_conn_t *conn, const uint8_t *pkt, size_
          * TUN, so a flow sending more than the paths carry only loses its
          * own packets. The key hashes every UDP flow apart, whatever the
          * scheduler (fh leaves UDP unpinned outside wlb_udp_pin). Its
-         * reorder sequence is taken now: a queued packet keeps its place in
-         * its flow, and one dropped later is a loss to the receiver. */
+         * reorder sequence is taken when it leaves the queue (cli_fq_send),
+         * so one dropped from the queue leaves no gap. */
         uint32_t key = flow_hash_pkt(pkt, (int)len, true);
-        mqvpn_dgram_fq_enqueue(conn->dgram_fq, key, fh, frame_buf, frame_written);
+        size_t stamp_off = do_stamp ? frame_written - len - MQVPN_REORDER_HDR_LEN : 0;
+        mqvpn_dgram_fq_enqueue(conn->dgram_fq, key, fh, stamp_off, frame_buf,
+                               frame_written);
         if (frame_buf != stack_buf) free(frame_buf);
-        if (do_stamp) mqvpn_reorder_tx_commit(conn->reorder_tx, peek, client_now_us(c));
         uint64_t dropped = mqvpn_dgram_fq_dropped(conn->dgram_fq);
         if (dropped >= conn->dgram_fq_dropped_logged + 1024 ||
             (dropped && !conn->dgram_fq_dropped_logged)) {

@@ -24,6 +24,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "icmp.h"       /* mqvpn_icmp_send_v4/_v6, mqvpn_tun_output_fn */
 #include "reorder_tx.h" /* mqvpn_reorder_tx_peek, MQVPN_REORDER_HDR_LEN */
@@ -144,6 +145,47 @@ mqvpn_rgate_decide(mqvpn_reorder_tx_t *reorder_tx, int peer_reorder_supported,
     }
 
     return MQVPN_RGATE_RAW;
+}
+
+/*
+ * A framed packet leaves the datagram queue (dgram_fq.h): give it its reorder
+ * sequence now, so a packet the queue dropped leaves no gap for the receiver
+ * to wait on. off is where the reorder header was framed, the inner packet
+ * follows it. Verdicts as mqvpn_rgate_decide:
+ *   STAMP: the header is written into the frame, *out is frame.
+ *   RAW (its send_flow is gone and the table is full): *out is the frame
+ *        without the header, made by moving what precedes it. On a refused
+ *        send, mqvpn_rgate_unmove() puts the frame back for the next try.
+ *   DROP_*: the packet no longer fits.
+ * The caller commits the peek once the send was accepted.
+ */
+static inline mqvpn_rgate_verdict_t
+mqvpn_rgate_restamp(mqvpn_reorder_tx_t *reorder_tx, int peer_reorder_supported,
+                    mqvpn_reorder_mode_t reorder_mode, uint8_t *frame, size_t len,
+                    size_t off, uint64_t now_us, uint32_t udp_mss,
+                    mqvpn_reorder_tx_peek_t *peek, uint8_t **out, size_t *out_len)
+{
+    size_t mtu = 0;
+    size_t inner = off + MQVPN_REORDER_HDR_LEN;
+    mqvpn_rgate_verdict_t rv =
+        mqvpn_rgate_decide(reorder_tx, peer_reorder_supported, reorder_mode,
+                           frame + inner, len - inner, now_us, udp_mss, peek, &mtu);
+    *out = frame;
+    *out_len = len;
+    if (rv == MQVPN_RGATE_STAMP) {
+        memcpy(frame + off, peek->hdr, MQVPN_REORDER_HDR_LEN);
+    } else if (rv == MQVPN_RGATE_RAW) {
+        memmove(frame + MQVPN_REORDER_HDR_LEN, frame, off);
+        *out = frame + MQVPN_REORDER_HDR_LEN;
+        *out_len = len - MQVPN_REORDER_HDR_LEN;
+    }
+    return rv;
+}
+
+static inline void
+mqvpn_rgate_unmove(uint8_t *frame, size_t off)
+{
+    memmove(frame, frame + MQVPN_REORDER_HDR_LEN, off);
 }
 
 /*

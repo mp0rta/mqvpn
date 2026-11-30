@@ -15,6 +15,7 @@
 typedef struct fq_pkt_s {
     struct fq_pkt_s *next;
     uint32_t flow_hash;
+    size_t stamp_off;
     size_t len;
     uint8_t data[];
 } fq_pkt_t;
@@ -37,6 +38,7 @@ struct mqvpn_dgram_fq_s {
     size_t packets;
     uint64_t dropped;
     int draining; /* inside mqvpn_dgram_fq_drain */
+    int dead;     /* freed by that drain's send: the drain releases it */
 };
 
 mqvpn_dgram_fq_t *
@@ -54,6 +56,10 @@ void
 mqvpn_dgram_fq_free(mqvpn_dgram_fq_t *q)
 {
     if (!q) return;
+    if (q->draining) {
+        q->dead = 1;
+        return;
+    }
     for (int i = 0; i < DGRAM_FQ_BUCKETS; i++) {
         fq_pkt_t *p = q->buckets[i].head;
         while (p) {
@@ -150,7 +156,7 @@ drop_from_fattest(mqvpn_dgram_fq_t *q)
 
 int
 mqvpn_dgram_fq_enqueue(mqvpn_dgram_fq_t *q, uint32_t flow_key, uint32_t flow_hash,
-                       const uint8_t *frame, size_t len)
+                       size_t stamp_off, const uint8_t *frame, size_t len)
 {
     if (!q || !frame || len == 0) return 0;
     fq_pkt_t *p = malloc(sizeof(*p) + len);
@@ -160,6 +166,7 @@ mqvpn_dgram_fq_enqueue(mqvpn_dgram_fq_t *q, uint32_t flow_key, uint32_t flow_has
     }
     p->next = NULL;
     p->flow_hash = flow_hash;
+    p->stamp_off = stamp_off;
     p->len = len;
     memcpy(p->data, frame, len);
 
@@ -210,7 +217,14 @@ mqvpn_dgram_fq_drain(mqvpn_dgram_fq_t *q, mqvpn_dgram_fq_send_fn send, void *ctx
             rr_append(q, i);
             continue;
         }
-        int rc = send(ctx, b->head->flow_hash, b->head->data, b->head->len);
+        fq_pkt_t *h = b->head;
+        int rc = send(ctx, h->flow_hash, h->stamp_off, h->data, h->len);
+        if (q->dead) {
+            /* the send ended the tunnel and freed the queue */
+            q->draining = 0;
+            mqvpn_dgram_fq_free(q);
+            return sent + (rc == 0);
+        }
         if (rc == MQVPN_DGRAM_FQ_AGAIN) break;
         fq_pkt_t *p = bucket_pop(q, b);
         b->deficit -= (long)p->len;

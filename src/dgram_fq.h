@@ -29,6 +29,8 @@ typedef struct mqvpn_dgram_fq_s mqvpn_dgram_fq_t;
 /* max_bytes: framed bytes the queue may hold; quantum: bytes a flow may send
  * per round (at least one full packet). NULL on allocation failure. */
 mqvpn_dgram_fq_t *mqvpn_dgram_fq_new(size_t max_bytes, size_t quantum);
+/* Safe from inside a drain's send (a send can end the tunnel): the queue then
+ * sends nothing more and is released when that drain returns. */
 void mqvpn_dgram_fq_free(mqvpn_dgram_fq_t *q);
 
 int mqvpn_dgram_fq_empty(const mqvpn_dgram_fq_t *q);
@@ -39,18 +41,21 @@ uint64_t mqvpn_dgram_fq_dropped(const mqvpn_dgram_fq_t *q);
 
 /* Copy one framed packet into the FIFO of flow_key. flow_hash is kept with
  * the packet and passed back on send (the hint xquic schedules by, which can
- * be the same for many flows). Over max_bytes, drop from the head of the flow
+ * be the same for many flows), as is stamp_off: where the reorder header sits
+ * in the frame, 0 when it has none. Over max_bytes, drop from the head of the flow
  * with the most bytes (possibly this one) until it fits. Returns the number of
  * packets dropped, 0 when none. */
 int mqvpn_dgram_fq_enqueue(mqvpn_dgram_fq_t *q, uint32_t flow_key, uint32_t flow_hash,
-                           const uint8_t *frame, size_t len);
+                           size_t stamp_off, const uint8_t *frame, size_t len);
 
-/* Send one framed packet. Return 0 when it was taken, MQVPN_DGRAM_FQ_AGAIN
- * when xquic cannot take it now (it stays queued and draining stops), any
- * other value when it failed for good (it is dropped). */
+/* Send one framed packet. The frame is the queue's copy: send may rewrite it,
+ * and after MQVPN_DGRAM_FQ_AGAIN gets it as it left it. Return 0 when it was
+ * taken, MQVPN_DGRAM_FQ_AGAIN when xquic cannot take it now (it stays queued
+ * and draining stops), any other value when it failed for good (it is
+ * dropped). */
 #define MQVPN_DGRAM_FQ_AGAIN 1
-typedef int (*mqvpn_dgram_fq_send_fn)(void *ctx, uint32_t flow_hash, const uint8_t *frame,
-                                      size_t len);
+typedef int (*mqvpn_dgram_fq_send_fn)(void *ctx, uint32_t flow_hash, size_t stamp_off,
+                                      uint8_t *frame, size_t len);
 
 /* Send queued packets in round-robin order until the queue is empty or send
  * returns MQVPN_DGRAM_FQ_AGAIN. Returns the number of packets taken. */

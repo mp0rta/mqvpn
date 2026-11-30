@@ -4465,6 +4465,56 @@ TEST(redundant_tables_full_fall_back)
     rt_done(c);
 }
 
+/* A packet takes its reorder sequence when it leaves the datagram queue: the
+ * ones the full queue dropped leave no gap. */
+typedef struct {
+    int refuse, n, in_order;
+    uint64_t next;
+} seq_rec_t;
+
+static int
+seq_send(void *ud, uint64_t path, const uint8_t *frame, size_t len, uint64_t *id)
+{
+    seq_rec_t *r = ud;
+    uint8_t type = 0, flags = 0;
+    uint64_t seq = UINT64_MAX;
+    (void)path;
+    if (r->refuse) return -XQC_EAGAIN;
+    /* quarter stream ID 1 and context ID 0: one byte each */
+    mqvpn_reorder_wire_decode(frame + 2, len - 2, &type, &flags, &seq);
+    if (type != MQVPN_REORDER_TYPE_V1 || seq != r->next) r->in_order = 0;
+    r->next = seq + 1;
+    r->n++;
+    *id = (uint64_t)r->n;
+    return 0;
+}
+
+TEST(dgram_queue_drops_leave_no_reorder_gap)
+{
+    uint16_t ports[] = {4200};
+    mqvpn_client_t *c = rt_client(ports, 1, 1, 1);
+    ASSERT_EQ(mqvpn_client_test_set_dgram_fq(c, 1), 0);
+    uint8_t pkt[1000];
+    rt_udp_pkt(pkt, sizeof(pkt), 4201);
+    seq_rec_t r = {.in_order = 1};
+    for (int k = 0; k < 5; k++)
+        ASSERT_EQ(mqvpn_client_test_redundant_send(c, pkt, sizeof(pkt), seq_send, &r),
+                  MQVPN_OK);
+    r.refuse = 1;
+    for (int k = 0; k < 400; k++)
+        ASSERT_EQ(mqvpn_client_test_redundant_send(c, pkt, sizeof(pkt), seq_send, &r),
+                  MQVPN_OK);
+    int64_t dropped = mqvpn_client_test_dgram_fq_dropped(c);
+    ASSERT_EQ(dropped > 0 && dropped < 400, 1);
+    r.refuse = 0;
+    ASSERT_EQ(mqvpn_client_test_redundant_send(c, pkt, sizeof(pkt), seq_send, &r),
+              MQVPN_OK);
+    dropped = mqvpn_client_test_dgram_fq_dropped(c);
+    ASSERT_EQ(r.n, 5 + 400 + 1 - (int)dropped);
+    ASSERT_EQ(r.in_order, 1);
+    rt_done(c);
+}
+
 TEST(redundant_lane_raw_with_reorder)
 {
     uint16_t ports[] = {4200};
@@ -4783,6 +4833,7 @@ main(void)
     run_redundant_slot_reuse_old_notifications();
     run_redundant_non_matching_untouched();
     run_redundant_tables_full_fall_back();
+    run_dgram_queue_drops_leave_no_reorder_gap();
     run_redundant_lane_raw_with_reorder();
 
     /* Server info tests */

@@ -90,6 +90,10 @@ struct svr_conn_s {
     mqvpn_dgram_fq_t *dgram_fq;
     uint64_t dgram_fq_dropped_logged;
     uint64_t dgram_fq_dropped_counted; /* queue drops in dgram_dropped_cnt */
+    /* Bumped by svr_session_release. A datagram send can run the connection
+     * logic and end the session, so a sender checks it before it touches
+     * what it took from the session (the reorder peek) before the send. */
+    uint32_t session_gen;
 
     /* Auth identity (set on CONNECT-IP auth success) */
     char username[64];
@@ -127,6 +131,8 @@ static void svr_reorder_deliver(const uint8_t *pkt, size_t len, void *ctx);
 /* Forward decl: per-conn context teardown (defined with the H3 close path) —
  * cb_refuse frees pre-H3 contexts through it, ahead of its definition. */
 static void svr_conn_free(svr_conn_t *conn);
+
+static void svr_fq_count_drops(svr_conn_t *conn);
 
 /* Role of an inbound H3 request stream, decided at header parse.
  * Unrecognized requests keep ROLE_UNKNOWN, which now gets an explicit 501
@@ -850,7 +856,10 @@ svr_session_release(mqvpn_server_t *s, svr_conn_t *conn)
     conn->masque_stream_id = 0;
     conn->tunnel_established = 0;
     conn->peer_reorder_supported = 0;
-    /* packets queued for this tunnel must not reach a later one */
+    conn->session_gen++;
+    /* packets queued for this tunnel must not reach a later one; this can run
+     * inside a send of the queue's own drain (see mqvpn_dgram_fq_free) */
+    svr_fq_count_drops(conn);
     mqvpn_dgram_fq_free(conn->dgram_fq);
     conn->dgram_fq = NULL;
     conn->dgram_fq_dropped_logged = 0;
@@ -1491,6 +1500,23 @@ mqvpn_server_test_dgram_dropped(const mqvpn_server_t *s, uint32_t off)
 {
     if (off > MQVPN_ADDR_POOL_MAX || !s->sessions[off]) return -1;
     return (int64_t)s->sessions[off]->dgram_dropped_cnt;
+}
+
+MQVPN_INTERNAL int64_t
+mqvpn_server_test_reorder_next_seq(mqvpn_server_t *s, uint32_t off, const uint8_t *pkt,
+                                   size_t len)
+{
+    svr_conn_t *conn = off <= MQVPN_ADDR_POOL_MAX ? s->sessions[off] : NULL;
+    if (!conn || !conn->reorder_tx) return -1;
+    mqvpn_reorder_tx_peek_t peek = {0};
+    size_t udp_mss = xqc_h3_ext_masque_udp_mss(conn->dgram_mss, conn->masque_stream_id);
+    if (mqvpn_reorder_tx_peek(conn->reorder_tx, pkt, len, now_us(), (uint32_t)udp_mss,
+                              &peek) != MQVPN_REORDER_TX_STAMP)
+        return -1;
+    uint8_t type, flags;
+    uint64_t seq;
+    mqvpn_reorder_wire_decode(peek.hdr, sizeof(peek.hdr), &type, &flags, &seq);
+    return (int64_t)seq;
 }
 
 MQVPN_INTERNAL const char *
@@ -2160,19 +2186,36 @@ cb_dgram_read(xqc_h3_conn_t *h3_conn, const void *data, size_t data_len, void *u
 }
 
 static int
-svr_fq_send(void *ctx, uint32_t flow_hash, const uint8_t *frame, size_t len)
+svr_fq_send(void *ctx, uint32_t flow_hash, size_t stamp_off, uint8_t *frame, size_t len)
 {
     svr_conn_t *conn = ctx;
     uint64_t dgram_id;
+    uint8_t *out = frame;
+    mqvpn_rgate_verdict_t rv = MQVPN_RGATE_RAW;
+    mqvpn_reorder_tx_peek_t peek = {0};
+    uint32_t gen = conn->session_gen;
+    if (stamp_off) {
+        size_t udp_mss = 0;
+        if (conn->dgram_mss > 0)
+            udp_mss = xqc_h3_ext_masque_udp_mss(conn->dgram_mss, conn->masque_stream_id);
+        rv = mqvpn_rgate_restamp(conn->reorder_tx, conn->peer_reorder_supported,
+                                 conn->server->config.reorder.mode, frame, len, stamp_off,
+                                 now_us(), (uint32_t)udp_mss, &peek, &out, &len);
+        if (rv != MQVPN_RGATE_STAMP && rv != MQVPN_RGATE_RAW) return -1;
+    }
     xqc_conn_set_dgram_flow_hash(xqc_h3_conn_get_xqc_conn(conn->h3_conn), flow_hash);
-    xqc_int_t xret =
-        xqc_h3_ext_datagram_send(conn->h3_conn, (void *)frame, len, &dgram_id,
-                                 mqvpn_dgram_qos_level(conn->eff_sched));
-    if (xret == -XQC_EAGAIN) return MQVPN_DGRAM_FQ_AGAIN;
+    xqc_int_t xret = xqc_h3_ext_datagram_send(conn->h3_conn, out, len, &dgram_id,
+                                              mqvpn_dgram_qos_level(conn->eff_sched));
+    if (xret == -XQC_EAGAIN) {
+        if (out != frame) mqvpn_rgate_unmove(frame, stamp_off);
+        return MQVPN_DGRAM_FQ_AGAIN;
+    }
     if (xret < 0) {
         LOG_D(conn->server, "queued datagram send failed: xret=%d", xret);
         return -1;
     }
+    if (rv == MQVPN_RGATE_STAMP && conn->session_gen == gen)
+        mqvpn_reorder_tx_commit(conn->reorder_tx, &peek, now_us());
     conn->server->dgram_sent++;
     return 0;
 }
@@ -2889,6 +2932,7 @@ mqvpn_server_on_tun_packet(mqvpn_server_t *s, const uint8_t *pkt, size_t len)
     }
 
     uint64_t dgram_id;
+    uint32_t gen = target->session_gen;
     uint32_t fh =
         flow_hash_pkt(pkt, (int)len, target->eff_sched == MQVPN_SCHED_WLB_UDP_PIN);
     if (target->dgram_fq && !mqvpn_dgram_fq_empty(target->dgram_fq)) {
@@ -2908,9 +2952,10 @@ mqvpn_server_on_tun_packet(mqvpn_server_t *s, const uint8_t *pkt, size_t len)
          * client's paths carry only loses its own packets (see the client's
          * tun_send_datagram, the same policy). */
         uint32_t key = flow_hash_pkt(pkt, (int)len, true);
-        mqvpn_dgram_fq_enqueue(target->dgram_fq, key, fh, frame_buf, frame_written);
+        size_t stamp_off = do_stamp ? frame_written - len - MQVPN_REORDER_HDR_LEN : 0;
+        mqvpn_dgram_fq_enqueue(target->dgram_fq, key, fh, stamp_off, frame_buf,
+                               frame_written);
         if (frame_buf != stack_buf) free(frame_buf);
-        if (do_stamp) mqvpn_reorder_tx_commit(target->reorder_tx, &peek, now_us());
         svr_fq_count_drops(target);
         uint64_t dropped = mqvpn_dgram_fq_dropped(target->dgram_fq);
         if (dropped >= target->dgram_fq_dropped_logged + 1024 ||
@@ -2940,7 +2985,8 @@ mqvpn_server_on_tun_packet(mqvpn_server_t *s, const uint8_t *pkt, size_t len)
     if (xret == XQC_OK) {
         s->dgram_sent++;
         /* §10.3: advance the send_flow sequence only on a successful datagram. */
-        if (do_stamp) mqvpn_reorder_tx_commit(target->reorder_tx, &peek, now_us());
+        if (do_stamp && target->session_gen == gen)
+            mqvpn_reorder_tx_commit(target->reorder_tx, &peek, now_us());
     }
     if (xret < 0) {
         LOG_D(s, "datagram_send: %d", xret);
