@@ -98,6 +98,12 @@ data class MqvpnConfig(
     val ethernetPathBackup: Boolean = false,
     /** Bluetooth networks are backups; see [wifiPathBackup]. */
     val bluetoothPathBackup: Boolean = false,
+    /**
+     * Pin of the server's public key (43 base64url characters, as in an mqvpn:// link).
+     * When set, the server is accepted only if its certificate key matches; the CA
+     * store and the certificate's names are not consulted. Cannot be combined with [insecure].
+     */
+    val serverPin: String? = null,
 ) : Parcelable {
 
     @Serializable

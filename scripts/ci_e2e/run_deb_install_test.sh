@@ -159,6 +159,12 @@ check "3: $UNIT is active" wait_active
 check "3: the NAT rule is present" nat_rule_present
 check "4: postinst printed the summary with the PSK" log_has "Auth key:  $PSK"
 check "4: mqvpn-server-info prints the PSK" bash -c "mqvpn-server-info | grep -qF 'Auth key:  $PSK'"
+# Pins the host path of probe_ipv6: a normal host with working IPv6 gets a Subnet6.
+if [ -w /proc/sys/net/ipv6/conf/all/forwarding ] && ip6tables -L FORWARD >/dev/null 2>&1; then
+    check "4: the generated server.conf has a Subnet6" grep -q '^Subnet6 = fd' /etc/mqvpn/server.conf
+else
+    echo "SKIP: 4: Subnet6 check (this host has no writable IPv6 forwarding or no working ip6tables)"
+fi
 for pair in "mqvpn mqvpn-server" "mqvpn mqvpn-dev" "mqvpn-server mqvpn-dev"; do
     read -r a b <<< "$pair"
     shared=$(comm -12 <(dpkg -L "$a" | sort) <(dpkg -L "$b" | sort) | while read -r p; do [ -d "$p" ] || echo "$p"; done)

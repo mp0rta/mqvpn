@@ -26,8 +26,8 @@ struct ReorderDetailScreen: View {
             }
             let e = form.errors[.reorderPorts]
             FieldBox(label: "UDP ports", note: e ?? "Comma-separated, e.g. 443", noteIsError: e != nil) {
-                CommitField(label: "UDP ports", value: d.reorder.portsText, enabled: editable) { t in
-                    form.update { $0.reorder.portsText = t }
+                CommitField(label: "UDP ports", value: d.reorder.portsText, epoch: form.inputEpoch, enabled: editable) { t, at in
+                    form.update(inputAt: at) { $0.reorder.portsText = t }
                 }
             }
             if scan.valid.count > ReorderSettings.maxRules {

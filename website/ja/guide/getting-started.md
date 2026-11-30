@@ -63,6 +63,130 @@ curl -fsSL https://github.com/mp0rta/mqvpn/releases/latest/download/install.sh \
 
 スクリプトは `mqvpn-server-info` もインストールし、最後に実行します。そのため deb と同じく `sudo mqvpn-server-info` が使えます。アンインストールするには `--uninstall` を付けて再実行します（`--purge` で設定ファイルも削除）。
 
+#### Docker
+
+リリース 0.21.0 から、サーバーをコンテナで動かせます。
+mqvpn が行う転送と NAT の設定はコンテナの中に入り、ホストの設定は書き換えません。
+ポートの公開に必要なホスト側のルールは、Docker が管理します。
+
+コンテナでは、受信をまとめて処理する最適化（UDP GRO）が効きません。
+パフォーマンスを優先する場合は、deb かインストールスクリプトでホストに直接入れてください。
+
+```bash
+docker run -d --name mqvpn --restart unless-stopped \
+  --cap-drop all --cap-add NET_ADMIN --cap-add NET_BIND_SERVICE \
+  --device /dev/net/tun \
+  --sysctl net.ipv4.ip_forward=1 --sysctl net.ipv6.conf.all.forwarding=1 \
+  --sysctl net.ipv4.conf.all.accept_local=1 \
+  -p 443:443/udp -v mqvpn-data:/etc/mqvpn \
+  ghcr.io/mp0rta/mqvpn
+```
+
+| オプション | 役割 |
+|-----------|------|
+| `--cap-drop all --cap-add NET_ADMIN --cap-add NET_BIND_SERVICE` | コンテナの権限を、ネットワークの設定と、1024 未満のポートでの待ち受けの 2 つに絞ります。 |
+| `--device /dev/net/tun` | VPN のトンネルに使うデバイスを渡します。 |
+| `--sysctl net.ipv4.ip_forward=1`<br>`--sysctl net.ipv6.conf.all.forwarding=1` | コンテナの中で、VPN の通信をインターネットへ中継できるようにします。 |
+| `--sysctl net.ipv4.conf.all.accept_local=1` | 使われていない VPN 内のアドレス宛ての通信に、サーバーが「届かない」と返事を返せるようにします。 |
+| `-p 443:443/udp` | VPN のポートを公開します。 |
+| `-v mqvpn-data:/etc/mqvpn` | 設定、証明書、鍵をボリュームに保存します。 |
+| `--restart unless-stopped` | ホストを再起動したあとも、サーバーを起動します。 |
+
+##### 接続リンクを表示する
+
+最初の起動で、設定、証明書、認証キーがボリュームに作られます。
+リンクと QR コードは次のコマンドで表示します。`docker logs` には出ません。
+
+```bash
+docker exec -it mqvpn mqvpn-server-info
+```
+
+リンクに入れる公開アドレスは、表示のたびに `ifconfig.me` へ HTTPS で問い合わせて調べます。
+`MQVPN_HOST` を設定すると、問い合わせをしません。
+
+##### 設定
+
+`-e 名前=値` で環境変数を渡します。
+
+| 変数 | 意味 | デフォルト |
+|------|------|-----------|
+| `MQVPN_HOST` | リンクに入れる公開アドレス（`ADDR` または `ADDR:PORT`） | なし（問い合わせて調べる） |
+| `MQVPN_PORT` | サーバーが待ち受ける UDP ポート | `443` |
+| `MQVPN_SUBNET` | クライアント用の IPv4 サブネット | `10.0.0.0/24` |
+| `MQVPN_SUBNET6` | クライアント用の IPv6 サブネット | 自動生成 |
+
+`MQVPN_HOST` 以外の 3 つは、最初の起動で設定を作るときだけ使われます。
+それ以降に変えるときは、ボリュームの `server.conf` を編集します。
+値が正しくないと（数字でないポートなど）、設定を作ったあとでもコンテナは起動しません。
+
+##### ポートを変える
+
+最初の起動なら、コンテナの内側と外側を同じ番号にします。
+
+```bash
+-e MQVPN_PORT=10020 -p 10020:10020/udp
+```
+
+外側だけ別の番号にする場合は、`MQVPN_HOST=ADDR:PORT` でその番号をリンクに入れます。
+
+動いているサーバーでは、`server.conf` を書き換えてから、コンテナを作り直します。
+公開するポートはコンテナを作るときに決まるので、再起動では変わりません。
+
+```bash
+docker exec mqvpn sed -i '/^\[Interface\]/,/^\[/ s/^Listen = .*/Listen = 0.0.0.0:10020/' /etc/mqvpn/server.conf
+docker rm -f mqvpn
+# 上の docker run を、-p 10020:10020/udp に変えて実行します
+```
+
+##### 更新と削除
+
+設定はボリュームに残ります。
+更新するときは、イメージを取り直してコンテナを作り直します。
+
+```bash
+docker pull ghcr.io/mp0rta/mqvpn
+docker rm -f mqvpn
+# 上の docker run をもう一度実行します
+```
+
+ボリュームには認証キーとサーバーの鍵が入っています。
+ボリュームを消すと鍵が作り直され、配ったリンクはすべて使えなくなります。
+サーバーとデータをまとめて消すには、次を実行します。
+
+```bash
+docker rm -f mqvpn && docker volume rm mqvpn-data
+```
+
+##### IPv6
+
+クライアントの IPv6 通信も、IPv4 と同じく VPN を通ります。
+ただし、IPv6 でインターネットに出られるのは、Docker のネットワークに IPv6 があるときだけです。
+ないときは、多くのアプリが IPv4 を使います。
+
+Docker のネットワークに IPv6 を付けるには、ネットワークを作り、`docker run` に `--network mqvpn-net` を足します（Docker 27 以降）。
+Compose では `enable_ipv6: true` を使います。
+
+```bash
+docker network create --ipv6 mqvpn-net
+```
+
+IPv6 を無効にしているホストでは、`--sysctl net.ipv6.conf.all.forwarding=1` を外します。
+サーバーは IPv4 だけで動きます。
+
+起動時に「`ip6tables` が動かない」と表示された場合は、`Subnet6` の行を除いた `server.conf` をボリュームに置くと、IPv4 だけで動きます。
+書き方は[設定](./configuration)を参照してください。
+次のコマンドは、カレントディレクトリの `server.conf` をボリュームにコピーします。
+認証キーを含むファイルなので、所有者だけが読める権限で置きます。
+
+```bash
+docker run --rm -v mqvpn-data:/etc/mqvpn -v "$PWD/server.conf:/in/server.conf:ro" \
+  ghcr.io/mp0rta/mqvpn install -m 600 /in/server.conf /etc/mqvpn/server.conf
+```
+
+##### Compose
+
+同じ設定の Compose ファイルは [`packaging/docker/compose.yaml`](https://github.com/mp0rta/mqvpn/blob/main/packaging/docker/compose.yaml) にあります。
+
 ::: warning
 どちらのインストール方法でも、サーバーに証明書がない場合は自己署名証明書が生成されます。その証明書のままでも、リンクを使えば安全に接続できます。リンクにサーバーの公開鍵の指紋（「ピン」）が入っていて、クライアントが本物のサーバーかどうかを見分けられるからです。ドメイン名でサーバーを運用したい場合は、Let's Encrypt などの認証局の証明書に置き換えてください。どちらも正式な運用方法です。`--insecure` はサーバーの確認を一切行わないので、テスト専用です。クライアントの設定ファイルに `Insecure = true` が残っている場合は、ピンやリンクを使うときにその行を削除してください。deb はすでにある証明書をそのまま使います。
 `--cert` (設定ファイルでは `Cert` / `cert_file`) には fullchain (Let's Encrypt では `fullchain.pem`) を指定してください。クライアントは足りない中間証明書を取りに行きません。
@@ -135,7 +259,7 @@ sudo mqvpn --connect 'mqvpn://203.0.113.5:443?key=YOUR_KEY&pin=YOUR_PIN' \
 - Let's Encrypt などの認証局の証明書を使っている場合、リンクに `pin` は入りません。ホストは証明書の最初の DNS 名（または `--host` で指定した名前）になり、クライアントは通常どおり証明書を検証します。
 - リンクのアドレスはサーバー自身のアドレスです。それがプライベートアドレスの場合（AWS・GCP などのクラウドや、家庭用ルーターの内側）、`mqvpn-server-info` は外部サービス（`ifconfig.me`）にサーバーの公開アドレスを 1 回だけ問い合わせます。サーバーのインターフェースが公開アドレスを持つ場合（多くの VPS）は、何も問い合わせません。アドレスを自分で指定して問い合わせを避けるには `sudo mqvpn-server-info --host ADDR[:PORT]` を使います。問い合わせに失敗すると、この方法を案内するヒントが表示されます。
 - リンクに入るのは、サーバー共通の認証キー（`[Auth] Key`）です。ユーザーごとに鍵を分けている場合（`User = NAME:KEY`）は、`sudo mqvpn-server-info --user NAME` でユーザーごとのリンクを作れます。ピンはどのユーザーでも同じです。対象は設定ファイルに書かれたユーザーで、コントロール API だけで追加したユーザーは対象外です。
-- QR コードは、リンクを持ち運ぶための手段です。QR リーダーで読み取ると `mqvpn://…` の文字列が表示されます。Android / iOS アプリはまだ QR コードを読み取れません。
+- QR コードは、リンクを持ち運ぶための手段です。QR リーダーで読み取ると `mqvpn://…` の文字列が表示されます。Android アプリと iOS アプリはこのリンクに対応しています。スマートフォンのカメラで QR コードを読み取って `mqvpn://` のリンクを開くか、リンクをコピーして **Paste connection link**（セットアップ画面、または Settings › Server にあります）をタップしてください。サーバーを変更する前に、アプリが確認します。カメラアプリでリンクが開かない場合は、文字列をコピーして貼り付けてください。
 
 ### リンクを使わない場合
 

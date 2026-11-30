@@ -22,6 +22,9 @@ object NativeBridgeTestSeams {
     /** True when NativeBridge.clientNew installed the platform verifier on this config handle (check after clientNew returned non-zero). */
     external fun nativeConfigHasPlatformVerifier(cfg: Long): Boolean
 
+    /** The 32 pin bytes stored in this config handle, or null when no pin is set. */
+    external fun nativeConfigServerPin(cfg: Long): ByteArray?
+
     /** Runs every libmqvpn → Kotlin upcall once, with fixed values, on the callback object of [client] (a clientNew handle). False when the handle is unknown. */
     external fun nativeFireUpcallsForTest(client: Long): Boolean
 

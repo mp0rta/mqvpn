@@ -1851,7 +1851,44 @@ stream_append_capsules(cli_stream_t *s, const uint8_t *buf, size_t len)
     return 0;
 }
 
-static void
+/* RFC 9484 §4.7.1: a prefix length is at most the address length, and no
+ * address bit beyond it is set. */
+static int
+ip_prefix_wellformed(uint8_t ip_ver, const uint8_t *addr, uint8_t prefix)
+{
+    unsigned bits = ip_ver == 4 ? 32 : 128;
+    if (prefix > bits) return 0;
+    for (unsigned bit = prefix; bit < bits; bit++)
+        if (addr[bit / 8] & (0x80u >> (bit % 8))) return 0;
+    return 1;
+}
+
+/* Whether an ADDRESS_ASSIGN capsule payload is well formed (RFC 9484
+ * §4.7.1): every Assigned Address parses to the end of the payload and has a
+ * well-formed prefix. The platforms size the TUN's netmask from the prefix,
+ * so one that is out of range must not reach them. 0 if well formed, -1 if
+ * not. Declared in mqvpn_internal.h for the unit tests. */
+int
+mqvpn_address_assign_validate(const uint8_t *payload, size_t len)
+{
+    while (len > 0) {
+        uint64_t req_id;
+        uint8_t ip_ver, ip_addr[16], prefix;
+        size_t ip_len = sizeof(ip_addr), consumed;
+        if (xqc_h3_ext_connectip_parse_address_assign(payload, len, &req_id, &ip_ver,
+                                                      ip_addr, &ip_len, &prefix,
+                                                      &consumed) != XQC_OK)
+            return -1;
+        if (!ip_prefix_wellformed(ip_ver, ip_addr, prefix)) return -1;
+        payload += consumed;
+        len -= consumed;
+    }
+    return 0;
+}
+
+/* Returns -1 on a malformed capsule (RFC 9484 §4.7.1 and §4.7.3); the caller
+ * fails the connection. */
+static int
 process_capsules(cli_stream_t *stream)
 {
     cli_conn_t *conn = stream->conn;
@@ -1868,6 +1905,10 @@ process_capsules(cli_stream_t *stream)
         if (xret != XQC_OK) break;
 
         if (cap_type == XQC_H3_CAPSULE_ADDRESS_ASSIGN) {
+            if (mqvpn_address_assign_validate(payload, cap_len) != 0) {
+                LOG_E(c, "ADDRESS_ASSIGN validation failed");
+                return -1;
+            }
             const uint8_t *ap = payload;
             size_t aremain = cap_len;
             while (aremain > 0) {
@@ -1905,8 +1946,7 @@ process_capsules(cli_stream_t *stream)
             xret = xqc_h3_ext_connectip_validate_route_advertisement(payload, cap_len);
             if (xret != XQC_OK) {
                 LOG_E(c, "ROUTE_ADVERTISEMENT validation failed");
-                xqc_h3_request_close(stream->h3_request);
-                return;
+                return -1;
             }
             /* Log routes but no action needed */
         }
@@ -1916,6 +1956,7 @@ process_capsules(cli_stream_t *stream)
                     stream->capsule_len - consumed);
         stream->capsule_len -= consumed;
     }
+    return 0;
 }
 
 /* ─── H3 request callbacks ─── */
@@ -2125,6 +2166,16 @@ cli_tun_mtu(cli_conn_t *conn, int mtu)
     return mtu;
 }
 
+/* Close a connection whose CONNECT-IP response cannot be used, and report
+ * @reason once. */
+static void
+cli_fail_conn(cli_conn_t *conn, mqvpn_error_t reason)
+{
+    conn->tunnel_ok = 0;
+    xqc_conn_close(conn->client->engine, &conn->cid);
+    cli_signal_connect_fail(conn, reason, 0);
+}
+
 static int
 cli_check_ipv6_mtu(cli_conn_t *conn, int mtu)
 {
@@ -2133,9 +2184,7 @@ cli_check_ipv6_mtu(cli_conn_t *conn, int mtu)
         mtu -= MQVPN_REORDER_HDR_LEN;
     if (!conn->addr6_assigned || mtu >= IPV6_MIN_MTU) return 0;
     LOG_E(c, "IPv6 requires an inner MTU of at least 1280 (available=%d)", mtu);
-    conn->tunnel_ok = 0;
-    xqc_conn_close(c->engine, &conn->cid);
-    cli_signal_connect_fail(conn, MQVPN_ERR_INVALID_ARG, 0);
+    cli_fail_conn(conn, MQVPN_ERR_INVALID_ARG);
     return -1;
 }
 
@@ -2154,7 +2203,13 @@ cli_connect_ip_on_body(cli_stream_t *stream, xqc_h3_request_t *h3_request)
         n = xqc_h3_request_recv_body(h3_request, buf, sizeof(buf), &fin);
         if (n <= 0) break;
         if (stream_append_capsules(stream, buf, (size_t)n) < 0) return -1;
-        process_capsules(stream);
+        if (process_capsules(stream) < 0) {
+            /* A malformed message is a stream error (RFC 9297 §3.3), and the
+             * tunnel is this stream: fail the connection, which reconnects
+             * or stops like any other close. */
+            cli_fail_conn(conn, MQVPN_ERR_PROTOCOL);
+            return 0;
+        }
     } while (!fin);
 
     if (conn->tunnel_notified) return 0;
@@ -4949,6 +5004,20 @@ mqvpn_client_get_interest(const mqvpn_client_t *c, mqvpn_interest_t *out)
         if (lwip_ms >= 0 && ms > 0 && lwip_ms < ms) ms = lwip_ms;
     }
 #endif
+
+    /* Reorder gap deadline: shorten-only like the timers above. A flow stalled
+     * behind a lost datagram sends nothing, so without this the timeout waits
+     * for the next unrelated xquic wake (seconds on a quiet connection). */
+    if (c->conn && c->conn->reorder_rx) {
+        uint64_t deadline = mqvpn_reorder_rx_next_deadline_us(c->conn->reorder_rx);
+        if (deadline != UINT64_MAX) {
+            uint64_t t = client_now_us(c);
+            /* Compared as uint64: MaxWaitMs has no upper bound, so the
+             * remaining time may not fit an int. */
+            uint64_t gms = deadline > t ? (deadline - t) / 1000 + 1 : 1;
+            if (ms > 0 && gms < (uint64_t)ms) ms = (int)gms;
+        }
+    }
 
     out->next_timer_ms = ms > 0 ? ms : 1;
     out->tun_readable = (c->tun_active && !(c->conn && c->conn->backpressure)) ? 1 : 0;

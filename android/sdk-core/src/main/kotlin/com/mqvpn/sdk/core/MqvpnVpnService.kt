@@ -86,7 +86,7 @@ abstract class MqvpnVpnService : VpnService() {
         val config = try {
             MqvpnConfig.fromJson(json)
         } catch (e: Exception) {
-            Log.e(TAG, "unreadable config", e)
+            Log.e(TAG, "unreadable config") // not the throwable: its message can quote the JSON
             return null
         }
         prefs().edit().putString(KEY_CONFIG_JSON, json).apply()

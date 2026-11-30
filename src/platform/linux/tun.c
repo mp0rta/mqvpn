@@ -200,6 +200,19 @@ tun_write_proc(const char *path, const char *value)
     return (n > 0) ? 0 : -1;
 }
 
+/* In a container /proc/sys is read-only; the setting may already be on
+ * through `docker run --sysctl net.ipv4.conf.all.accept_local=1`. */
+static int
+tun_accept_local_all(void)
+{
+    char c = 0;
+    int fd = open("/proc/sys/net/ipv4/conf/all/accept_local", O_RDONLY);
+    if (fd < 0) return 0;
+    ssize_t n = read(fd, &c, 1);
+    close(fd);
+    return n == 1 && c == '1';
+}
+
 int
 mqvpn_tun_set_addr(mqvpn_tun_t *tun, const char *addr, const char *peer_addr,
                    int prefix_len)
@@ -263,7 +276,7 @@ mqvpn_tun_set_addr(mqvpn_tun_t *tun, const char *addr, const char *peer_addr,
      * unless accept_local is set, so without it they never reach the sender. */
     char path[128];
     snprintf(path, sizeof(path), "/proc/sys/net/ipv4/conf/%s/accept_local", tun->name);
-    if (tun_write_proc(path, "1") < 0)
+    if (tun_write_proc(path, "1") < 0 && !tun_accept_local_all())
         LOG_WRN("TUN %s: cannot set accept_local, ICMP errors to forwarded traffic "
                 "will be dropped",
                 tun->name);
@@ -457,13 +470,14 @@ mqvpn_tun_set_addr6(mqvpn_tun_t *tun, const char *addr6_str, int prefix_len)
     }
 
     /*
-     * First, try to enable IPv6 globally and on this interface via procfs.
-     * These writes may fail if the procfs entries don't exist yet — that's OK,
+     * Enable IPv6 on this interface only. The host-wide switches
+     * (conf/all, conf/default) stay as the administrator set them: writing
+     * them would turn IPv6 on for every other interface, the uplinks
+     * included, and nothing would turn it off again. The kernel checks
+     * disable_ipv6 per interface, so the TUN's own entry is enough.
+     * This write may fail if the procfs entry doesn't exist yet — that's OK,
      * the netlink call below will create inet6_dev as a side effect.
      */
-    tun_write_proc("/proc/sys/net/ipv6/conf/all/disable_ipv6", "0");
-    tun_write_proc("/proc/sys/net/ipv6/conf/default/disable_ipv6", "0");
-
     char path[128];
     snprintf(path, sizeof(path), "/proc/sys/net/ipv6/conf/%s/disable_ipv6", tun->name);
     tun_write_proc(path, "0");

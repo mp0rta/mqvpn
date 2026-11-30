@@ -51,6 +51,7 @@ import com.mqvpn.app.data.applySplitChoice
 import com.mqvpn.app.data.splitChoice
 import com.mqvpn.app.ui.LogEvent
 import com.mqvpn.app.ui.MqvpnViewModel
+import com.mqvpn.app.ui.PasteLinkButton
 import com.mqvpn.app.ui.SettingsViewModel
 import com.mqvpn.app.ui.components.Hairline
 import com.mqvpn.app.ui.components.LAST_PATH_CAPTION
@@ -93,7 +94,7 @@ fun SettingsScreen(
     val addrText by settingsVm.addressText.collectAsStateWithLifecycle()
     val addr = addrText
         ?: if (s.serverAddress.isBlank()) "" else ServerAddressField.format(s.serverAddress, s.serverPort)
-    var keyShown by rememberSaveable { mutableStateOf(false) }
+    val keyShown by settingsVm.keyShown.collectAsStateWithLifecycle()
     var advOpen by rememberSaveable { mutableStateOf(false) }
     var logOpen by rememberSaveable { mutableStateOf(false) }
     var btBlocked by rememberSaveable { mutableStateOf(false) }
@@ -113,6 +114,8 @@ fun SettingsScreen(
             SectionLabel("Server")
             MqCard(padding = PaddingValuesRows) {
                 Column {
+                    PasteLinkButton(settingsVm)
+                    Hairline()
                     Column(Modifier.padding(vertical = 8.dp)) {
                         OutlinedTextField(
                             value = addr,
@@ -152,13 +155,22 @@ fun SettingsScreen(
                             enabled = editable,
                             visualTransformation = if (keyShown) VisualTransformation.None else PasswordVisualTransformation(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                            trailingIcon = { TextButton({ keyShown = !keyShown }) { Text(if (keyShown) "Hide" else "Show", color = c.accent, fontSize = 12.sp) } },
+                            trailingIcon = { TextButton(settingsVm::toggleKeyShown) { Text(if (keyShown) "Hide" else "Show", color = c.accent, fontSize = 12.sp) } },
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
                     Hairline()
-                    ToggleRow("Trust self-signed certificate", "Only for test servers you own", s.insecure, editable, last = true) { v ->
-                        settingsVm.update { it.copy(insecure = v) }
+                    if (s.serverPin.isNotEmpty()) {
+                        Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Server key pinned", color = c.text, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                            TextButton({ settingsVm.update { it.copy(serverPin = "") } }, enabled = editable) {
+                                Text("Remove", color = c.accent, fontSize = 12.sp)
+                            }
+                        }
+                    } else {
+                        ToggleRow("Trust self-signed certificate", "Only for test servers you own", s.insecure, editable, last = true) { v ->
+                            settingsVm.update { it.copy(insecure = v) }
+                        }
                     }
                 }
             }

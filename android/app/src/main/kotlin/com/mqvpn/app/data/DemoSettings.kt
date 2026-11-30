@@ -4,6 +4,7 @@
 package com.mqvpn.app.data
 
 import com.mqvpn.sdk.core.model.MqvpnConfig
+import com.mqvpn.sdk.core.model.MqvpnLink
 import com.mqvpn.sdk.network.PathType
 
 /**
@@ -38,6 +39,8 @@ data class DemoSettings(
      * renaming a PathType needs a migration.
      */
     val backupPaths: Set<String> = setOf(PathType.CELLULAR.name),
+    /** Pin of the server's public key from a connection link; "" = none. Never set together with [insecure]. */
+    val serverPin: String = "",
 ) {
     enum class SchedulerChoice { DEFAULT, MIN_RTT, WLB, FAILOVER }
 
@@ -86,12 +89,14 @@ data class DemoSettings(
         require(!redundantEnabled || redundantPortsValid()) {
             "Redundant Ports is not a valid port list"
         }
+        require(serverPin.isEmpty() || !insecure) { "A pinned server cannot also trust any certificate" }
         return MqvpnConfig(
             serverAddress = serverAddress.trim(),
             serverPort = serverPort,
             tlsServerName = tlsServerName.trim().ifEmpty { null },
             authKey = authKey.trim(),
             insecure = insecure,
+            serverPin = serverPin.ifEmpty { null },
             killSwitch = killSwitch,
             reorderEnabled = reorderEnabled,
             reorderProfile = reorderProfileEnum(),
@@ -183,3 +188,10 @@ fun DemoSettings.withRole(type: PathType, role: PathRole, setOn: (DemoSettings, 
         PathRole.USE -> s.copy(backupPaths = s.backupPaths - type.name)
     }
 }
+
+/** The server part of [link] replaces this one's; everything else is kept. */
+fun DemoSettings.withLink(link: MqvpnLink): DemoSettings =
+    copy(
+        serverAddress = link.host, serverPort = link.port, authKey = link.authKey,
+        serverPin = link.pin, insecure = false, tlsServerName = "",
+    )

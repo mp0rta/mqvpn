@@ -2,6 +2,7 @@
 // Copyright (c) 2026 mp0rta and mqvpn contributors
 
 import SwiftUI
+import UIKit
 
 // Tab containers: the only views that observe the app's objects. Each one
 // observes just what its screen shows and hands the screen plain values and
@@ -60,7 +61,7 @@ struct PathsTab: View {
         PathsScreen(live: controller.viewState == .connected,
                     cards: transportCards(live.frame, available: availability.kinds),
                     policy: controller.settings.draft.paths,
-                    backupMode: controller.settings.draft.split.usesBackupPaths, editable: controller.isEditable,
+                    backupMode: controller.settings.draft.split.usesBackupPaths, editable: controller.canEditSettings,
                     setPolicy: { p in controller.settings.update { $0.paths = p } })
     }
 }
@@ -85,11 +86,12 @@ struct SettingsTab: View {
     @State private var path: [SettingsRoute] = []
 
     var body: some View {
-        let form = SettingsForm(controller.settings, editable: controller.isEditable)
+        let form = SettingsForm(controller.settings, editable: controller.canEditSettings)
         NavigationStack(path: $path) {
             SettingsScreen(form: form, events: eventLog.events,
                            tunnel: controller.viewState == .connected ? controller.facts?.tunnel : nil,
-                           onNavigate: { path.append($0) }, onRunSetup: onRunSetup, onOpenPaths: onOpenPaths)
+                           onNavigate: { path.append($0) }, onRunSetup: onRunSetup, onOpenPaths: onOpenPaths,
+                           onPasteLink: { controller.settings.offerLink(UIPasteboard.general.string ?? UIPasteboard.general.url?.absoluteString ?? "") })
                 .toolbar(.hidden, for: .navigationBar)
                 .navigationDestination(for: SettingsRoute.self) { route in
                     SettingsDetail(controller: controller, route: route, back: pop)
@@ -109,7 +111,7 @@ private struct SettingsDetail: View {
     let back: () -> Void
 
     var body: some View {
-        let form = SettingsForm(controller.settings, editable: controller.isEditable)
+        let form = SettingsForm(controller.settings, editable: controller.canEditSettings)
         switch route {
         case .reorder: ReorderDetailScreen(form: form, back: back)
         case .hybrid: HybridDetailScreen(form: form, back: back)
@@ -125,12 +127,13 @@ struct SetupTab: View {
 
     var body: some View {
         let settings = controller.settings
-        SetupScreen(form: SettingsForm(settings, editable: true), available: availability.kinds,
+        SetupScreen(form: SettingsForm(settings, editable: controller.canEditSettings), available: availability.kinds,
                     finish: {
                         if await settings.commitFirst() { return nil }
                         return settings.saveError ?? settings.fieldErrors.values.sorted().first
                             ?? "Settings could not be saved"
                     },
-                    onDone: onDone)
+                    onDone: onDone,
+                    onPasteLink: { settings.offerLink(UIPasteboard.general.string ?? UIPasteboard.general.url?.absoluteString ?? "") })
     }
 }

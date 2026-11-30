@@ -81,6 +81,51 @@ static int g_tests_passed = 0;
 
 /* ── Config tests ── */
 
+/* RFC 9484 §4.7.1: what the client accepts as an ADDRESS_ASSIGN payload.
+ * Each Assigned Address is request id, IP version, address, prefix length. */
+TEST(address_assign_validate)
+{
+    static const uint8_t v4_host[] = {0, 4, 10, 0, 0, 2, 32};
+    static const uint8_t v4_net[] = {0, 4, 10, 0, 0, 0, 24};
+    static const uint8_t v4_any[] = {0, 4, 0, 0, 0, 0, 0};
+    static const uint8_t v6_host[] = {0, 6, 0xfd, 0, 0, 0, 0, 0, 0,  0,
+                                      0, 0, 0,    0, 0, 0, 0, 2, 128};
+    static const uint8_t both[] = {0, 4, 10, 0, 0, 2, 32, 0, 6, 0xfd, 0, 0, 0,
+                                   0, 0, 0,  0, 0, 0, 0,  0, 0, 0,    0, 2, 128};
+    ASSERT_EQ(mqvpn_address_assign_validate(v4_host, sizeof(v4_host)), 0);
+    ASSERT_EQ(mqvpn_address_assign_validate(v4_net, sizeof(v4_net)), 0);
+    ASSERT_EQ(mqvpn_address_assign_validate(v4_any, sizeof(v4_any)), 0);
+    ASSERT_EQ(mqvpn_address_assign_validate(v6_host, sizeof(v6_host)), 0);
+    ASSERT_EQ(mqvpn_address_assign_validate(both, sizeof(both)), 0);
+    ASSERT_EQ(mqvpn_address_assign_validate(both, 0), 0); /* no address */
+
+    /* prefix longer than the address */
+    static const uint8_t v4_33[] = {0, 4, 10, 0, 0, 2, 33};
+    static const uint8_t v4_255[] = {0, 4, 0, 0, 0, 0, 255};
+    static const uint8_t v6_129[] = {0, 6, 0xfd, 0, 0, 0, 0, 0, 0,  0,
+                                     0, 0, 0,    0, 0, 0, 0, 0, 129};
+    ASSERT_EQ(mqvpn_address_assign_validate(v4_33, sizeof(v4_33)), -1);
+    ASSERT_EQ(mqvpn_address_assign_validate(v4_255, sizeof(v4_255)), -1);
+    ASSERT_EQ(mqvpn_address_assign_validate(v6_129, sizeof(v6_129)), -1);
+
+    /* address bits set beyond the prefix */
+    static const uint8_t v4_host_bits[] = {0, 4, 10, 0, 0, 2, 24};
+    static const uint8_t v4_bit_31[] = {0, 4, 10, 0, 0, 1, 31};
+    static const uint8_t v6_host_bits[] = {0, 6, 0xfd, 0, 0, 0, 0, 0, 0,  0,
+                                           0, 0, 0,    0, 0, 0, 0, 2, 112};
+    ASSERT_EQ(mqvpn_address_assign_validate(v4_host_bits, sizeof(v4_host_bits)), -1);
+    ASSERT_EQ(mqvpn_address_assign_validate(v4_bit_31, sizeof(v4_bit_31)), -1);
+    ASSERT_EQ(mqvpn_address_assign_validate(v6_host_bits, sizeof(v6_host_bits)), -1);
+
+    /* does not parse: unknown IP version, truncated, a bad second address */
+    static const uint8_t ver5[] = {0, 5, 10, 0, 0, 2, 32};
+    static const uint8_t second_bad[] = {0, 4, 10, 0, 0, 2, 32, 0, 4, 10, 0, 0, 3, 40};
+    ASSERT_EQ(mqvpn_address_assign_validate(ver5, sizeof(ver5)), -1);
+    ASSERT_EQ(mqvpn_address_assign_validate(v4_host, sizeof(v4_host) - 1), -1);
+    ASSERT_EQ(mqvpn_address_assign_validate(v6_host, sizeof(v6_host) - 1), -1);
+    ASSERT_EQ(mqvpn_address_assign_validate(second_bad, sizeof(second_bad)), -1);
+}
+
 TEST(config_new_free)
 {
     mqvpn_config_t *cfg = mqvpn_config_new();
@@ -4745,6 +4790,7 @@ main(void)
 
     /* Utility tests */
     run_generate_key();
+    run_address_assign_validate();
 
     printf("\n  %d/%d tests passed\n", g_tests_passed, g_tests_run);
     return g_tests_passed == g_tests_run ? 0 : 1;

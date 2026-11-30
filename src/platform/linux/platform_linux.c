@@ -8,7 +8,7 @@
  *   - libevent event loop driving tick()
  *   - TUN device creation and I/O
  *   - UDP path sockets, one slot each (path_table.c)
- *   - Signal handling (SIGINT/SIGTERM)
+ *   - Signal handling (posix/stop_signals.h)
  *
  * Routing and killswitch are in separate files (routing.c, killswitch.c).
  */
@@ -486,6 +486,8 @@ on_signal(evutil_socket_t sig, short what, void *arg)
 int
 linux_platform_run_client(const mqvpn_client_cfg_t *cfg)
 {
+    mqvpn_ignore_sigpipe();
+
     int rc = 1;
     platform_ctx_t ctx;
     memset(&ctx, 0, sizeof(ctx));
@@ -513,6 +515,8 @@ linux_platform_run_client(const mqvpn_client_cfg_t *cfg)
     snprintf(ctx.dns.tun_name, sizeof(ctx.dns.tun_name), "%s", ctx.tun_name_cfg);
     for (int i = 0; i < cfg->n_dns; i++)
         mqvpn_dns_add_server(&ctx.dns, cfg->dns_servers[i]);
+    /* Even with no DNS configured now: an earlier run may have had one. */
+    mqvpn_dns_restore_stale(&ctx.dns);
 
     /* Resolve server address */
     if (mqvpn_resolve_host(cfg->server_addr, &ctx.server_addr, &ctx.server_addrlen) < 0) {
@@ -633,10 +637,7 @@ linux_platform_run_client(const mqvpn_client_cfg_t *cfg)
     setup_netlink(&ctx);
 
     /* Signal handlers */
-    ctx.ev_sigint = evsignal_new(ctx.eb, SIGINT, on_signal, &ctx);
-    ctx.ev_sigterm = evsignal_new(ctx.eb, SIGTERM, on_signal, &ctx);
-    event_add(ctx.ev_sigint, NULL);
-    event_add(ctx.ev_sigterm, NULL);
+    mqvpn_stop_signals_add(&ctx.stop_signals, ctx.eb, on_signal, &ctx);
 
     /* Tick timer */
     ctx.ev_tick = event_new(ctx.eb, -1, 0, on_tick_timer, &ctx);
@@ -712,14 +713,7 @@ cleanup:
         event_del(ctx.ev_tick);
         event_free(ctx.ev_tick);
     }
-    if (ctx.ev_sigint) {
-        event_del(ctx.ev_sigint);
-        event_free(ctx.ev_sigint);
-    }
-    if (ctx.ev_sigterm) {
-        event_del(ctx.ev_sigterm);
-        event_free(ctx.ev_sigterm);
-    }
+    mqvpn_stop_signals_free(&ctx.stop_signals);
     if (ctx.ev_status) {
         event_del(ctx.ev_status);
         event_free(ctx.ev_status);
@@ -774,8 +768,7 @@ typedef struct server_platform_ctx_s {
     struct event *ev_tick;
     struct event *ev_tun;
     struct event *ev_socket;
-    struct event *ev_sigint;
-    struct event *ev_sigterm;
+    mqvpn_stop_signals_t stop_signals;
     mqvpn_tun_t tun;
     int tun_up;
     int tun_offload; /* [Advanced] TunOffload */
@@ -1144,6 +1137,8 @@ svr_rx_stats(void *arg, uint64_t *receives, uint64_t *datagrams, uint64_t *queue
 int
 linux_platform_run_server(const mqvpn_server_cfg_t *cfg)
 {
+    mqvpn_ignore_sigpipe();
+
     int rc = 1;
     server_platform_ctx_t sp;
     memset(&sp, 0, sizeof(sp));
@@ -1297,10 +1292,7 @@ linux_platform_run_server(const mqvpn_server_cfg_t *cfg)
     event_add(sp.ev_socket, NULL);
 
     /* Signal handlers */
-    sp.ev_sigint = evsignal_new(sp.eb, SIGINT, svr_on_signal, &sp);
-    sp.ev_sigterm = evsignal_new(sp.eb, SIGTERM, svr_on_signal, &sp);
-    event_add(sp.ev_sigint, NULL);
-    event_add(sp.ev_sigterm, NULL);
+    mqvpn_stop_signals_add(&sp.stop_signals, sp.eb, svr_on_signal, &sp);
 
     /* Tick timer */
     sp.ev_tick = event_new(sp.eb, -1, 0, svr_on_tick, &sp);
@@ -1372,14 +1364,7 @@ cleanup:
         event_del(sp.ev_tick);
         event_free(sp.ev_tick);
     }
-    if (sp.ev_sigint) {
-        event_del(sp.ev_sigint);
-        event_free(sp.ev_sigint);
-    }
-    if (sp.ev_sigterm) {
-        event_del(sp.ev_sigterm);
-        event_free(sp.ev_sigterm);
-    }
+    mqvpn_stop_signals_free(&sp.stop_signals);
     /* After server destroy: teardown may call egress_fd_unregister for any
      * still-open egress fds, which scans this registry — free it only once
      * the server is gone (but before the event base the events belong to). */

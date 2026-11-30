@@ -1260,6 +1260,13 @@ mqvpn_reorder_rx_tick(mqvpn_reorder_rx_t *rx, uint64_t now_us)
     }
 }
 
+uint64_t
+mqvpn_reorder_rx_next_deadline_us(const mqvpn_reorder_rx_t *rx)
+{
+    if (!rx || rx->n_flows == 0) return UINT64_MAX;
+    return rx->next_gap_us;
+}
+
 void
 mqvpn_reorder_rx_get_stats(const mqvpn_reorder_rx_t *rx, mqvpn_reorder_stats_t *out)
 {

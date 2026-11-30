@@ -165,6 +165,11 @@ struct mqvpn_server_s {
     mqvpn_server_callbacks_t cbs;
     void *user_ctx;
 
+    /* Set once the server has held a credential (at creation or by
+     * add_user) and never cleared: removing the last one then refuses every
+     * client instead of opening the server. */
+    int auth_required;
+
     /* xquic engine */
     xqc_engine_t *engine;
     /* holds a share of the process's xquic clock (mqvpn_xqc_clock_acquire) */
@@ -1402,6 +1407,12 @@ svr_parse_request_headers(mqvpn_server_t *s, xqc_http_headers_t *headers,
 int
 svr_auth_required(const mqvpn_server_t *s)
 {
+    return s->auth_required;
+}
+
+static int
+svr_has_credential(const mqvpn_server_t *s)
+{
     return (s->config.auth_key[0] != '\0') || (s->config.n_users > 0);
 }
 
@@ -2251,6 +2262,7 @@ mqvpn_server_new(const mqvpn_config_t *cfg, const mqvpn_server_callbacks_t *cbs,
     if (!s) return NULL;
 
     memcpy(&s->config, cfg, sizeof(*cfg));
+    s->auth_required = svr_has_credential(s);
     /* Clamp to the caller's struct_size: a platform built against an older
      * (shorter) callbacks struct must not be over-read — appended fields
      * stay NULL (s is calloc'd), which is the "callback unset" state. */
@@ -3239,6 +3251,7 @@ mqvpn_server_add_user_ip(mqvpn_server_t *s, const char *username, const char *ke
     uint32_t old_ip = svr_user_fixed_ip(s, username);
     int rc = mqvpn_config_add_user_ip(&s->config, username, key, ip);
     if (rc != MQVPN_OK) return rc;
+    s->auth_required = 1;
 
     uint32_t new_ip = svr_user_fixed_ip(s, username);
     if (new_ip != old_ip) {
@@ -3293,6 +3306,9 @@ mqvpn_server_remove_user(mqvpn_server_t *s, const char *username)
             xqc_h3_conn_close(s->engine, &conn->cid);
         }
     }
+
+    if (!svr_has_credential(s))
+        LOG_W(s, "no credential left: every client is refused until a user is added");
 
     return MQVPN_OK;
 }
@@ -3497,6 +3513,25 @@ mqvpn_server_get_interest(const mqvpn_server_t *s, mqvpn_interest_t *out)
     if (s->tcp_egress_flow_list_head != NULL && out->next_timer_ms > 1000)
         out->next_timer_ms = 1000;
 #endif
+    /* Reorder gap deadlines are not xquic timers either: a flow stalled behind
+     * a lost datagram sends nothing, so without this the timeout waits for the
+     * next unrelated wake (seconds on a quiet connection). */
+    if (s->config.reorder.mode != MQVPN_REORDER_OFF && s->n_sessions > 0) {
+        uint64_t deadline = UINT64_MAX;
+        for (int i = 1; i <= MQVPN_ADDR_POOL_MAX; i++) {
+            const svr_conn_t *conn = s->sessions[i];
+            if (!conn || !conn->reorder_rx) continue;
+            uint64_t d = mqvpn_reorder_rx_next_deadline_us(conn->reorder_rx);
+            if (d < deadline) deadline = d;
+        }
+        if (deadline != UINT64_MAX) {
+            uint64_t t = now_us();
+            /* Compared as uint64: MaxWaitMs has no upper bound, so the
+             * remaining time may not fit an int. */
+            uint64_t gms = deadline > t ? (deadline - t) / 1000 + 1 : 1;
+            if (gms < (uint64_t)out->next_timer_ms) out->next_timer_ms = (int)gms;
+        }
+    }
     out->tun_readable = 1;
     out->is_idle = (s->n_sessions == 0) ? 1 : 0;
     return MQVPN_OK;

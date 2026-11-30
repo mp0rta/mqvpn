@@ -127,8 +127,11 @@ ip netns exec "$NS_C" ip route add default via 192.168.50.2 dev veth-c-dp
 ip netns exec "$NS_S" sysctl -w net.ipv4.ip_forward=1 >/dev/null
 ip netns exec "$NS_S" sysctl -w net.ipv6.conf.all.forwarding=1 >/dev/null
 
-# Enable IPv6 in client namespace (may be disabled by default)
-ip netns exec "$NS_C" sysctl -w net.ipv6.conf.all.disable_ipv6=0 >/dev/null 2>&1 || true
+# The client is a host whose administrator disabled IPv6: the tunnel must
+# still carry IPv6, and must leave it off everywhere else (Test 2b).
+ip netns exec "$NS_C" sysctl -w net.ipv6.conf.all.disable_ipv6=1 >/dev/null
+ip netns exec "$NS_C" sysctl -w net.ipv6.conf.default.disable_ipv6=1 >/dev/null
+# Enable IPv6 in server namespace (may be disabled by default)
 ip netns exec "$NS_S" sysctl -w net.ipv6.conf.all.disable_ipv6=0 >/dev/null 2>&1 || true
 
 # Set up NAT in server namespace
@@ -239,6 +242,22 @@ else
     echo ""
     echo "--- Client log ---"
     cat "${WORK_DIR}/client.log"
+    exit 1
+fi
+
+# ---- Test 2b: IPv6 stays off outside the tunnel ----
+echo ""
+echo "=== Test 2b: host-wide IPv6 setting untouched ==="
+V6_OFF=""
+for key in all default veth-c-dp; do
+    V6_OFF="${V6_OFF}${key}=$(ip netns exec "$NS_C" sysctl -n "net.ipv6.conf.${key}.disable_ipv6") "
+done
+if [ "$V6_OFF" = "all=1 default=1 veth-c-dp=1 " ]; then
+    echo "OK: disable_ipv6 ${V6_OFF}"
+    echo "=== Test 2b (host-wide IPv6 setting untouched): PASS ==="
+else
+    echo "=== Test 2b (host-wide IPv6 setting untouched): FAIL ==="
+    echo "disable_ipv6 is ${V6_OFF}, want all=1 default=1 veth-c-dp=1"
     exit 1
 fi
 
