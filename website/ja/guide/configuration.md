@@ -484,7 +484,7 @@ PathMTU                    1500 bytes
 
 マルチパスでは各パスを探索し、接続は最も小さいパスのサイズを使います。後から追加されたパスは開始サイズから始まるため、そのパスの探索が済むまで接続は開始サイズに戻ります。検証中のパスは数に入らないため、通らないパスがあっても接続のサイズは下がりません。
 
-PMTUD は Linux・macOS・Windows のクライアントと Linux のサーバーで動作します。Android SDK では `MqvpnConfig` に `pmtud = true`（上限には `pathMtu`）を設定します。Android は TUN MTU をトンネル確立時にしか設定できないため、1280 のままです。経路が小さくなってもトンネルは動作し続けますが、アップロードは探索した大きなサイズを使いません。
+PMTUD は Linux・macOS・Windows のクライアントと Linux のサーバーで動作します。Android と iOS のアプリでは、設定 → Advanced の **Adjust packet size automatically** をオンにします。Android SDK では `MqvpnConfig` に `pmtud = true`（上限には `pathMtu`）を設定します。Android と iOS は TUN MTU をトンネル確立時にだけ設定するため、1280 のままです。この 2 つでの効果は、経路が小さくなっても通信が切れないことだけです。アップロードは探索した大きなサイズを使いません。
 
 ### mqvpn トンネル内で別のトンネルを使う場合
 

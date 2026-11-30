@@ -502,7 +502,7 @@ The client's TUN MTU follows the discovered size, down as well as up. The server
 
 With multipath, every path is probed, and the connection uses the size of the smallest one. A path that is added later starts from the start size, so the connection goes back down to it until the new path is probed. A path that is still being validated does not count, so one that never gets through does not hold the connection back.
 
-PMTUD works on Linux, macOS and Windows clients and on Linux servers. In the Android SDK, set `pmtud = true` (and `pathMtu` for the upper limit) in `MqvpnConfig`. Android sets the TUN MTU only when the tunnel comes up, so there it stays at 1280: PMTUD still keeps the tunnel working when the path gets smaller, but uploads do not use a larger discovered size.
+PMTUD works on Linux, macOS and Windows clients and on Linux servers. In the Android and iOS apps, turn on **Adjust packet size automatically** under Settings → Advanced; in the Android SDK, set `pmtud = true` (and `pathMtu` for the upper limit) in `MqvpnConfig`. Android and iOS set the TUN MTU only when the tunnel comes up, so there it stays at 1280. On those two the only effect is that the tunnel keeps working when the path gets smaller: uploads do not use a larger discovered size.
 
 ### Running other tunnels inside mqvpn
 
