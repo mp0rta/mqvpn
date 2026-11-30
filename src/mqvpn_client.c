@@ -4910,6 +4910,18 @@ mqvpn_client_get_interest(const mqvpn_client_t *c, mqvpn_interest_t *out)
     }
 #endif
 
+    /* Reorder gap deadline: shorten-only like the timers above. A flow stalled
+     * behind a lost datagram sends nothing, so without this the timeout waits
+     * for the next unrelated xquic wake (seconds on a quiet connection). */
+    if (c->conn && c->conn->reorder_rx) {
+        uint64_t deadline = mqvpn_reorder_rx_next_deadline_us(c->conn->reorder_rx);
+        if (deadline != UINT64_MAX) {
+            uint64_t t = client_now_us(c);
+            int gms = deadline > t ? (int)((deadline - t) / 1000) + 1 : 1;
+            if (ms > 0 && gms < ms) ms = gms;
+        }
+    }
+
     out->next_timer_ms = ms > 0 ? ms : 1;
     out->tun_readable = (c->tun_active && !(c->conn && c->conn->backpressure)) ? 1 : 0;
     out->is_idle = (c->state != MQVPN_STATE_ESTABLISHED) ? 1 : 0;

@@ -3408,6 +3408,23 @@ mqvpn_server_get_interest(const mqvpn_server_t *s, mqvpn_interest_t *out)
     if (s->tcp_egress_flow_list_head != NULL && out->next_timer_ms > 1000)
         out->next_timer_ms = 1000;
 #endif
+    /* Reorder gap deadlines are not xquic timers either: a flow stalled behind
+     * a lost datagram sends nothing, so without this the timeout waits for the
+     * next unrelated wake (seconds on a quiet connection). */
+    if (s->config.reorder.mode != MQVPN_REORDER_OFF && s->n_sessions > 0) {
+        uint64_t deadline = UINT64_MAX;
+        for (int i = 1; i <= MQVPN_ADDR_POOL_MAX; i++) {
+            const svr_conn_t *conn = s->sessions[i];
+            if (!conn || !conn->reorder_rx) continue;
+            uint64_t d = mqvpn_reorder_rx_next_deadline_us(conn->reorder_rx);
+            if (d < deadline) deadline = d;
+        }
+        if (deadline != UINT64_MAX) {
+            uint64_t t = now_us();
+            int gms = deadline > t ? (int)((deadline - t) / 1000) + 1 : 1;
+            if (gms < out->next_timer_ms) out->next_timer_ms = gms;
+        }
+    }
     out->tun_readable = 1;
     out->is_idle = (s->n_sessions == 0) ? 1 : 0;
     return MQVPN_OK;

@@ -564,6 +564,34 @@ test_rx_timeout_skip_advances(void)
 }
 
 static void
+test_rx_next_deadline_tracks_armed_gap(void)
+{
+    /* get_interest wakes for the gap deadline: none before a flow exists or
+     * after the buffer drains, the armed deadline in between. */
+    recorder_t rec = {0};
+    mqvpn_reorder_config_t c = rx_cfg();
+    c.max_wait_ms = 30;
+    mqvpn_reorder_rx_t *rx = mqvpn_reorder_rx_new(&c, 0x1, mock_deliver, &rec);
+    uint8_t buf[256];
+    ASSERT_TRUE(mqvpn_reorder_rx_next_deadline_us(rx) == UINT64_MAX, "no flow: none");
+    ASSERT_TRUE(mqvpn_reorder_rx_next_deadline_us(NULL) == UINT64_MAX, "NULL: none");
+
+    size_t n = build_reorder_dgram(buf, 0, 0, 1, 5000, 443, 100);
+    mqvpn_reorder_rx_on_packet(rx, buf, n, 1000);
+    mqvpn_reorder_rx_tick(rx, 1500); /* first sweep: nothing armed */
+    ASSERT_TRUE(mqvpn_reorder_rx_next_deadline_us(rx) == UINT64_MAX, "in order: none");
+
+    n = build_reorder_dgram(buf, 0, 2, 3, 5000, 443, 100);
+    mqvpn_reorder_rx_on_packet(rx, buf, n, 2000);
+    ASSERT_TRUE(mqvpn_reorder_rx_next_deadline_us(rx) == 2000 + 30000, "armed deadline");
+
+    mqvpn_reorder_rx_tick(rx, 2000 + 30000); /* timeout drains the buffer */
+    ASSERT_EQ_INT(rec.n, 2, "timeout delivered the buffered packet");
+    ASSERT_TRUE(mqvpn_reorder_rx_next_deadline_us(rx) == UINT64_MAX, "drained: none");
+    mqvpn_reorder_rx_free(rx);
+}
+
+static void
 test_rx_timeout_skip_rearms_when_nonempty(void)
 {
     /* §12.1: timeout that skips but leaves the buffer non-empty REARMS a fresh
@@ -2303,6 +2331,8 @@ main(void)
     test_latency_percentile_from_buckets();
     test_latency_overflow_boundary_and_max();
     test_stats_accumulate_carries_residence();
+
+    test_rx_next_deadline_tracks_armed_gap();
 
     fprintf(stderr, "test_reorder_rx: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
