@@ -69,6 +69,9 @@ From release 0.21.0 you can run the server in a container.
 The forwarding and NAT settings that mqvpn makes go inside the container; it does not change the host's settings.
 Docker itself manages the host rules that publishing the port needs.
 
+In a container, the optimization that receives packets in batches (UDP GRO) does not take effect.
+If performance matters most, install on the host with the deb or the install script.
+
 ```bash
 docker run -d --name mqvpn --restart unless-stopped \
   --cap-drop all --cap-add NET_ADMIN --cap-add NET_BIND_SERVICE \

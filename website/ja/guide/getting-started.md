@@ -69,6 +69,9 @@ curl -fsSL https://github.com/mp0rta/mqvpn/releases/latest/download/install.sh \
 mqvpn が行う転送と NAT の設定はコンテナの中に入り、ホストの設定は書き換えません。
 ポートの公開に必要なホスト側のルールは、Docker が管理します。
 
+コンテナでは、受信をまとめて処理する最適化（UDP GRO）が効きません。
+パフォーマンスを優先する場合は、deb かインストールスクリプトでホストに直接入れてください。
+
 ```bash
 docker run -d --name mqvpn --restart unless-stopped \
   --cap-drop all --cap-add NET_ADMIN --cap-add NET_BIND_SERVICE \
