@@ -292,6 +292,14 @@ reject_busy(mgmt_listener_t *l, evutil_socket_t fd)
         (void)send(fd, line.buf, (int)line.len, MSG_NOSIGNAL);
     free(line.buf);
     yyjson_mut_doc_free(doc);
+    /* Windows resets a connection that is closed with unread input, and the
+     * reset discards the BUSY line on the peer's side: announce the end of
+     * our output and drop what the peer sent so far (the fd is non-blocking). */
+    shutdown(fd, MGMT_SHUT_WR);
+    {
+        char junk[512];
+        while (recv(fd, junk, sizeof(junk), 0) > 0) {}
+    }
     evutil_closesocket(fd);
 }
 

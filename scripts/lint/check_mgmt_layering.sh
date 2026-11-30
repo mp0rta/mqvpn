@@ -12,7 +12,7 @@
 #  2. src/platform/common/mgmt_conn.c (connection layer) includes none of
 #     sys/un.h, afunix.h, sys/stat.h, unistd.h, windows.h, aclapi.h, sddl.h:
 #     it never creates, chmods or unlinks a listener. The socket header it
-#     needs for shutdown() and send() is allowed.
+#     needs for shutdown(), send() and recv() is allowed.
 #  3. Every #include "..." in src/cli/*.[ch] that resolves to a file under
 #     src/ lives in src/cli/, src/common/ipc/ or is src/json_util.h.
 #     (libmqvpn.h is outside src/ and allowed.) yyjson.h is reached only
