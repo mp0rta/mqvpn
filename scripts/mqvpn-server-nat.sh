@@ -47,7 +47,10 @@ setup() {
 
     # Save and enable IP forwarding
     sysctl -n net.ipv4.ip_forward > "$STATE_DIR/orig_ip_forward.$TUN_NAME"
-    sysctl -w net.ipv4.ip_forward=1 >/dev/null
+    # Already on: skip the write (read-only inside a container).
+    if [ "$(cat "$STATE_DIR/orig_ip_forward.$TUN_NAME")" != 1 ]; then
+        sysctl -w net.ipv4.ip_forward=1 >/dev/null
+    fi
 
     NAT_IFACE=$(detect_iface)
     if [ -z "$NAT_IFACE" ]; then
@@ -66,7 +69,9 @@ setup() {
     # IPv6 forwarding + FORWARD + NAT66 rules
     if [ -n "$SUBNET6" ]; then
         sysctl -n net.ipv6.conf.all.forwarding > "$STATE_DIR/orig_ip6_forward.$TUN_NAME"
-        sysctl -w net.ipv6.conf.all.forwarding=1 >/dev/null
+        if [ "$(cat "$STATE_DIR/orig_ip6_forward.$TUN_NAME")" != 1 ]; then
+            sysctl -w net.ipv6.conf.all.forwarding=1 >/dev/null
+        fi
         ip6tables -I FORWARD -i "$TUN_NAME" -s "$SUBNET6" -j ACCEPT \
             -m comment --comment "$COMMENT"
         ip6tables -I FORWARD -o "$TUN_NAME" -d "$SUBNET6" -j ACCEPT \
