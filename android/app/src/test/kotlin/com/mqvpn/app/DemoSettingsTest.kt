@@ -74,6 +74,12 @@ class DemoSettingsTest {
         DemoSettings(serverAddress = "h", authKey = "k", serverPin = PIN, insecure = true).toMqvpnConfig()
     }
 
+    @Test
+    fun `toMqvpnConfig carries pmtud, off by default`() {
+        assertFalse(DemoSettings().toMqvpnConfig().pmtud)
+        assertTrue(DemoSettings(pmtud = true).toMqvpnConfig().pmtud)
+    }
+
     // -- defaults -----------------------------------------------------------
 
     @Test

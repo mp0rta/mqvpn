@@ -105,6 +105,9 @@ func runPureCases() -> Int {
         PathPolicy(wifi: false, cellular: true).merged(into: &mk)
         check(ProtectionSettings(providerConfiguration: mk) == ProtectionSettings(killSwitch: true, autoReconnect: false), "protection round-trip")
         check(PathPolicy(providerConfiguration: mk) == PathPolicy(wifi: false, cellular: true), "path round-trip")
+        check(!PacketSizeSettings(providerConfiguration: legacy).pmtud, "pmtud defaults off")
+        check(PacketSizeSettings(providerConfiguration: PacketSizeSettings(pmtud: true).toProviderConfiguration()).pmtud, "pmtud round-trip")
+        check(!PacketSizeSettings(providerConfiguration: ["pmtud": NSNumber(value: 1)]).pmtud, "pmtud must be a bool")
         check(mk["pathWifi"] != nil && mk["pathCellular"] != nil && mk["pathBackup"] != nil && mk["killSwitch"] != nil && mk["autoReconnect"] != nil, "policy keys")
         for b: Set<TransportKind> in [[.wifi], [], [.wifi, .cellular]] {
             var bk: [String: Any] = [:]

@@ -24,6 +24,7 @@ struct AppDraft: Equatable {
                               redundantPorts: [], redundantPortsMalformed: false)
     var redundantPortsText = ""
     var protection = ProtectionSettings()
+    var packetSize = PacketSizeSettings()
     var paths = PathPolicy()
 
     /// Fields that can carry a validation error.

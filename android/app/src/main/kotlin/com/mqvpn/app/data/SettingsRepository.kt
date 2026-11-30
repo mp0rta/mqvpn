@@ -53,6 +53,7 @@ class SettingsRepository @Inject constructor(
         val SCHEDULER = stringPreferencesKey("scheduler")
         val BACKUP_PATHS = stringSetPreferencesKey("backup_paths")
         val SERVER_PIN = stringPreferencesKey("server_pin")
+        val PMTUD = booleanPreferencesKey("pmtud")
         val SCHEMA = intPreferencesKey("settings_schema_version")
     }
 
@@ -109,6 +110,7 @@ class SettingsRepository @Inject constructor(
                 scheduler = prefs[Keys.SCHEDULER] ?: defaults.scheduler,
                 backupPaths = prefs[Keys.BACKUP_PATHS] ?: defaults.backupPaths,
                 serverPin = prefs[Keys.SERVER_PIN] ?: defaults.serverPin,
+                pmtud = prefs[Keys.PMTUD] ?: defaults.pmtud,
             )
         }
 
@@ -135,6 +137,7 @@ class SettingsRepository @Inject constructor(
             prefs[Keys.AUTO_RECONNECT] = newSettings.autoReconnect
             prefs[Keys.SCHEDULER] = newSettings.scheduler
             prefs[Keys.BACKUP_PATHS] = newSettings.backupPaths
+            prefs[Keys.PMTUD] = newSettings.pmtud
         }
     }
 }

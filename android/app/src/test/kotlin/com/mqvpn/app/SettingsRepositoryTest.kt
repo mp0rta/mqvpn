@@ -110,6 +110,7 @@ class SettingsRepositoryTest {
             backupPaths = setOf("WIFI", "ETHERNET"),
             autoReconnect = false,
             scheduler = "WLB",
+            pmtud = true,
         )
 
         repo.save(nonDefault)
@@ -270,6 +271,7 @@ class SettingsRepositoryTest {
             backupPaths = setOf("WIFI", "ETHERNET"),
             autoReconnect = false,
             scheduler = "WLB",
+            pmtud = true,
         )
 
         repo.save(nonDefault)
