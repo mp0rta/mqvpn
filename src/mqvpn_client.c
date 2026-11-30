@@ -4917,8 +4917,10 @@ mqvpn_client_get_interest(const mqvpn_client_t *c, mqvpn_interest_t *out)
         uint64_t deadline = mqvpn_reorder_rx_next_deadline_us(c->conn->reorder_rx);
         if (deadline != UINT64_MAX) {
             uint64_t t = client_now_us(c);
-            int gms = deadline > t ? (int)((deadline - t) / 1000) + 1 : 1;
-            if (ms > 0 && gms < ms) ms = gms;
+            /* Compared as uint64: MaxWaitMs has no upper bound, so the
+             * remaining time may not fit an int. */
+            uint64_t gms = deadline > t ? (deadline - t) / 1000 + 1 : 1;
+            if (ms > 0 && gms < (uint64_t)ms) ms = (int)gms;
         }
     }
 

@@ -3421,8 +3421,10 @@ mqvpn_server_get_interest(const mqvpn_server_t *s, mqvpn_interest_t *out)
         }
         if (deadline != UINT64_MAX) {
             uint64_t t = now_us();
-            int gms = deadline > t ? (int)((deadline - t) / 1000) + 1 : 1;
-            if (gms < out->next_timer_ms) out->next_timer_ms = gms;
+            /* Compared as uint64: MaxWaitMs has no upper bound, so the
+             * remaining time may not fit an int. */
+            uint64_t gms = deadline > t ? (deadline - t) / 1000 + 1 : 1;
+            if (gms < (uint64_t)out->next_timer_ms) out->next_timer_ms = (int)gms;
         }
     }
     out->tun_readable = 1;
