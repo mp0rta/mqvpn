@@ -1738,6 +1738,154 @@ TEST(client_path_mtu_v6_minimum)
     g_lb_server_reorder = MQVPN_REORDER_OFF;
 }
 
+/* ---- Reorder gap deadline reaches get_interest ---- */
+
+static void
+tweak_reorder_wait_30(mqvpn_config_t *cfg)
+{
+    ASSERT_EQ(mqvpn_config_set_reorder_enabled(cfg, MQVPN_REORDER_ON), MQVPN_OK);
+    ASSERT_EQ(mqvpn_config_set_reorder_wait(cfg, 30), MQVPN_OK);
+}
+
+static double
+gap_now_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec * 1e3 + (double)ts.tv_nsec / 1e6;
+}
+
+/* Run both ends the way a platform loop does: each side ticks only when its
+ * own socket is readable or its own next_timer_ms has expired. (The shared
+ * loopback_pump_until ticks at least every 50 ms, which would hide a deadline
+ * that get_interest does not report.) Stops early once *watch reaches target. */
+static void
+gap_run_honest_loop(loopback_t *lb, double dur_ms, const int *watch, int target)
+{
+    double start = gap_now_ms(), due_s = start, due_c = start;
+    for (;;) {
+        double now = gap_now_ms();
+        if (now - start >= dur_ms || (watch && *watch >= target)) return;
+        double next = due_s < due_c ? due_s : due_c;
+        double left = dur_ms - (now - start);
+        int to = next > now ? (int)(next - now) + 1 : 0;
+        if (to > left) to = (int)left + 1;
+        struct pollfd pf[2] = {
+            {.fd = lb->svr_fd, .events = POLLIN},
+            {.fd = lb->cli_fd, .events = POLLIN},
+        };
+        poll(pf, 2, to);
+        now = gap_now_ms();
+        mqvpn_interest_t in = {0};
+        if ((pf[0].revents & POLLIN) || now >= due_s) {
+            mqvpn_bind_posix_server_drain(lb->svr_tctx, lb->svr, 64);
+            mqvpn_server_tick(lb->svr);
+            mqvpn_server_get_interest(lb->svr, &in);
+            due_s = gap_now_ms() + in.next_timer_ms;
+        }
+        if ((pf[1].revents & POLLIN) || now >= due_c) {
+            mqvpn_bind_posix_path_drain(lb->cli_tctx, lb->cli, lb->path_h, 64);
+            mqvpn_client_tick(lb->cli);
+            mqvpn_client_get_interest(lb->cli, &in);
+            due_c = gap_now_ms() + in.next_timer_ms;
+        }
+    }
+}
+
+static void
+gap_discard_pending(int fd)
+{
+    uint8_t b[4096];
+    while (recv(fd, b, sizeof(b), MSG_DONTWAIT) > 0) {}
+}
+
+/* to_server != 0: client -> server (the server's receiver reorders). One
+ * tunnel datagram is lost, one more arrives, then the flow goes silent: the
+ * buffered datagram must come out at the gap timeout, not at the next
+ * unrelated wake. */
+static void
+gap_deadline_run(int to_server)
+{
+    loopback_t lb;
+    g_lb_server_tweak = tweak_reorder_wait_30;
+    loopback_setup(&lb, tweak_reorder_wait_30);
+    loopback_pump_until(&lb, done_established, 10000);
+    ASSERT_EQ(g_cli_tunnel_ready_called, 1);
+    ASSERT_EQ(mqvpn_client_set_tun_active(lb.cli, 1, -1), MQVPN_OK);
+
+    /* An inner IPv4/UDP packet, 5000 -> 443, between the client's tunnel
+     * address and an outside host. */
+    uint8_t pkt[200] = {0};
+    const uint8_t far[4] = {8, 8, 8, 8};
+    const uint8_t *cip = (const uint8_t *)g_cli_tunnel_info.assigned_ip;
+    pkt[0] = 0x45;
+    pkt[3] = (uint8_t)sizeof(pkt);
+    pkt[8] = 64;
+    pkt[9] = 17;
+    memcpy(pkt + 12, to_server ? cip : far, 4);
+    memcpy(pkt + 16, to_server ? far : cip, 4);
+    pkt[20] = 0x13;
+    pkt[21] = 0x88;
+    pkt[22] = 0x01;
+    pkt[23] = 0xbb;
+    pkt[25] = (uint8_t)(sizeof(pkt) - 20);
+
+    const int *delivered = to_server ? &g_tun_output_called : &g_cli_tun_output_called;
+    int rx_fd = to_server ? lb.svr_fd : lb.cli_fd;
+#define GAP_SEND()                                                                     \
+    do {                                                                               \
+        if (to_server) {                                                               \
+            ASSERT_EQ(mqvpn_client_on_tun_packet(lb.cli, pkt, sizeof(pkt)), MQVPN_OK); \
+            mqvpn_client_tick(lb.cli);                                                 \
+        } else {                                                                       \
+            ASSERT_EQ(mqvpn_server_on_tun_packet(lb.svr, pkt, sizeof(pkt)), MQVPN_OK); \
+            mqvpn_server_tick(lb.svr);                                                 \
+        }                                                                              \
+    } while (0)
+
+    /* Establish the reorder flow, then let both ends go quiet. */
+    int base = *delivered;
+    for (int i = 0; i < 10; i++) {
+        GAP_SEND();
+        gap_run_honest_loop(&lb, 5, NULL, 0);
+    }
+    gap_run_honest_loop(&lb, 300, NULL, 0);
+    ASSERT_EQ(*delivered - base, 10);
+
+    base = *delivered;
+    gap_discard_pending(rx_fd);
+    GAP_SEND();
+    gap_discard_pending(rx_fd); /* this datagram is lost on the wire */
+    GAP_SEND();
+#undef GAP_SEND
+
+    /* 30 ms wait; without the deadline in get_interest neither side wakes for
+     * seconds. 2 s leaves room for slow sanitizer runners. */
+    gap_run_honest_loop(&lb, 2000, delivered, base + 1);
+    ASSERT_EQ(*delivered - base, 1);
+
+    mqvpn_reorder_stats_t rs;
+    memset(&rs, 0, sizeof(rs));
+    if (to_server)
+        ASSERT_EQ(mqvpn_server_get_reorder_stats(lb.svr, &rs), MQVPN_OK);
+    else
+        ASSERT_EQ(mqvpn_client_get_reorder_stats(lb.cli, &rs), MQVPN_OK);
+    ASSERT_EQ(rs.gap_timeout_count, 1);
+
+    loopback_teardown(&lb);
+    g_lb_server_tweak = NULL;
+}
+
+TEST(server_get_interest_wakes_for_reorder_gap_deadline)
+{
+    gap_deadline_run(1);
+}
+
+TEST(client_get_interest_wakes_for_reorder_gap_deadline)
+{
+    gap_deadline_run(0);
+}
+
 TEST(server_reorder_mtu_only_when_negotiated)
 {
     int cli_off, svr_off, cli, svr;
@@ -3271,6 +3419,8 @@ main(void)
     run_server_path_mtu_negotiated();
     run_client_path_mtu_v6_minimum();
     run_server_reorder_mtu_only_when_negotiated();
+    run_server_get_interest_wakes_for_reorder_gap_deadline();
+    run_client_get_interest_wakes_for_reorder_gap_deadline();
     run_client_verifier_accepts_presented_chain();
     run_client_verifier_is_the_hostname_judge();
     run_client_verifier_reject_signals_tls_once();

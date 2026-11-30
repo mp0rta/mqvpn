@@ -61,6 +61,13 @@ void mqvpn_reorder_rx_on_packet(mqvpn_reorder_rx_t *rx, const uint8_t *payload,
  */
 void mqvpn_reorder_rx_tick(mqvpn_reorder_rx_t *rx, uint64_t now_us);
 
+/* When mqvpn_reorder_rx_tick must next run to fire a gap timeout on time: a
+ * lower bound on the earliest armed deadline, or UINT64_MAX when none can be
+ * armed. The bound may be early (a timer that was since stopped); the tick at
+ * that time recomputes it. get_interest folds it into next_timer_ms, because a
+ * flow that stalls behind a lost datagram produces no other event to wake on. */
+uint64_t mqvpn_reorder_rx_next_deadline_us(const mqvpn_reorder_rx_t *rx);
+
 /*
  * §17 statistics snapshot. Aggregates lifetime counters across every flow
  * (including flows already evicted) into *out. The §17 accounting identity
