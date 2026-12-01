@@ -55,6 +55,11 @@ typedef struct {
 MQVPN_INTERNAL const char *mqvpn_server_test_sched_refusal_reason(int xqc_rc);
 /* Test hook: s->pool.used[off] (0 for an out-of-range offset). */
 MQVPN_INTERNAL int mqvpn_server_test_pool_used(const mqvpn_server_t *s, uint32_t off);
+MQVPN_INTERNAL int64_t mqvpn_server_test_dgram_dropped(const mqvpn_server_t *s,
+                                                       uint32_t off);
+/* Test hook: the reorder sequence pkt would get now, -1 when not stamped. */
+MQVPN_INTERNAL int64_t mqvpn_server_test_reorder_next_seq(mqvpn_server_t *s, uint32_t off,
+                                                          const uint8_t *pkt, size_t len);
 
 /* Whether request-level auth (Bearer PSK) must be checked before granting a
  * MASQUE request. Identical condition for CONNECT-IP and connect-tcp on
