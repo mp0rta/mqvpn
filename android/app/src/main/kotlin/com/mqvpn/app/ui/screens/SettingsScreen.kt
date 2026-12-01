@@ -234,6 +234,11 @@ fun SettingsScreen(
                         "Carry TCP over its own lane — " + s.hybridTcpModeEnum().name.lowercase().replaceFirstChar(Char::uppercase),
                         s.hybridEnabled, editable, last = false, onOpen = { onNavigate("hybridDetail") },
                     ) { v -> settingsVm.update { it.copy(hybridEnabled = v) } }
+                    ToggleRow(
+                        "Adjust packet size automatically",
+                        "For networks that drop large packets. The server must have PMTUD on too.",
+                        s.pmtud, editable, last = false,
+                    ) { v -> settingsVm.update { it.copy(pmtud = v) } }
                     ToggleRow("Bluetooth connections", "Allow a paired phone's internet as an extra path", s.bluetoothPathEnabled, editable, last = true) { v ->
                         // Same rule as Paths: never leave zero enabled connections.
                         if (v || s.copy(bluetoothPathEnabled = false).pathPolicyValid()) {

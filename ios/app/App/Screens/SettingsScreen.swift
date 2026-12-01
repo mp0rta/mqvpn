@@ -179,8 +179,11 @@ struct SettingsScreen: View {
                         }
                         ToggleRow(title: "TCP boost",
                                   caption: "Carry TCP over its own lane — " + HybridDetailScreen.modeName(s.hybrid.tcpMode),
-                                  isOn: form.binding(\.hybrid.enabled), enabled: editable, last: true,
+                                  isOn: form.binding(\.hybrid.enabled), enabled: editable,
                                   onOpen: { onNavigate(.hybrid) })
+                        ToggleRow(title: "Adjust packet size automatically",
+                                  caption: "For networks that drop large packets. The server must have PMTUD on too.",
+                                  isOn: form.binding(\.packetSize.pmtud), enabled: editable, last: true)
                     }
                 }
             }

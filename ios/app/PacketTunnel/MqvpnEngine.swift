@@ -85,6 +85,7 @@ final class MqvpnEngine: NSObject {
                hybrid: HybridSettings = .disabled,
                split: SplitSettings = SplitSettings(providerConfiguration: nil),
                protection: ProtectionSettings = ProtectionSettings(),
+               packetSize: PacketSizeSettings = PacketSizeSettings(),
                serverAddr: ResolvedServerAddress) {
         self.serverAddr = serverAddr
         // Provenance-independent ABI guard: the linked libmqvpn.a and this
@@ -113,7 +114,7 @@ final class MqvpnEngine: NSObject {
         let ready = DispatchSemaphore(value: 0)
         perform {
             self.setupClient(server, reorder: reorder, hybrid: hybrid,
-                             split: split, protection: protection)
+                             split: split, protection: protection, packetSize: packetSize)
             ready.signal()
         }
         ready.wait()
@@ -182,7 +183,8 @@ final class MqvpnEngine: NSObject {
     }
 
     private func setupClient(_ server: ServerSettings, reorder: ReorderSettings, hybrid: HybridSettings,
-                             split: SplitSettings, protection: ProtectionSettings) {
+                             split: SplitSettings, protection: ProtectionSettings,
+                             packetSize: PacketSizeSettings) {
         let cfg = mqvpn_config_new()
         mqvpn_config_set_server(cfg, server.host, Int32(server.port))
         // "" = unset: the core then uses server.host for SNI / cert verify,
@@ -280,6 +282,7 @@ final class MqvpnEngine: NSObject {
         // Paired with the coordinator's reconnectEnabled: the core must never
         // arm a reconnect the coordinator would cancel.
         mqvpn_config_set_reconnect(cfg, protection.reconnects ? 1 : 0, 5)
+        mqvpn_config_set_pmtud(cfg, packetSize.pmtud ? 1 : 0)
         log.notice("[split] applied scheduler=\(split.scheduler.map { String($0.rawValue) } ?? "legacy", privacy: .public) redundant=\(redundantActive) reconnect=\(protection.reconnects)")
         var cbs = mqvpn_client_callbacks_t()
         cbs.abi_version = UInt32(MQVPN_CALLBACKS_ABI_VERSION)
@@ -438,6 +441,8 @@ final class MqvpnEngine: NSObject {
         // 7 MiB request, as the core used to make (same as the macOS
         // platform); ENOBUFS keeps PathBinder's pre-set
         opts.socket_buf_bytes = 0
+        // The core's config is the one source, as in the Android reactor.
+        opts.dont_fragment = mqvpn_client_pmtud_enabled(c)
         withUnsafeMutableBytes(of: &opts.tag) { dst in
             withUnsafeBytes(of: &desc.iface) { src in dst.copyBytes(from: src.prefix(dst.count - 1)) }
         }
