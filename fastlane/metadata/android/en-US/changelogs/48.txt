@@ -1,0 +1,5 @@
+- Set up a server by scanning its QR code or pasting its connection link.
+- New Backup mode: use one connection and keep another, such as mobile data, ready for when it fails. Choose the backup connections on the Paths screen.
+- New setting in Advanced to turn path MTU discovery off.
+- Fix uploads slowing down the rest of the VPN when the network is busy.
+- A new connection, such as Wi-Fi coming back, is used sooner.
