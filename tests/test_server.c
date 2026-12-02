@@ -2079,6 +2079,89 @@ TEST(server_session_quic_loopback)
     loopback_teardown(&lb);
 }
 
+static void
+tweak_subnet_25(mqvpn_config_t *cfg)
+{
+    ASSERT_EQ(mqvpn_config_set_subnet(cfg, "10.0.0.0/25"), MQVPN_OK);
+}
+
+static int
+done_cli_got_60_bytes(loopback_t *lb)
+{
+    (void)lb;
+    return g_cli_tun_output_len == 60;
+}
+
+/* The server sends no Dest Unreachable for its pool's broadcast address
+ * (RFC 1812 4.3.2.7), and the client's Time Exceeded, v4 and v6 alike, come
+ * out of its one ICMP bucket (RFC 4443 2.4 (f)). */
+TEST(server_client_icmp_pool_broadcast_and_rate_limit)
+{
+    loopback_t lb;
+    g_lb_server_tweak = tweak_subnet_25; /* broadcast 10.0.0.127 */
+    g_lb_server_v6 = 1;
+    loopback_setup(&lb, NULL);
+    g_lb_server_tweak = NULL;
+    g_lb_server_v6 = 0;
+    loopback_pump_until(&lb, done_established, 10000);
+    ASSERT_EQ(g_cli_tunnel_ready_called, 1);
+    ASSERT_EQ(g_cli_tunnel_info.has_v6, 1);
+    ASSERT_EQ(mqvpn_client_set_tun_active(lb.cli, 1, -1), MQVPN_OK);
+
+    uint8_t p4[40] = {0x45};
+    p4[3] = sizeof(p4);
+    p4[8] = 64;
+    p4[9] = 17;
+    memcpy(p4 + 12, (const uint8_t[]){8, 8, 8, 8}, 4);
+    memcpy(p4 + 16, (const uint8_t[]){10, 0, 0, 127}, 4);
+    ipv4_set_csum(p4);
+    int base = g_tun_output_called;
+    ASSERT_EQ(mqvpn_server_on_tun_packet(lb.svr, p4, sizeof(p4)), MQVPN_OK);
+    ASSERT_EQ(g_tun_output_called, base);
+    p4[19] = 100; /* an unused address of the pool does get one */
+    ipv4_set_csum(p4);
+    ASSERT_EQ(mqvpn_server_on_tun_packet(lb.svr, p4, sizeof(p4)), MQVPN_OK);
+    ASSERT_EQ(g_tun_output_called, base + 1);
+
+    /* 15 v4 and 15 v6 packets the server forwards with TTL / hop limit 1,
+     * then an ordinary 60-byte packet that marks the end. */
+    memcpy(p4 + 16, g_cli_tunnel_info.assigned_ip, 4);
+    p4[8] = 2;
+    ipv4_set_csum(p4);
+    uint8_t p6[48] = {0x60};
+    p6[5] = 8;
+    p6[6] = 17;
+    p6[7] = 2;
+    ASSERT_EQ(inet_pton(AF_INET6, "2001:db8::1", p6 + 8), 1);
+    memcpy(p6 + 24, g_cli_tunnel_info.assigned_ip6, 16);
+    uint8_t end[60] = {0x45};
+    end[3] = sizeof(end);
+    end[8] = 64;
+    end[9] = 17;
+    memcpy(end + 12, (const uint8_t[]){8, 8, 8, 8}, 4);
+    memcpy(end + 16, g_cli_tunnel_info.assigned_ip, 4);
+    ipv4_set_csum(end);
+
+    double t0 = gap_now_ms();
+    int cli_base = g_cli_tun_output_called;
+    for (int i = 0; i < 15; i++) {
+        ASSERT_EQ(mqvpn_server_on_tun_packet(lb.svr, p4, sizeof(p4)), MQVPN_OK);
+        ASSERT_EQ(mqvpn_server_on_tun_packet(lb.svr, p6, sizeof(p6)), MQVPN_OK);
+    }
+    ASSERT_EQ(mqvpn_server_on_tun_packet(lb.svr, end, sizeof(end)), MQVPN_OK);
+    loopback_pump_until(&lb, done_cli_got_60_bytes, 10000);
+    ASSERT_EQ(g_cli_tun_output_len, 60);
+    int time_exceeded = g_cli_tun_output_called - cli_base - 1;
+    double took_ms = gap_now_ms() - t0;
+    if (took_ms < 900)
+        ASSERT_EQ(time_exceeded, 10); /* MQVPN_PTB_RATE_LIMIT, one window */
+    else /* the bucket refilled during the run: the count is not pinned */
+        printf("(slow run, %.0f ms: %d Time Exceeded not checked) ", took_ms,
+               time_exceeded);
+
+    loopback_teardown(&lb);
+}
+
 /* A client's bytes_tx in get_client_info (get_status) counts what the server
  * sent to it, not what it sent plus what it received. */
 TEST(server_client_info_bytes_tx_is_sent_bytes)
@@ -3624,6 +3707,7 @@ main(void)
 
     /* QUIC loopback integration test (test_server_session per impl_plan) */
     run_server_session_quic_loopback();
+    run_server_client_icmp_pool_broadcast_and_rate_limit();
     run_server_client_info_bytes_tx_is_sent_bytes();
     run_server_path_mtu_negotiated();
     run_client_path_mtu_v6_minimum();

@@ -303,6 +303,12 @@ test_is_broadcast(void)
     ASSERT_TRUE(mqvpn_addr_pool_is_broadcast(&pool, &a), "/16 network");
     inet_pton(AF_INET, "172.16.0.255", &a);
     ASSERT_TRUE(!mqvpn_addr_pool_is_broadcast(&pool, &a), "/16 x.x.0.255 is a host");
+
+    /* A non-aligned base hands out its subnet's broadcast address. */
+    ASSERT_EQ_INT(mqvpn_addr_pool_init(&pool, "10.0.0.5/24"), 0, "pool init 10.0.0.5/24");
+    inet_pton(AF_INET, "10.0.0.255", &a);
+    ASSERT_TRUE(mqvpn_addr_pool_is_broadcast(&pool, &a), "10.0.0.5/24: .255 broadcast");
+    ASSERT_TRUE(mqvpn_addr_pool_offset(&pool, &a) != 0, "10.0.0.5/24: .255 handed out");
 }
 
 static void

@@ -20,10 +20,10 @@
 /* ─────────────────────── ICMP error token bucket ──────────────────────────
  *
  * Rate limit for originated ICMP errors (RFC 4443 2.4 (f) for ICMPv6). Named
- * for Packet Too Big, its first user: the client limits its PTBs with it,
- * the server every ICMP error. The refill clock (now_ms, monotonic
- * milliseconds) is injected by the caller, so this header stays
- * clock-source-free.
+ * for Packet Too Big, its first user; the client and the server each put
+ * every ICMP error they originate through one bucket. The refill clock
+ * (now_ms, monotonic milliseconds) is injected by the caller, so this header
+ * stays clock-source-free.
  */
 
 #define MQVPN_PTB_RATE_LIMIT 10 /* tokens per 1000ms window */
@@ -88,8 +88,7 @@ typedef enum {
  * multicast or Class E. A directed broadcast needs the subnet, which only
  * the caller knows.
  *
- * bucket (NULL: not rate-limited) gives up a token only for an error that is
- * not suppressed.
+ * bucket gives up a token only for an error that is not suppressed.
  */
 mqvpn_icmp_result_t mqvpn_icmp_send_v4(mqvpn_tun_output_fn cb, void *ctx,
                                        mqvpn_ptb_bucket_t *bucket, int64_t now_ms,

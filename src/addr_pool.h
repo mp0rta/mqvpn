@@ -15,7 +15,7 @@
 #define MQVPN_ADDR_POOL_MAX 254 /* /24 = 254 usable hosts */
 
 typedef struct {
-    struct in_addr base; /* network address (e.g. 10.0.0.0) */
+    struct in_addr base; /* the CIDR's address as given, not masked (e.g. 10.0.0.0) */
     int prefix_len;      /* e.g. 24 */
     uint32_t pool_size;  /* number of usable addresses */
     uint32_t next;       /* next offset to try (starts at 2, .1=server) */
@@ -57,7 +57,9 @@ int mqvpn_addr_pool_claim(mqvpn_addr_pool_t *pool, const struct in_addr *addr);
 void mqvpn_addr_pool_server_addr(const mqvpn_addr_pool_t *pool, struct in_addr *out);
 
 /* 1 when addr is the broadcast { <prefix>, -1 } or network { <prefix>, 0 }
- * address of the pool's subnet, both broadcasts per RFC 1812 4.2.3.1. */
+ * address of the pool's subnet, both broadcasts per RFC 1812 4.2.3.1.
+ * With a non-aligned base the pool can hand one out (10.0.0.5/24 gives out
+ * 10.0.0.255); it is still what the kernel treats as broadcast on the TUN. */
 int mqvpn_addr_pool_is_broadcast(const mqvpn_addr_pool_t *pool,
                                  const struct in_addr *addr);
 

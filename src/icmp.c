@@ -150,9 +150,8 @@ mqvpn_icmp_send_v4(mqvpn_tun_output_fn cb, void *ctx, mqvpn_ptb_bucket_t *bucket
     if (icmp_data_len > orig_len) icmp_data_len = orig_len;
 
     size_t total = IPV4_MIN_HDR + 8 + icmp_data_len;
-    uint8_t pkt[128];
-    if (total > sizeof(pkt)) return MQVPN_ICMP_INVALID;
-    if (bucket && !mqvpn_ptb_bucket_allow(bucket, now_ms)) return MQVPN_ICMP_RATE_LIMITED;
+    uint8_t pkt[128]; /* total <= 20 + 8 + 60 + 8: IHL is 4 bits */
+    if (!mqvpn_ptb_bucket_allow(bucket, now_ms)) return MQVPN_ICMP_RATE_LIMITED;
 
     memset(pkt, 0, total);
 
@@ -202,7 +201,7 @@ mqvpn_icmp_send_v6(mqvpn_tun_output_fn cb, void *ctx, mqvpn_ptb_bucket_t *bucket
 {
     if (!cb || !src_ip6 || !orig) return MQVPN_ICMP_INVALID;
     if (!v6_error_allowed(orig, orig_len, type)) return MQVPN_ICMP_SUPPRESSED;
-    if (bucket && !mqvpn_ptb_bucket_allow(bucket, now_ms)) return MQVPN_ICMP_RATE_LIMITED;
+    if (!mqvpn_ptb_bucket_allow(bucket, now_ms)) return MQVPN_ICMP_RATE_LIMITED;
 
     size_t icmpv6_data_len = orig_len;
     if (IPV6_MIN_HDR + 8 + icmpv6_data_len > IPV6_MIN_MTU)
