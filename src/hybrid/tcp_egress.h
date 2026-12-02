@@ -149,9 +149,11 @@ int svr_tcp_egress_errno_to_status(int err);
 int svr_tcp_egress_parse_path(const char *path, size_t path_len, char *out_host,
                               size_t out_host_cap, uint16_t *out_port);
 
-/* Pure ACL decision core — no live mqvpn_server_t needed, so unit tests can
- * exercise the default-deny table and allow/deny precedence directly with
- * plain parsed inputs. `addr` is network-byte-order, 16 bytes, v4 in [0..3]
+/* Pure ACL decision core for ONE address — the request path goes through
+ * svr_tcp_egress_acl_decide_target below, which also judges the IPv4
+ * address inside a NAT64/6to4 target. No live mqvpn_server_t needed, so unit
+ * tests can exercise the default-deny table and allow/deny precedence
+ * directly with plain parsed inputs. `addr` is network-byte-order, 16 bytes, v4 in [0..3]
  * (same layout as mqvpn_flow_key_t / mqvpn_cidr_entry_t.net); `allow`/`deny`
  * may be NULL when n_allow/n_deny are 0. `tunnel` must be a valid (non-NULL)
  * pointer to a single entry — "no tunnel subnet configured" is expressed as
@@ -179,17 +181,21 @@ int svr_tcp_egress_acl_decide(uint8_t family, const uint8_t addr[16],
                               const mqvpn_cidr_entry_t *deny, int n_deny,
                               const mqvpn_cidr_entry_t *tunnel);
 
-/* The decision the request path makes, also pure. A target is every
- * destination it reaches: the address itself and, for an IPv6 address in a
- * prefix that carries an IPv4 address (TRANSLATED_V4 in tcp_egress.c: NAT64
- * 64:ff9b::/96, 6to4 2002::/16), that IPv4 address too, since a translator
- * or 6to4 tunnel on the server's path delivers there. Each destination goes
- * through svr_tcp_egress_acl_decide with its own family's tunnel subnet and
- * the target is allowed only if all are, so the IPv4 address meets exactly
- * the rules it meets when written directly (RFC 6052 §5.3): EgressAllow
- * ::/0 does not open 64:ff9b::7f00:1, EgressAllow 10.0.0.0/8 opens
- * 64:ff9b::a00:5. `tunnels` is [0] = v4, [1] = v6, as svr_get_egress_policy
- * fills it. Returns 1 = allowed, 0 = denied. */
+/* The decision the request path makes, also pure; the request path must
+ * use this, not svr_tcp_egress_acl_decide (one address) directly. A target
+ * is every destination it reaches: the address itself and, for a NAT64
+ * 64:ff9b::/96 or 6to4 2002::/16 address, the IPv4 address inside it too
+ * (svr_tcp_egress_embedded_v4 in tcp_egress.c). A NAT64 translator connects
+ * to that IPv4 address; a 6to4 interface sends its packets to a router
+ * there, which RFC 3056 §9 forbids for private and loopback addresses but
+ * Linux sit does not check. Each destination goes through
+ * svr_tcp_egress_acl_decide with its own family's tunnel subnet and the
+ * target is allowed only if all are, so the IPv4 address meets exactly the
+ * rules it meets when written directly (RFC 6052 §5.3): EgressAllow ::/0
+ * does not open 64:ff9b::7f00:1, EgressAllow 10.0.0.0/8 opens
+ * 64:ff9b::a00:5, and EgressDeny 64:ff9b::/96 still refuses it.
+ * `tunnels` is [0] = v4, [1] = v6, as svr_get_egress_policy fills it.
+ * Returns 1 = allowed, 0 = denied. */
 int svr_tcp_egress_acl_decide_target(uint8_t family, const uint8_t addr[16],
                                      const mqvpn_cidr_entry_t *allow, int n_allow,
                                      const mqvpn_cidr_entry_t *deny, int n_deny,
