@@ -272,6 +272,10 @@ probe_save_tp(const char *d, size_t dl, void *u)
 }
 
 /* Extended CONNECT with the probe's caller-chosen :protocol. */
+/* Key the dispatch probe sends as "authorization: Bearer <key>"; NULL
+ * (the default) sends none, so the server's auth stays open. */
+static const char *g_probe_auth;
+
 static int
 probe_open_request(probe_conn_t *p)
 {
@@ -281,7 +285,8 @@ probe_open_request(probe_conn_t *p)
     if (!req) return -1;
 
     const char *path = p->path ? p->path : "/probe";
-    xqc_http_header_t hdrs[5] = {
+    char bearer[96];
+    xqc_http_header_t hdrs[6] = {
         {.name = {.iov_base = ":method", .iov_len = 7},
          .value = {.iov_base = "CONNECT", .iov_len = 7},
          .flags = 0},
@@ -298,7 +303,15 @@ probe_open_request(probe_conn_t *p)
          .value = {.iov_base = (void *)path, .iov_len = strlen(path)},
          .flags = 0},
     };
-    xqc_http_headers_t headers = {.headers = hdrs, .count = 5, .capacity = 5};
+    xqc_http_headers_t headers = {.headers = hdrs, .count = 5, .capacity = 6};
+    if (g_probe_auth) { /* the server's "authorization: Bearer <key>" */
+        snprintf(bearer, sizeof(bearer), "Bearer %s", g_probe_auth);
+        hdrs[5] =
+            (xqc_http_header_t){.name = {.iov_base = "authorization", .iov_len = 13},
+                                .value = {.iov_base = bearer, .iov_len = strlen(bearer)},
+                                .flags = 0};
+        headers.count = 6;
+    }
 
     /* fin=1: headers-only probe request, no body needed for any of the
      * dispatch branches under test. */
@@ -1505,10 +1518,11 @@ TEST(mqvpn_tcp_acl_refusal_is_logged)
 {
     /* An operator must be able to find a refusal: one INFO line per refused
      * target (the default level shows INFO), the target printed from the
-     * parsed address. A target that is not an IP literal is refused too, and
-     * its text never reaches the log. */
+     * parsed address: the upper-case, dotted-tail spelling below comes out
+     * canonical. A target that is not an IP literal is refused too, and its
+     * text never reaches the log. */
     const char *paths[] = {"/.well-known/mqvpn/tcp/10.0.0.5/80/",
-                           "/.well-known/mqvpn/tcp/64:ff9b::a00:505/443/",
+                           "/.well-known/mqvpn/tcp/64:FF9B::10.0.5.5/443/",
                            "/.well-known/mqvpn/tcp/not-an-ip/80/"};
     const char *lines[] = {
         "connect-tcp: flow to 10.0.0.5:80 (user (global)) refused by the egress ACL\n",
@@ -1527,6 +1541,36 @@ TEST(mqvpn_tcp_acl_refusal_is_logged)
         ASSERT_STREQ(status, "403");
         ASSERT_EQ(strstr(g_log.buf, lines[i]) != NULL, 1);
     }
+}
+
+static void
+harness_cfg_user_alice_log_info(mqvpn_config_t *cfg)
+{
+    if (mqvpn_config_add_user(cfg, "alice", "alice-test-key") != MQVPN_OK) {
+        printf("FAIL\n    mqvpn_config_add_user rejected valid input\n");
+        exit(1);
+    }
+    mqvpn_config_set_log_level(cfg, MQVPN_LOG_INFO);
+}
+
+TEST(mqvpn_tcp_acl_refusal_names_the_user)
+{
+    /* With auth on, the refusal line names the user the key belongs to. */
+    char status[16] = {0};
+    memset(&g_log, 0, sizeof(g_log));
+    g_log.on = 1;
+    g_probe_auth = "alice-test-key";
+    int rc = run_dispatch_probe_with_path(
+        "mqvpn-tcp", 9, "/.well-known/mqvpn/tcp/10.0.0.5/80/",
+        harness_cfg_user_alice_log_info, status, sizeof(status));
+    g_probe_auth = NULL;
+    g_log.on = 0;
+    ASSERT_EQ(rc, 0);
+    ASSERT_STREQ(status, "403");
+    ASSERT_EQ(strstr(g_log.buf,
+                     "connect-tcp: flow to 10.0.0.5:80 (user alice) refused by the "
+                     "egress ACL\n") != NULL,
+              1);
 }
 
 /* Config hook for hybrid_disabled_gets_501 below: overrides harness_start's
@@ -1722,6 +1766,34 @@ TEST(mqvpn_tcp_acl_allow_hole_reaches_real_connect)
 
     harness_stop(&h);
     close(listen_fd);
+}
+
+static void
+harness_cfg_allow_127_log_info(mqvpn_config_t *cfg)
+{
+    harness_cfg_allow_127(cfg);
+    mqvpn_config_set_log_level(cfg, MQVPN_LOG_INFO);
+}
+
+TEST(mqvpn_tcp_allowed_flow_logs_no_refusal)
+{
+    /* Only a refusal writes the refusal line: an allowed flow that reaches a
+     * real listener leaves none. */
+    int target_port = 0;
+    int listen_fd = open_loopback_listener(&target_port);
+    ASSERT_EQ(listen_fd >= 0, 1);
+    char path[64];
+    snprintf(path, sizeof(path), "/.well-known/mqvpn/tcp/127.0.0.1/%d/", target_port);
+    char status[16] = {0};
+    memset(&g_log, 0, sizeof(g_log));
+    g_log.on = 1;
+    int rc = run_dispatch_probe_with_path(
+        "mqvpn-tcp", 9, path, harness_cfg_allow_127_log_info, status, sizeof(status));
+    g_log.on = 0;
+    close(listen_fd);
+    ASSERT_EQ(rc, 0);
+    ASSERT_STREQ(status, "200");
+    ASSERT_EQ(strstr(g_log.buf, "refused by the egress ACL") == NULL, 1);
 }
 
 TEST(mqvpn_tcp_connect_timeout_gets_504)
@@ -4117,8 +4189,10 @@ main(void)
     run_mqvpn_tcp_v6_tunnel_subnet_denied_gets_403();
     run_mqvpn_tcp_translated_v4_denied_gets_403();
     run_mqvpn_tcp_acl_refusal_is_logged();
+    run_mqvpn_tcp_acl_refusal_names_the_user();
     run_hybrid_disabled_gets_501();
     run_mqvpn_tcp_acl_allow_hole_reaches_real_connect();
+    run_mqvpn_tcp_allowed_flow_logs_no_refusal();
     run_mqvpn_tcp_connect_timeout_gets_504();
     run_mqvpn_tcp_global_cap_gets_503();
     run_mqvpn_tcp_invalid_hybrid_field_sanitized_acl_survives();

@@ -54,7 +54,7 @@ Tcp = auto
 
 ## Server-side egress ACL
 
-Relayed TCP leaves the server as a normal outbound `connect()`, so the server enforces a **default-deny egress ACL for private ranges** — RFC1918, loopback, and link-local targets are refused even with nothing configured, and each refusal shows up in the server log as `refused by the egress ACL`. This is a safety default against a compromised or misconfigured client using the VPN server as a pivot into its internal network.
+Relayed TCP leaves the server as a normal outbound `connect()`, so the server enforces a **default-deny egress ACL for private ranges** — RFC1918, loopback, and link-local targets are refused even with nothing configured, and each refusal shows up in the server log as `refused by the egress ACL` (at `LogLevel` `info`, the default, or `debug`). This is a safety default against a compromised or misconfigured client using the VPN server as a pivot into its internal network.
 
 If relayed TCP legitimately needs to reach a private target, punch an explicit hole:
 
@@ -67,7 +67,7 @@ EgressAllow = 10.0.5.0/24
 EgressDeny = 203.0.113.0/24
 ```
 
-NAT64 (`64:ff9b::/96`) and 6to4 (`2002::/16`) addresses, two standard ways to reach an IPv4 host through an IPv6 address, carry that IPv4 address inside them and are also checked as that IPv4 address. So `64:ff9b::a00:505` is refused by default, like `10.0.5.5`, and is allowed only when `EgressAllow` covers its IPv4 range: the example above opens both. An IPv6 `EgressAllow`, even `::/0`, does not open it. Only these two standard prefixes are recognised: if the server's network runs NAT64 on another prefix, refuse that prefix with `EgressDeny`.
+Two kinds of IPv6 address carry an IPv4 address inside them, and that IPv4 address is checked against the IPv4 rules as well. With NAT64 (`64:ff9b::/96`), a translator turns the connection into one to that IPv4 host. With 6to4 (`2002::/16`), the IPv6 traffic travels inside IPv4 to a 6to4 router at that IPv4 address: `2002:808:808::1` is not a connection to `8.8.8.8`, which is only the router on the way. So `64:ff9b::a00:505` is refused by default, like `10.0.5.5`, and is allowed only when `EgressAllow` covers its IPv4 range: the example above opens both. An IPv6 `EgressAllow`, even `::/0`, does not open it. Only these two standard prefixes are recognised: if the server's network runs NAT64 on another prefix, refuse that prefix with `EgressDeny` and keep it out of any IPv6 `EgressAllow`.
 
 ## Monitoring
 
