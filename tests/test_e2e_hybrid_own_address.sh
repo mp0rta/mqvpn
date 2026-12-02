@@ -19,8 +19,9 @@
 #
 #   Phase 1, no EgressAllow: the server's addresses are refused (the client
 #     sees the lane's reset), the neighbours answer. The address the client
-#     dialed, routed into the tunnel as a mobile client does, answers: the
-#     client keeps it on the raw lane. An address added to the server at
+#     dialed (198.18.9.1, also outside the default-deny ranges), routed into
+#     the tunnel as a mobile client does, answers with the client's tunnel
+#     address as the peer: the client keeps it on the raw lane. An address added to the server at
 #     runtime is refused; the same address moved to the neighbour then
 #     answers, with the same server process.
 #   Phase 2, EgressAllow for the server's ranges: they all answer.
@@ -38,11 +39,17 @@ source "${SCRIPT_DIR}/../benchmarks/bench_env_setup.sh"
 MQVPN="${1:-${MQVPN}}"
 CTRL_PORT=9097 # distinct from h1 (9095) / h2 (9096): same CI job
 PORT=8090
+DIALED_PORT=8091
+# The client dials 198.18.9.1, on the server's loopback and outside every
+# default-deny range, so TCP to it is decided by the own-address rule and
+# the client's raw-lane exemption alone.
+IP_A_SERVER_ADDR="198.18.9.1"
 NS_EXT="bench-own-ext"
 DOCROOT="$(mktemp -d)"
 INI_P1="$(mktemp --suffix=.ini)"
 INI_P2="$(mktemp --suffix=.ini)"
 SERVER_LOG="$(mktemp)"
+DIALED_LOG="$(mktemp)"
 CLIENT_LOG="$(mktemp)"
 HTTP_PIDS=""
 
@@ -51,7 +58,7 @@ cleanup() {
     for pid in $HTTP_PIDS; do kill "$pid" 2>/dev/null || true; done
     ip netns del "$NS_EXT" 2>/dev/null || true
     bench_cleanup
-    rm -rf "$DOCROOT" "$INI_P1" "$INI_P2" "$SERVER_LOG" "$CLIENT_LOG"
+    rm -rf "$DOCROOT" "$INI_P1" "$INI_P2" "$SERVER_LOG" "$CLIENT_LOG" "$DIALED_LOG"
 }
 trap cleanup EXIT
 
@@ -127,11 +134,15 @@ for ns in "$NS_SERVER" "$NS_EXT"; do
         >/dev/null 2>&1 &
     HTTP_PIDS="$HTTP_PIDS $!"
 done
-# $1 = netns, $2 = address it listens on.
+# A listener on the dialed address alone, whose request log names each peer.
+$SV python3 -m http.server "$DIALED_PORT" --bind "$IP_A_SERVER_ADDR" \
+    --directory "$DOCROOT" >/dev/null 2>"$DIALED_LOG" &
+HTTP_PIDS="$HTTP_PIDS $!"
+# $1 = netns, $2 = address it listens on, $3 = port (default $PORT).
 wait_listener() {
     local _
     for _ in $(seq 1 20); do
-        if ip netns exec "$1" curl -s --max-time 1 -o /dev/null "http://$2:${PORT}/"; then
+        if ip netns exec "$1" curl -s --max-time 1 -o /dev/null "http://$2:${3:-$PORT}/"; then
             return 0
         fi
         sleep 0.5
@@ -141,10 +152,15 @@ wait_listener() {
 }
 wait_listener "$NS_SERVER" 198.18.0.1
 wait_listener "$NS_EXT" 198.18.2.2
+wait_listener "$NS_SERVER" "$IP_A_SERVER_ADDR" "$DIALED_PORT"
 echo "OK: listeners ready"
 
 hybrid_run() {
     local ini="$1"
+    # The dialed address is not on the veth subnet: give the client a route to
+    # it, again for each run (a stopping client removes the one it pinned).
+    ip netns exec "$NS_CLIENT" ip route replace "${IP_A_SERVER_ADDR}/32" \
+        via "$(bench_path_server_ip 0)" dev "$(bench_path_veth_client 0)"
     bench_start_vpn_server "--control-port ${CTRL_PORT} --config ${ini}" "$SERVER_LOG"
     bench_start_vpn_client "--path $(bench_path_veth_client 0) --config ${ini}" "$CLIENT_LOG"
     bench_wait_tunnel 25
@@ -184,12 +200,26 @@ expect 2001:db8:18::1 refused
 
 # The server address the client dialed. A mobile client routes it into the
 # tunnel (Android adds 0.0.0.0/0 with no exclusion); the Linux client pins
-# it outside, so route it into the TUN here to stand in for one. The client
-# keeps TCP to it off the lane (raw), so it answers although the server
-# refuses its own addresses on the lane (the checks above).
+# it outside, so route it into the TUN here to stand in for one (the QUIC
+# sockets are bound to the veth and keep their path). The client keeps TCP
+# to it off the lane, so it answers although the server refuses its own
+# addresses on the lane, and the listener sees the client's tunnel address
+# as the peer: the request came through the tunnel on the raw lane.
 TUN_DEV="$(ip netns exec "$NS_CLIENT" ip -o link show type tun | awk -F': ' 'NR == 1 {print $2}')"
+TUN_IP="$(ip netns exec "$NS_CLIENT" ip -o -4 addr show dev "$TUN_DEV" |
+    awk 'NR == 1 {split($4, a, "/"); print a[1]}')"
 ip netns exec "$NS_CLIENT" ip route replace "${IP_A_SERVER_ADDR}/32" dev "$TUN_DEV"
-expect "$IP_A_SERVER_ADDR" answers
+rc=0
+code="$(ip netns exec "$NS_CLIENT" curl -s -o /dev/null -w '%{http_code}' --max-time 5 \
+    "http://${IP_A_SERVER_ADDR}:${DIALED_PORT}/")" || rc=$?
+if [ "$rc" -eq 0 ] && [ "$code" = 200 ] &&
+    awk -v ip="$TUN_IP" '$1 == ip {found = 1} END {exit !found}' "$DIALED_LOG"; then
+    echo "PASS: dialed address ${IP_A_SERVER_ADDR} answers through the tunnel (peer ${TUN_IP})"
+else
+    echo "FAIL: dialed address ${IP_A_SERVER_ADDR}: curl rc=$rc http=$code, peers seen:"
+    awk '{print "  " $1}' "$DIALED_LOG"
+    fail=1
+fi
 
 # Runtime: the server gains 198.18.3.1, then the address moves to the
 # neighbour. Same server process; no cache to wait out.

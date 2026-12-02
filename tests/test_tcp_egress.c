@@ -1805,10 +1805,19 @@ TEST(mqvpn_tcp_own_address_denied_gets_403)
     ASSERT_STREQ(status, "403");
     ASSERT_EQ(g_fake_local.calls, 2);
     ASSERT_EQ(memcmp(g_fake_local.asked4, (const uint8_t[]){192, 0, 2, 1}, 4), 0);
-    /* "Cannot tell" for the IPv4 address inside it refuses as well. */
-    probe_with_fake_local(-1, 0, "/.well-known/mqvpn/tcp/64:ff9b::c000:201/80/", NULL,
-                          status, sizeof(status));
+    /* "Cannot tell" for the IPv4 address inside it refuses as well, and the
+     * log says the check failed rather than claiming it is the server's. */
+    memset(&g_log, 0, sizeof(g_log));
+    g_log.on = 1;
+    probe_with_fake_local(-1, 0, "/.well-known/mqvpn/tcp/64:ff9b::c000:201/80/",
+                          harness_cfg_log_info, status, sizeof(status));
+    g_log.on = 0;
     ASSERT_STREQ(status, "403");
+    ASSERT_EQ(strstr(g_log.buf,
+                     "connect-tcp: flow to [64:ff9b::c000:201]:80 (user (global)) "
+                     "refused by the egress ACL (could not check whether it is "
+                     "the server's own address)\n") != NULL,
+              1);
 }
 
 TEST(mqvpn_tcp_own_address_old_struct_size_ignores_callback)
