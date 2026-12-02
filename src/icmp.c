@@ -61,7 +61,10 @@ v4_error_allowed(const uint8_t *orig, size_t orig_len)
 
     if ((((size_t)orig[6] << 8 | orig[7]) & 0x1FFF) != 0) return 0; /* non-initial */
 
-    if (!mqvpn_icmp_v4_host(orig[12])) return 0; /* source names one host */
+    /* Source names one host: not network 0, 127, multicast or Class E (the
+     * last holds 255.255.255.255). */
+    const uint8_t *src = orig + 12;
+    if (src[0] == 0 || src[0] == 127 || src[0] >= 224) return 0;
 
     /* Destination not multicast or a broadcast: 255.255.255.255, or 0.0.0.0,
      * which RFC 1812 4.2.3.1 treats as one when it does not drop it. */

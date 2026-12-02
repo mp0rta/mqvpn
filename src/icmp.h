@@ -72,15 +72,6 @@ typedef enum {
     MQVPN_ICMP_INVALID,      /* NULL cb, bucket, src_ip or orig */
 } mqvpn_icmp_result_t;
 
-/* 1 when an IPv4 address whose first octet is a0 names a single host, so an
- * ICMP error may be sent to it: not network 0, 127, multicast or Class E (the
- * last holds 255.255.255.255), per RFC 1122 3.2.2 and RFC 1812 4.3.2.7. */
-static inline int
-mqvpn_icmp_v4_host(uint8_t a0)
-{
-    return a0 != 0 && a0 != 127 && a0 < 224;
-}
-
 /*
  * Send an ICMPv4 error about the packet orig/orig_len, which the caller has
  * already identified as IPv4 by its version nibble. Generic (type, code, mtu):
