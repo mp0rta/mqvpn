@@ -24,23 +24,21 @@
  * implementation. The client and the server each keep two buckets, one for
  * Packet Too Big and one for every other kind, so a stream of packets that
  * expire or go nowhere cannot use up the tokens path MTU discovery needs. The
- * caller picks the bucket. Named for Packet Too Big, its first user. The
- * refill clock (now_ms, monotonic milliseconds) is injected by the caller, so
- * this header stays clock-source-free.
+ * caller picks the bucket. mqvpn_ptb_bucket_t and MQVPN_PTB_RATE_LIMIT serve
+ * both buckets, whichever kind of error they limit. The refill clock (now_ms,
+ * monotonic milliseconds) is injected by the caller, so this header stays
+ * clock-source-free.
  */
 
-#define MQVPN_PTB_RATE_LIMIT 10 /* tokens per 1000ms window */
+#define MQVPN_PTB_RATE_LIMIT 10 /* tokens per 1000ms window, in every bucket */
 
 typedef struct {
     int tokens;
     int64_t refill_ms;
 } mqvpn_ptb_bucket_t;
 
-/* Init to a full bucket, mirroring the historical explicit
- * `ptb_tokens = PTB_RATE_LIMIT` at struct-init time (belt-and-suspenders with
- * the calloc'd zero state: a fresh bucket allows immediately either way, but
- * this keeps behavior pinned regardless of how large now_ms is at first
- * use). */
+/* A full bucket: its first MQVPN_PTB_RATE_LIMIT requests are allowed,
+ * whatever now_ms is at first use. */
 static inline void
 mqvpn_ptb_bucket_init(mqvpn_ptb_bucket_t *b)
 {

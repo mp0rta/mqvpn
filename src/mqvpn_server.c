@@ -2855,7 +2855,8 @@ mqvpn_server_on_tun_packet(mqvpn_server_t *s, const uint8_t *pkt, size_t len)
         } else {
             struct in6_addr srv6;
             mqvpn_addr_pool_server_addr6(&s->pool, &srv6);
-            sent = mqvpn_rgate_send_ptb(&s->ptb_bucket, now_ms_mono(), 6, s->pool.has_v6,
+            /* addr_ok: an IPv6 packet gets here only with an IPv6 pool */
+            sent = mqvpn_rgate_send_ptb(&s->ptb_bucket, now_ms_mono(), 6, /*addr_ok=*/1,
                                         srv6.s6_addr, ptb_mtu, s->cbs.tun_output,
                                         s->user_ctx, pkt, len);
         }

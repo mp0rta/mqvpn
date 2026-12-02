@@ -147,7 +147,7 @@ mqvpn_rgate_unmove(uint8_t *frame, size_t off)
  * Send a rate-limited ICMP(v6) Packet-Too-Big for a dropped packet, per the
  * PTB gate above. `ip_ver` is 4 or 6. `addr_ok` gates whether the caller's
  * source address is currently usable (client: conn->addr_assigned /
- * conn->addr6_assigned; server: always for v4, pool.has_v6 for v6) — when
+ * conn->addr6_assigned; server: always, its pool has the family) — when
  * false, no token is consumed. Neither is one for a packet that may draw no
  * ICMP error (see icmp.h). `src_ip` is 4 bytes
  * for ip_ver==4, 16 bytes for ip_ver==6. On ip_ver==4 an mtu above the
