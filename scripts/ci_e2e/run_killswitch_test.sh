@@ -383,6 +383,12 @@ for _ in $(seq 1 50); do
     grep -q "kill switch enabled" "${WORK_DIR}/client_down.log" && break
     sleep 0.2
 done
+if ! grep -q "kill switch enabled" "${WORK_DIR}/client_down.log" ||
+        ! kill -0 "$CLIENT_PID" 2>/dev/null; then
+    echo "=== Test 5: FAIL — client did not set up the kill switch ==="
+    cat "${WORK_DIR}/client_down.log"
+    exit 1
+fi
 expect_clear_blocked "before the first connection"
 
 start_server "$PSK"

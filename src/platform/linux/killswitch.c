@@ -162,13 +162,15 @@ killswitch_disallow_tun(platform_ctx_t *p)
 }
 
 /* A firewall reload or a flush from outside takes the block with it. Each
- * tunnel-up checks for the jump and puts the family back if it is gone. */
+ * tunnel-up checks for the jump and for the chain's DROP (a flush of the chain
+ * alone leaves the jump) and puts the family back if either is gone. */
 static int
 ks_family_ensure(const platform_ctx_t *p, const char *ipt)
 {
     const char *jump[] = {ipt,  "-C",      "OUTPUT",    "-j",          p->ks_chain,
                           "-m", "comment", "--comment", p->ks_comment, NULL};
-    if (run_iptables_cmd(jump) == 0) return 0;
+    const char *drop[] = {ipt, "-C", p->ks_chain, "-j", "DROP", NULL};
+    if (run_iptables_cmd(jump) == 0 && run_iptables_cmd(drop) == 0) return 0;
     LOG_WRN("%s kill switch rules are gone, installing them again", ipt);
     return ks_family_install(p, ipt);
 }

@@ -251,6 +251,19 @@ test_tun_rule_follows_tun(fake_cmd_env_t *e)
     ASSERT_TRUE(strstr(log, "|-N|") == NULL && strstr(log, "|-D|") == NULL,
                 "TUN up with the rules in place installs nothing else");
 
+    /* Only the chain flushed from outside: the jump is still there, the DROP
+     * is not, and the family is put back all the same. */
+    char c4[NEEDLE_MAX];
+    on_chain(c4, "iptables", "-C", "|-j|DROP");
+    killswitch_disallow_tun(&p);
+    fake_cmd_reset(e);
+    fake_cmd_set_fail_substr(c4);
+    ASSERT_EQ_INT(killswitch_allow_tun(&p), 0, "allow after a chain flush rc");
+    fake_cmd_clear_fail();
+    fake_cmd_read_log(e, log, sizeof(log));
+    assert_family_installed(log, "iptables", V4_SERVER_RULE, "chain flushed: back");
+    ASSERT_TRUE(strstr(log, "ip6tables|-N") == NULL, "chain flushed: ip6tables intact");
+
     /* Rules flushed from outside (a firewall reload): the next tunnel-up
      * finds the jump gone and puts the family back before the TUN rule. */
     killswitch_disallow_tun(&p);
@@ -314,7 +327,11 @@ test_setup_failure_undoes(fake_cmd_env_t *e)
     ASSERT_EQ_INT(setup_killswitch(&p), -1, "iptables failure rc");
     ASSERT_EQ_INT(p.killswitch_active, 0, "iptables failure ends inactive");
     fake_cmd_read_log(e, log, sizeof(log));
-    assert_family_removed(log, "iptables", "iptables failure: undone");
+    /* Installing starts with the same removal: look only past the command
+     * that failed, or that first removal would satisfy the check. */
+    const char *after = strstr(log, "iptables|-I|OUTPUT");
+    ASSERT_TRUE(after != NULL, "iptables failure: the failing command ran");
+    assert_family_removed(after ? after : "", "iptables", "iptables failure: undone");
     ASSERT_TRUE(strstr(log, "ip6tables|-N") == NULL,
                 "iptables failure: ip6tables not started");
     fake_cmd_clear_fail();
@@ -327,7 +344,11 @@ test_setup_failure_undoes(fake_cmd_env_t *e)
     ASSERT_EQ_INT(setup_killswitch(&p), -1, "ip6tables failure rc (v6 server)");
     ASSERT_EQ_INT(p.killswitch_active, 0, "ip6tables failure ends inactive");
     fake_cmd_read_log(e, log, sizeof(log));
-    assert_family_removed(log, "iptables", "ip6tables failure: iptables undone");
+    after = strstr(log, "ip6tables|-N");
+    ASSERT_TRUE(after != NULL, "ip6tables failure: the failing command ran");
+    assert_family_removed(after ? after : "", "ip6tables", "ip6tables failure: undone");
+    assert_family_removed(after ? after : "", "iptables",
+                          "ip6tables failure: iptables undone");
     fake_cmd_clear_fail();
 }
 
