@@ -530,8 +530,12 @@ typedef struct {
     uint64_t residence_bucket[MQVPN_REORDER_LAT_BUCKETS]; /* added-latency histogram */
     uint64_t residence_max_us;                            /* exact max residence */
     /* Arrivals at or beyond expected + cap, each of which moved the window
-     * (§13.4). Non-zero means the cap is too small for packet rate x how long
-     * a gap is held: raise CapPackets. Appended last: layout id changes. */
+     * (§13.4). It counts arrivals, not events and not losses: one outage
+     * adds up to cap, and a slide gives up only what was really lost unless
+     * too_late_drop_count rises with it. Steady growth under load means the
+     * window is too small for packet rate x how long a gap is held (raise
+     * CapPackets, and MaxBytesPerFlow with it). Appended last: layout id
+     * changes. */
     uint64_t window_slide_count;
 } mqvpn_reorder_stats_t;
 

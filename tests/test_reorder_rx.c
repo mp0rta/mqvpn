@@ -2084,19 +2084,26 @@ test_rx_stats_snapshot(void)
     }
     size_t n = build_reorder_dgram(buf, 0, 0, 99, 5000, 443, 50); /* late */
     mqvpn_reorder_rx_on_packet(rx, buf, n, 1000005);
+    /* far beyond the window (cap 1024): one slide; it waits for its gap. */
+    n = build_reorder_dgram(buf, 0, 5000, 98, 5000, 443, 50);
+    mqvpn_reorder_rx_on_packet(rx, buf, n, 1000006);
 
     mqvpn_reorder_stats_t live;
     mqvpn_reorder_rx_get_stats(rx, &live);
     ASSERT_EQ_INT(live.delivered_count, 3, "3 delivered (live)");
     ASSERT_EQ_INT(live.too_late_drop_count, 1, "1 late drop (live)");
+    ASSERT_EQ_INT(live.window_slide_count, 1, "1 window slide (live)");
 
-    /* evict the flow via idle tick; stats must survive in the snapshot. */
+    /* the far-ahead packet's wait runs out, then the flow idles out; stats
+     * must survive in the snapshot. */
+    mqvpn_reorder_rx_tick(rx, 1000000 + 1000000ULL);
     mqvpn_reorder_rx_tick(rx, 1000000 + 40000000ULL);
     ASSERT_TRUE(only_flow(rx) == NULL, "flow evicted");
     mqvpn_reorder_stats_t after;
     mqvpn_reorder_rx_get_stats(rx, &after);
-    ASSERT_EQ_INT(after.delivered_count, 3, "delivered survives eviction");
+    ASSERT_EQ_INT(after.delivered_count, 4, "delivered survives eviction");
     ASSERT_EQ_INT(after.too_late_drop_count, 1, "late drop survives eviction");
+    ASSERT_EQ_INT(after.window_slide_count, 1, "window slide survives eviction");
 
     /* NULL-safety. */
     mqvpn_reorder_rx_get_stats(NULL, &after);

@@ -345,13 +345,12 @@ if [ "$WORKLOAD_KIND" = "iperf3" ]; then
     # A held gap pins `expected`: an arrival beyond the cap window slides the
     # window past the gap (window_slide_count), and an arrival beyond the
     # per-flow byte limit forces an overflow flush (gap_overflow_count). At
-    # 20M (~1.7k pps) neither bound is reachable; record both and fail on a
-    # slide.
-    if [ "${window_slide:--1}" -eq 0 ]; then
-        echo "PASS: no window slide (window_slide=0 gap_overflow=$gap_overflow)"
+    # 20M (~1.7k pps) neither bound is reachable.
+    if [ "${window_slide:--1}" -eq 0 ] && [ "${gap_overflow:--1}" -eq 0 ]; then
+        echo "PASS: no wait ended early by a buffer bound (window_slide=0 gap_overflow=0)"
     else
-        echo "FAIL: window_slide=$window_slide at 20M — a hold exceeded the cap window" \
-             "(gap_overflow=$gap_overflow)"
+        echo "FAIL: window_slide=$window_slide gap_overflow=$gap_overflow at 20M —" \
+             "a hold exceeded the cap window or the byte limit"
         echo "      raw=$reorder_stats"
         fail=1
     fi
@@ -373,6 +372,52 @@ echo "INFO: reorder breakdown — gap_filled=$gap_filled gap_timeout=$gap_timeou
 # correctness is covered by the unit test test_rx_ack_demote_small_flow
 # (tests/test_reorder_rx.c). Surface it as INFO only.
 echo "INFO: ack_demote_count=$ack_demote (expected 0 under one-directional iperf3 -u; see comment)"
+
+# ─── Phase B2: a loss burst longer than the window must not stall the flow ──
+# Both paths go dark for 1.5 s under a 6250 pps flow (10M of 200-byte packets:
+# 9000+ sequence numbers lost in a row, cap 1024). The receiver must take the
+# first arrival after the outage; before the window slide it dropped every
+# arrival until idle eviction (IngressIdleSec, 30 s).
+if [ "$WORKLOAD_KIND" = "iperf3" ]; then
+    echo ""
+    echo "=== Phase B2: both paths dark for 1.5 s (reorder ON) ==="
+    b2_dark() { # $1 = extra netem args ("loss 100%" or "")
+        ip netns exec "$NS_CLIENT" tc qdisc change dev "$VETH_A0" root netem delay 1ms $1
+        ip netns exec "$NS_SERVER" tc qdisc change dev "$VETH_A1" root netem delay 1ms $1
+        ip netns exec "$NS_CLIENT" tc qdisc change dev "$VETH_B0" root netem delay "${PATH_B_DELAY_MS}ms" $1
+        ip netns exec "$NS_SERVER" tc qdisc change dev "$VETH_B1" root netem delay "${PATH_B_DELAY_MS}ms" $1
+    }
+    slide_before=$(bench_query_control "$CTRL_PORT" get_reorder_stats | jq '.reorder.window_slide_count // -1')
+    : >"$IPERF_SRV_JSON"
+    ip netns exec "$NS_SERVER" iperf3 -s -p "$INNER_UDP_PORT" -1 -D -J -i 1 \
+        --logfile "$IPERF_SRV_JSON" --pidfile /tmp/iperf3-reorder.pid >/dev/null 2>&1 || true
+    sleep 1
+    ( sleep 3; b2_dark "loss 100%"; sleep 1.5; b2_dark "" ) &
+    b2_ev=$!
+    ip netns exec "$NS_CLIENT" iperf3 -c "$TUNNEL_SERVER_IP" -p "$INNER_UDP_PORT" \
+        -u -b 10M -l 200 -t 12 >/dev/null 2>&1 || true
+    wait "$b2_ev" 2>/dev/null || true
+    srv_pid="$(cat /tmp/iperf3-reorder.pid 2>/dev/null || true)"
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        if [ -z "$srv_pid" ] || ! kill -0 "$srv_pid" 2>/dev/null; then break; fi
+        sleep 0.3
+    done
+    kill "$srv_pid" 2>/dev/null || true
+    rm -f /tmp/iperf3-reorder.pid
+    # Bytes the inner receiver got in seconds 7..11 (the outage ends at ~4.5 s).
+    b2_tail=$(jq '[.intervals[] | select(.sum.start >= 7 and .sum.start < 11) | .sum.bytes] | add // 0' \
+        "$IPERF_SRV_JSON" 2>/dev/null || echo 0)
+    slide_after=$(bench_query_control "$CTRL_PORT" get_reorder_stats | jq '.reorder.window_slide_count // -1')
+    # 10M for 4 s is 5,000,000 bytes; half of it leaves room for a slow host.
+    # The slides must also show in the stats the control API returns.
+    if [ "${b2_tail:-0}" -ge 2500000 ] && [ "${slide_after:--1}" -gt "${slide_before:--1}" ]; then
+        echo "PASS: flow resumed after the outage (bytes in s7..11 = $b2_tail, window_slide $slide_before -> $slide_after)"
+    else
+        echo "FAIL: flow did not resume after the outage (bytes in s7..11 = $b2_tail, window_slide $slide_before -> $slide_after)"
+        fail=1
+    fi
+fi
+
 
 # Tear down the ON run before the OFF regression run (fresh server+client).
 bench_stop_vpn

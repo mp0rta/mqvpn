@@ -592,6 +592,11 @@ mqvpn follows semantic versioning for the control API:
   should prefer the labels — the numeric values are raw xquic enums and may
   shift if upstream re-orders them.
 - `get_all_fec_stats` was added in v0.5.0 as a bulk variant of `get_fec_stats`.
+- `get_reorder_stats` gained `window_slide_count` in v0.22.0: datagrams that
+  arrived at or beyond the end of a flow's reorder window and moved the
+  window. From the same release `too_far_ahead_drop_count` is always 0 (such
+  datagrams are no longer dropped; the field is kept for existing readers),
+  and `gap_overflow_count` also counts a wait that such an arrival ended.
 
 ---
 

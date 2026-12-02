@@ -726,8 +726,8 @@ slide_window_to(mqvpn_reorder_rx_t *rx, mqvpn_reorder_flow_t *f, uint64_t origin
     drain_contiguous(rx, f, now_us);
     f->stats.window_slide_count++;
     /* Progress is a delivery, not the move itself: if the arrival is then
-     * refused (a byte limit below one packet), the flow must still idle out
-     * and cold-start instead of sliding forever. */
+     * refused (a byte limit below one packet, or a failed allocation), the
+     * flow must still idle out and cold-start instead of sliding forever. */
     if (f->stats.delivered_count != delivered) {
         f->last_progress_us = now_us;
     }
