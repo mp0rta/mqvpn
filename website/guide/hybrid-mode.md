@@ -66,6 +66,8 @@ EgressAllow = 10.0.5.0/24
 EgressDeny = 10.0.5.13/32
 ```
 
+NAT64 (`64:ff9b::/96`) and 6to4 (`2002::/16`) addresses carry an IPv4 address inside them, and they are also checked as that IPv4 address, so `64:ff9b::a00:505` is refused like `10.0.5.5`. To allow such a destination, put its IPv4 range in `EgressAllow`: the example above opens both `10.0.5.5` and `64:ff9b::a00:505`. An IPv6 `EgressAllow`, even `::/0`, does not open it.
+
 ## Monitoring
 
 The control API's `get_stats` exposes the lane's runtime counters on both client and server: `tcp_flows_active`, `tcp_flows_total`, `tcp_flows_rejected`, plus per-lane packet counters (`pkts_lane_*`). See [docs/control-api.md §5.4](https://github.com/mp0rta/mqvpn/blob/main/docs/control-api.md) for field semantics.

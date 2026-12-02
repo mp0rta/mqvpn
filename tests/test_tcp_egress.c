@@ -3736,49 +3736,6 @@ TEST(acl_v6_ungated_prefix0_would_deny_all_regression)
     ASSERT_EQ(allowed, 0); /* demonstrates the bug this gate prevents */
 }
 
-TEST(acl_v6_blocks_teredo)
-{
-    /* 2001::/32 (RFC 4380 §2.6) holds two IPv4 addresses, the server's in
-     * clear and the client's obfuscated, so it is refused, not decoded. The
-     * /32 is 2001:0000::, so 2001:1:: is just outside it. */
-    uint8_t addr[16];
-    ipv6_addr("2001:0:cb00:7101::1", addr);
-    ASSERT_EQ(svr_tcp_egress_acl_decide(6, addr, NULL, 0, NULL, 0, &NEUTRAL_TUNNEL_V6),
-              0);
-    ipv6_addr("2001:1::1", addr);
-    ASSERT_EQ(svr_tcp_egress_acl_decide(6, addr, NULL, 0, NULL, 0, &NEUTRAL_TUNNEL_V6),
-              1);
-}
-
-TEST(acl_v6_blocks_nat64_local_use)
-{
-    /* 64:ff9b:1::/48 (RFC 8215) is not globally reachable; where the IPv4
-     * address sits depends on the operator's prefix, so it is refused, not
-     * decoded. 64:ff9b:2:: is just outside the /48. */
-    uint8_t addr[16];
-    ipv6_addr("64:ff9b:1::a00:5", addr);
-    ASSERT_EQ(svr_tcp_egress_acl_decide(6, addr, NULL, 0, NULL, 0, &NEUTRAL_TUNNEL_V6),
-              0);
-    ipv6_addr("64:ff9b:2::1", addr);
-    ASSERT_EQ(svr_tcp_egress_acl_decide(6, addr, NULL, 0, NULL, 0, &NEUTRAL_TUNNEL_V6),
-              1);
-}
-
-TEST(acl_v6_allow_reopens_teredo_and_nat64_local_use)
-{
-    /* The way an operator restores the pre-change behavior for these two
-     * ranges: an EgressAllow entry covering them. */
-    mqvpn_cidr_entry_t allow[2] = {{6, 32, {0x20, 0x01}},
-                                   {6, 48, {0x00, 0x64, 0xff, 0x9b, 0x00, 0x01}}};
-    uint8_t addr[16];
-    ipv6_addr("2001:0:cb00:7101::1", addr);
-    ASSERT_EQ(svr_tcp_egress_acl_decide(6, addr, allow, 2, NULL, 0, &NEUTRAL_TUNNEL_V6),
-              1);
-    ipv6_addr("64:ff9b:1::a00:5", addr);
-    ASSERT_EQ(svr_tcp_egress_acl_decide(6, addr, allow, 2, NULL, 0, &NEUTRAL_TUNNEL_V6),
-              1);
-}
-
 /* ── svr_tcp_egress_acl_decide_target — the whole target, embedded IPv4 included ── */
 
 /* Decides `literal` (v4 or v6 text) as the request path does: tunnels[0] is
@@ -3826,19 +3783,27 @@ TEST(acl_target_translated_v4_meets_deny_and_tunnel)
     mqvpn_cidr_entry_t tunnel_v4 = {4, 24, {203, 0, 113}};
     ASSERT_EQ(decide_target("64:ff9b::cb00:7105", NULL, 0, NULL, 0, &tunnel_v4), 0);
     ASSERT_EQ(decide_target("2002:cb00:7105::1", NULL, 0, NULL, 0, &tunnel_v4), 0);
+    /* The tunnel subnet is checked before EgressAllow, so no allow reopens it. */
+    mqvpn_cidr_entry_t allow_tunnel[1] = {{4, 24, {203, 0, 113}}};
+    ASSERT_EQ(decide_target("64:ff9b::cb00:7105", allow_tunnel, 1, NULL, 0, &tunnel_v4),
+              0);
 }
 
 TEST(acl_target_allow_and_deny_follow_each_destination)
 {
     /* EgressAllow for the IPv4 range opens its translated forms too (the
-     * restore path for the compatibility change)... */
+     * restore path for the compatibility change), and the direct target... */
     mqvpn_cidr_entry_t allow_v4[1] = {{4, 8, {10}}};
     ASSERT_EQ(decide_target("64:ff9b::a00:5", allow_v4, 1, NULL, 0, &NEUTRAL_TUNNEL), 1);
     ASSERT_EQ(decide_target("2002:a00:5::1", allow_v4, 1, NULL, 0, &NEUTRAL_TUNNEL), 1);
+    ASSERT_EQ(decide_target("10.0.0.5", allow_v4, 1, NULL, 0, &NEUTRAL_TUNNEL), 1);
     /* ...but an allow that covers only the IPv6 form does not open the IPv4
      * address behind it, as IPV6_V6ONLY does for v4-mapped. */
     mqvpn_cidr_entry_t allow_all_v6[1] = {{6, 0, {0}}};
     ASSERT_EQ(decide_target("64:ff9b::7f00:1", allow_all_v6, 1, NULL, 0, &NEUTRAL_TUNNEL),
+              0);
+    mqvpn_cidr_entry_t allow_nat64[1] = {{6, 96, {0x00, 0x64, 0xff, 0x9b}}};
+    ASSERT_EQ(decide_target("64:ff9b::a00:5", allow_nat64, 1, NULL, 0, &NEUTRAL_TUNNEL),
               0);
     /* A rule on the IPv6 form still applies to it. */
     mqvpn_cidr_entry_t deny_nat64[1] = {{6, 96, {0x00, 0x64, 0xff, 0x9b}}};
@@ -3846,12 +3811,23 @@ TEST(acl_target_allow_and_deny_follow_each_destination)
               0);
 }
 
+TEST(acl_target_prefix_neighbours_are_plain_ipv6)
+{
+    /* Just outside each translated prefix, with 127.0.0.1 where a too-wide
+     * prefix would read it: plain IPv6, allowed by default. 2003:7f00:1::
+     * falls inside 2002::/16 widened to /15, 2001:7f00:1:: inside /14,
+     * 64:ff9b::1:7f00:1 inside 64:ff9b::/96 widened to /95, and
+     * 64:ff9b:1::7f00:1 inside /47. */
+    ASSERT_EQ(decide_target("2003:7f00:1::", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL), 1);
+    ASSERT_EQ(decide_target("2001:7f00:1::", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL), 1);
+    ASSERT_EQ(decide_target("64:ff9b::1:7f00:1", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL), 1);
+    ASSERT_EQ(decide_target("64:ff9b:1::7f00:1", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL), 1);
+}
+
 TEST(acl_target_other_targets_unchanged)
 {
     /* Outside every translated prefix the target-level decision is exactly
-     * svr_tcp_egress_acl_decide with the family's tunnel. 64:ff9b::1:7f00:1
-     * sits just outside the /96, so it is judged as IPv6 only. */
-    ASSERT_EQ(decide_target("64:ff9b::1:7f00:1", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL), 1);
+     * svr_tcp_egress_acl_decide with the family's tunnel. */
     ASSERT_EQ(decide_target("2606:4700::1", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL), 1);
     ASSERT_EQ(decide_target("8.8.8.8", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL), 1);
     ASSERT_EQ(decide_target("10.0.0.5", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL), 0);
@@ -4104,12 +4080,10 @@ main(void)
     run_acl_v6_allow_beats_deny();
     run_acl_v6_tunnel_unset_allows_public_gua();
     run_acl_v6_ungated_prefix0_would_deny_all_regression();
-    run_acl_v6_blocks_teredo();
-    run_acl_v6_blocks_nat64_local_use();
-    run_acl_v6_allow_reopens_teredo_and_nat64_local_use();
     run_acl_target_translated_v4_meets_default_deny();
     run_acl_target_translated_v4_meets_deny_and_tunnel();
     run_acl_target_allow_and_deny_follow_each_destination();
+    run_acl_target_prefix_neighbours_are_plain_ipv6();
     run_acl_target_other_targets_unchanged();
     run_get_egress_policy_v6_tunnel_unset_without_subnet6();
     run_get_egress_policy_v6_tunnel_set_when_subnet6_configured();

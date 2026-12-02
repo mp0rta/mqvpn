@@ -196,15 +196,6 @@ static const mqvpn_cidr_entry_t DEFAULT_DENY_V6[] = {
      * defense-in-depth) in exactly that case, and fails closed — see its
      * comment. */
     {6, 96, {[10] = 0xff, [11] = 0xff}},
-    /* Teredo 2001::/32 (RFC 4380 §2.6): an address holds two IPv4
-     * addresses, the Teredo server's in clear and the client's obfuscated
-     * (§4), so there is no one IPv4 destination to judge; Global: False in
-     * RFC 6890 §2.2.3. Refused outright, not decoded. */
-    {6, 32, {0x20, 0x01}},
-    /* NAT64 local-use 64:ff9b:1::/48 (RFC 8215): not globally reachable
-     * (§7), and where the IPv4 address sits depends on the operator's
-     * prefix, which §5 says not to guess. Refused outright, not decoded. */
-    {6, 48, {0x00, 0x64, 0xff, 0x9b, 0x00, 0x01}},
 };
 
 int
@@ -248,13 +239,27 @@ svr_tcp_egress_acl_decide(uint8_t family, const uint8_t addr[16],
  * be 4 contiguous bytes (RFC 6052 §2.2 network-specific prefixes of /40,
  * /48 and /56 split it around bits 64-71 and would need more than an
  * offset). v4-mapped ::ffff:0:0/96 is not a translator form: it stays a
- * DEFAULT_DENY_V6 row backed by IPV6_V6ONLY. */
+ * DEFAULT_DENY_V6 row backed by IPV6_V6ONLY. Rows must not overlap: the
+ * first match wins. TRANSLATED_V4_ROW refuses to compile a row whose IPv4
+ * bytes would run past the 16-byte address. */
+#define TRANSLATED_V4_FITS(off)                                         \
+    sizeof(struct {                                                     \
+        _Static_assert((off) + 4 <= 16, "IPv4 bytes past the address"); \
+        char c;                                                         \
+    })
+#define TRANSLATED_V4_ROW(prefix_len, v4_offset, ...)       \
+    {                                                       \
+        {6, (prefix_len), {__VA_ARGS__}},                   \
+            (v4_offset) + 0 * TRANSLATED_V4_FITS(v4_offset) \
+    }
 static const struct {
     mqvpn_cidr_entry_t prefix;
     uint8_t v4_offset;
 } TRANSLATED_V4[] = {
-    {{6, 96, {0x00, 0x64, 0xff, 0x9b}}, 12}, /* NAT64 64:ff9b::/96, RFC 6052 §2.1-2.2 */
-    {{6, 16, {0x20, 0x02}}, 2}, /* 6to4 2002::/16, V4ADDR = bits 16-47, RFC 3056 §2 */
+    /* NAT64 64:ff9b::/96, RFC 6052 §2.1-2.2 */
+    TRANSLATED_V4_ROW(96, 12, 0x00, 0x64, 0xff, 0x9b),
+    /* 6to4 2002::/16, V4ADDR = bits 16-47, RFC 3056 §2 */
+    TRANSLATED_V4_ROW(16, 2, 0x20, 0x02),
 };
 
 int

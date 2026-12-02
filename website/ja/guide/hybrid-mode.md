@@ -66,6 +66,8 @@ EgressAllow = 10.0.5.0/24
 EgressDeny = 10.0.5.13/32
 ```
 
+NAT64（`64:ff9b::/96`）と 6to4（`2002::/16`）のアドレスは内部に IPv4 アドレスを含んでおり、その IPv4 アドレスとしても判定されます。そのため `64:ff9b::a00:505` は `10.0.5.5` と同じく拒否されます。このような宛先を許可するには、その IPv4 範囲を `EgressAllow` に書いてください。上の例では `10.0.5.5` と `64:ff9b::a00:505` の両方が許可されます。IPv6 の `EgressAllow` では、`::/0` であっても許可されません。
+
 ## モニタリング
 
 control API の `get_stats` がレーンのランタイムカウンタをクライアント・サーバ両方で公開します: `tcp_flows_active`、`tcp_flows_total`、`tcp_flows_rejected`、およびレーン別パケットカウンタ（`pkts_lane_*`）。フィールドの意味は [docs/control-api.md §5.4](https://github.com/mp0rta/mqvpn/blob/main/docs/control-api.md) を参照してください。

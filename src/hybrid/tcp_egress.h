@@ -159,9 +159,9 @@ int svr_tcp_egress_parse_path(const char *path, size_t path_len, char *out_host,
  * guaranteed non-match), not a NULL pointer. Returns 1 = allowed, 0 =
  * denied. Family-aware: family == 4 walks DEFAULT_DENY_V4, family == 6
  * walks DEFAULT_DENY_V6 (loopback/link-local/ULA/multicast/unspecified/
- * v4-mapped/Teredo/NAT64 local-use) — the array AND its element count are
- * selected together from the same branch (see the comment at the selection
- * site), so a v6 call never partially reuses the v4 table.
+ * v4-mapped) — the array AND its element count are selected together from
+ * the same branch (see the comment at the selection site), so a v6 call
+ * never partially reuses the v4 table.
  *
  * Evaluation order (do not reorder without updating the docstring AND the
  * self-review note in the task that introduced this):
@@ -169,7 +169,7 @@ int svr_tcp_egress_parse_path(const char *path, size_t path_len, char *out_host,
  *   2. egress_allow    -> punches holes through the default-deny below
  *   3. built-in default-deny ranges, family-selected (loopback/RFC1918/
  *      link-local/CGNAT/multicast/broadcast for v4; loopback/link-local/
- *      ULA/multicast/unspecified/v4-mapped/Teredo/NAT64 local-use for v6)
+ *      ULA/multicast/unspecified/v4-mapped for v6)
  *   4. egress_deny     -> extra blocks past the built-in set
  *   5. default allow — this is a general-purpose egress proxy, not a
  *      walled garden; only enumerated private/special ranges are blocked
