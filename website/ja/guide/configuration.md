@@ -357,7 +357,7 @@ reorder は**デフォルトで無効**であり、有効な範囲の中での�
 | キー | 説明 | 対象 | デフォルト |
 |------|------|------|-----------|
 | `Enabled` | マスタースイッチ | client + server | `false` |
-| `Tcp` | フロー単位の TCP レーンポリシー: `stream`（常に使用）、`raw`（不使用 — hybrid 無効時とバイト同一）、`auto`（SYN 時点でアクティブパスが 2 本以上なら TCP レーン。判定はフローの生存期間中固定） | client | `auto` |
+| `Tcp` | フロー単位の TCP レーンポリシー: `stream`（トンネルのサブネット宛、接続先のサーバアドレス宛、[既知の制限](./hybrid-mode#既知の制限)に挙げた一部の IPv6 形式を除くすべての TCP フロー）、`raw`（不使用 — hybrid 無効時とバイト同一）、`auto`（SYN 時点でアクティブパスが 2 本以上なら TCP レーン。判定はフローの生存期間中固定） | client | `auto` |
 | `TcpMaxFlows` | 同時 TCP レーンフロー数の上限。**client と server で実装も失敗時の挙動も異なる** — 詳細はこの表の直下の **`TcpMaxFlows`の注意点** を参照 | client + server | `256` |
 | `TcpIdleTimeoutSec` | TCP レーンフローのアイドル破棄タイムアウト。`0` で無効化 | client + server | `300` |
 | `TcpConnectTimeoutSec` | サーバの egress `connect()` タイムアウト。超過時クライアントは HTTP `504` を受け取ります | server | `10` |
