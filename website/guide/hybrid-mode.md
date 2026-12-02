@@ -67,7 +67,7 @@ EgressAllow = 10.0.5.0/24
 EgressDeny = 203.0.113.0/24
 ```
 
-NAT64 (`64:ff9b::/96`) and 6to4 (`2002::/16`) addresses, two standard ways to reach an IPv4 host through an IPv6 address, carry that IPv4 address inside them, and by default they are also checked as that IPv4 address, so `64:ff9b::a00:505` is refused like `10.0.5.5`. To allow such a destination, put its IPv4 range in `EgressAllow`: the example above opens both `10.0.5.5` and `64:ff9b::a00:505`. An IPv6 `EgressAllow`, even `::/0`, does not open it. Only these two standard prefixes are recognised: if the server's network runs NAT64 on another prefix, refuse that prefix with `EgressDeny`.
+NAT64 (`64:ff9b::/96`) and 6to4 (`2002::/16`) addresses, two standard ways to reach an IPv4 host through an IPv6 address, carry that IPv4 address inside them and are also checked as that IPv4 address. So `64:ff9b::a00:505` is refused by default, like `10.0.5.5`, and is allowed only when `EgressAllow` covers its IPv4 range: the example above opens both. An IPv6 `EgressAllow`, even `::/0`, does not open it. Only these two standard prefixes are recognised: if the server's network runs NAT64 on another prefix, refuse that prefix with `EgressDeny`.
 
 ## Monitoring
 

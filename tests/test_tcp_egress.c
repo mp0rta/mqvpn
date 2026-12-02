@@ -1505,12 +1505,16 @@ TEST(mqvpn_tcp_acl_refusal_is_logged)
 {
     /* An operator must be able to find a refusal: one INFO line per refused
      * target (the default level shows INFO), the target printed from the
-     * parsed address. */
+     * parsed address. A target that is not an IP literal is refused too, and
+     * its text never reaches the log. */
     const char *paths[] = {"/.well-known/mqvpn/tcp/10.0.0.5/80/",
-                           "/.well-known/mqvpn/tcp/64:ff9b::a00:505/443/"};
+                           "/.well-known/mqvpn/tcp/64:ff9b::a00:505/443/",
+                           "/.well-known/mqvpn/tcp/not-an-ip/80/"};
     const char *lines[] = {
         "connect-tcp: flow to 10.0.0.5:80 (user (global)) refused by the egress ACL\n",
         "connect-tcp: flow to [64:ff9b::a00:505]:443 (user (global)) refused by the "
+        "egress ACL\n",
+        "connect-tcp: flow to an unparseable target (user (global)) refused by the "
         "egress ACL\n"};
     for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
         char status[16] = {0};
@@ -3888,6 +3892,14 @@ TEST(acl_target_teredo_is_plain_ipv6)
     ASSERT_EQ(decide_target("2001:0:cb00:7101::1", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL), 1);
 }
 
+TEST(acl_target_ipv4_is_never_read_as_6to4)
+{
+    /* 32.2.192.168 starts with the bytes 0x20 0x02, like 2002::/16. Read as
+     * 6to4 it would yield 192.168.0.0 and be refused; as the IPv4 address it
+     * is, it is public and allowed. */
+    ASSERT_EQ(decide_target("32.2.192.168", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL), 1);
+}
+
 TEST(acl_target_prefix_neighbours_are_plain_ipv6)
 {
     /* Just outside each translated prefix, with 127.0.0.1 where a too-wide
@@ -4163,6 +4175,7 @@ main(void)
     run_acl_target_allow_and_deny_follow_each_destination();
     run_acl_target_ipv6_rules_still_bind_the_translated_form();
     run_acl_target_teredo_is_plain_ipv6();
+    run_acl_target_ipv4_is_never_read_as_6to4();
     run_acl_target_prefix_neighbours_are_plain_ipv6();
     run_acl_target_other_targets_unchanged();
     run_get_egress_policy_v6_tunnel_unset_without_subnet6();
