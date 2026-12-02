@@ -123,8 +123,7 @@ mqvpn_icmp_result_t mqvpn_icmp_send_v4(mqvpn_tun_output_fn cb, void *ctx,
  * bytes, an extension-header chain running past orig_len or past the Payload
  * Length, and a non-first fragment whose Fragment header names ICMPv6 or an
  * extension header. The chain walked is Hop-by-Hop, Routing, Destination
- * Options, Fragment, AH, Mobility, HIP and Shim6; ESP and any other value
- * end it as the upper layer.
+ * Options, Fragment and AH; ESP and any other value end it as the upper layer.
  *
  * bucket as for mqvpn_icmp_send_v4.
  */

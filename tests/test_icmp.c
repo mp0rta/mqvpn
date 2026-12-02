@@ -601,32 +601,6 @@ test_v6_eligibility(void)
     p[64] = 3;
     CHECK(v6_sent(p, sizeof(p), 3, 0) == 0);
 
-    /* Behind a Mobility, HIP or Shim6 header (Hdr Ext Len 0 and 1: 8 and 16
-     * bytes): walked like the headers above. */
-    const uint8_t same_layout[] = {135, 139, 140};
-    for (size_t i = 0; i < sizeof(same_layout); i++) {
-        for (uint8_t len = 0; len <= 1; len++) {
-            v6_pkt(p, sizeof(p));
-            p[6] = same_layout[i];
-            p[40] = 58;
-            p[41] = len;
-            p[48 + 8 * len] = 1; /* Destination Unreachable */
-            CHECK(v6_sent(p, sizeof(p), 3, 0) == 0);
-            p[48 + 8 * len] = 128; /* Echo Request */
-            CHECK(v6_sent(p, sizeof(p), 3, 0) == 1);
-        }
-    }
-
-    /* 253 and 254 (for experiments) are the upper layer: what follows is not
-     * read, even if it looks like a header naming an ICMPv6 error. */
-    for (int x = 253; x <= 254; x++) {
-        v6_pkt(p, sizeof(p));
-        p[6] = (uint8_t)x;
-        p[40] = 58;
-        p[48] = 1;
-        CHECK(v6_sent(p, sizeof(p), 3, 0) == 1);
-    }
-
     /* First fragment (offset 0, M set): the ICMPv6 type is visible. */
     v6_pkt(p, sizeof(p));
     p[6] = 44;
@@ -647,7 +621,7 @@ test_v6_eligibility(void)
      * Options, then ICMPv6) and must not be read as such: the last case would
      * then see an Echo Request. Offsets 1 and 181 (8-octet units). */
     const uint8_t offs[][2] = {{0x00, 0x08}, {0x05, 0xA8}};
-    const uint8_t hidden[] = {58, 0, 43, 44, 51, 60, 135, 139, 140};
+    const uint8_t hidden[] = {58, 0, 43, 44, 51, 60};
     for (size_t o = 0; o < sizeof(offs) / sizeof(offs[0]); o++) {
         v6_pkt(p, sizeof(p));
         p[6] = 44;

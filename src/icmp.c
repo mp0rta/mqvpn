@@ -107,20 +107,15 @@ v6_error_allowed(const uint8_t *orig, size_t orig_len, uint8_t type)
     if (end < orig_len) orig_len = end;
 
     /* (e.1, e.2) Not an ICMPv6 error or Redirect. Walk the extension headers
-     * RFC 8200 4 lists for a full IPv6 implementation, and the Mobility, HIP
-     * and Shim6 headers, up to the upper-layer header. Any other Next Header
-     * value is the upper layer: ESP, whose payload is opaque, and 253 and 254,
-     * the values kept for experiments. off <= orig_len throughout, and every
+     * RFC 8200 4 lists for a full IPv6 implementation up to the upper-layer
+     * header; any other Next Header value (ESP included: its payload is
+     * opaque) is the upper layer. off <= orig_len throughout, and every
      * header is at least 8 bytes, so the walk ends. */
     uint8_t nh = orig[6];
     size_t off = IPV6_MIN_HDR;
     for (;;) {
         size_t hlen;
-        /* Next header in byte 0, length in byte 1 in 8-octet units after the
-         * first 8: Hop-by-Hop, Routing, Destination Options (RFC 8200 4.3,
-         * 4.4, 4.6), Mobility (RFC 6275 6.1.1), HIP (RFC 7401 5.1), Shim6
-         * (RFC 5533 5.1). */
-        if (nh == 0 || nh == 43 || nh == 60 || nh == 135 || nh == 139 || nh == 140) {
+        if (nh == 0 || nh == 43 || nh == 60) { /* Hop-by-Hop, Routing, Dest Opts */
             if (orig_len - off < 2) return 0;
             hlen = ((size_t)orig[off + 1] + 1) * 8;
         } else if (nh == 51) { /* AH: length in 4-byte units, minus 2 (RFC 4302 2.2) */
