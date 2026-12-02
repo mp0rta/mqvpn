@@ -5174,6 +5174,13 @@ mqvpn_client_test_decide_lane(mqvpn_client_t *c, const uint8_t *pkt, size_t len,
 }
 
 MQVPN_INTERNAL
+const mqvpn_hybrid_config_t *
+mqvpn_client_test_hybrid_policy(const mqvpn_client_t *c)
+{
+    return &c->config.hybrid;
+}
+
+MQVPN_INTERNAL
 void
 mqvpn_client_test_dgram_notify(mqvpn_client_t *c, uint64_t dgram_id, int acked)
 {

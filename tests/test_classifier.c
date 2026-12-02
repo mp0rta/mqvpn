@@ -309,6 +309,22 @@ test_classify_dialed_server_tcp_raw(void)
     ASSERT_EQ_INT(mqvpn_hybrid_classify(buf, n, &pol, &k), MQVPN_LANE_TCP,
                   "v4 entry dropped after the v6 re-learn -> tcp");
 
+    /* A DNS64 answer (NAT64 64:ff9b::/96): apps in the tunnel reach the
+     * server by the IPv4 address inside it, so that stays RAW too, along
+     * with the dialed IPv6 address itself. */
+    const uint8_t nat64[16] = {0x00, 0x64, 0xff, 0x9b, [12] = 10, [15] = 2};
+    mqvpn_dialed_server_learn(6, nat64, pol.client_server_addr);
+    ASSERT_EQ_INT(pol.client_server_addr[1].prefix_len, 128,
+                  "dialed NAT64 learned as /128");
+    ASSERT_EQ_INT(pol.client_server_addr[0].prefix_len, 32,
+                  "IPv4 inside the dialed NAT64 learned as /32");
+    ASSERT_EQ_INT(mqvpn_hybrid_classify(buf, n, &pol, &k), MQVPN_LANE_RAW,
+                  "v4 tcp to the IPv4 inside a dialed NAT64 address -> raw");
+    buf[19] = 3;
+    ASSERT_EQ_INT(mqvpn_hybrid_classify(buf, n, &pol, &k), MQVPN_LANE_TCP,
+                  "v4 tcp to another address after a NAT64 dial -> tcp");
+    buf[19] = 2;
+
     /* An unknown family clears both entries. */
     mqvpn_dialed_server_learn(0, NULL, pol.client_server_addr);
     ASSERT_EQ_INT(mqvpn_hybrid_classify(buf6, n6, &pol, &k), MQVPN_LANE_TCP,

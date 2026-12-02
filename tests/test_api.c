@@ -4515,6 +4515,49 @@ TEST(dgram_queue_drops_leave_no_reorder_gap)
     rt_done(c);
 }
 
+TEST(set_server_addr_learns_dialed_address)
+{
+    /* The classifier keeps TCP to the dialed address on the raw lane, and
+     * learns it from what set_server_addr is given: either family, and for a
+     * DNS64 answer the IPv4 address inside it as well. */
+    mqvpn_client_t *c = make_test_client();
+    ASSERT_EQ(c != NULL, 1);
+    const mqvpn_hybrid_config_t *pol = mqvpn_client_test_hybrid_policy(c);
+    struct sockaddr_in6 s6;
+    memset(&s6, 0, sizeof(s6));
+    s6.sin6_family = AF_INET6;
+    s6.sin6_port = htons(443);
+
+    ASSERT_EQ(inet_pton(AF_INET6, "2001:db8::1", &s6.sin6_addr), 1);
+    ASSERT_EQ(mqvpn_client_set_server_addr(c, (struct sockaddr *)&s6, sizeof(s6)),
+              MQVPN_OK);
+    ASSERT_EQ(pol->client_server_addr[1].family, 6);
+    ASSERT_EQ(pol->client_server_addr[1].prefix_len, 128);
+    ASSERT_EQ(memcmp(pol->client_server_addr[1].net, &s6.sin6_addr, 16), 0);
+    ASSERT_EQ(pol->client_server_addr[0].family, 0);
+
+    ASSERT_EQ(inet_pton(AF_INET6, "64:ff9b::c000:201", &s6.sin6_addr), 1);
+    ASSERT_EQ(mqvpn_client_set_server_addr(c, (struct sockaddr *)&s6, sizeof(s6)),
+              MQVPN_OK);
+    ASSERT_EQ(pol->client_server_addr[1].prefix_len, 128);
+    ASSERT_EQ(pol->client_server_addr[0].family, 4);
+    ASSERT_EQ(pol->client_server_addr[0].prefix_len, 32);
+    ASSERT_EQ(memcmp(pol->client_server_addr[0].net, (const uint8_t[]){192, 0, 2, 1}, 4),
+              0);
+
+    struct sockaddr_in s4;
+    memset(&s4, 0, sizeof(s4));
+    s4.sin_family = AF_INET;
+    s4.sin_port = htons(443);
+    ASSERT_EQ(inet_pton(AF_INET, "192.0.2.7", &s4.sin_addr), 1);
+    ASSERT_EQ(mqvpn_client_set_server_addr(c, (struct sockaddr *)&s4, sizeof(s4)),
+              MQVPN_OK);
+    ASSERT_EQ(pol->client_server_addr[0].family, 4);
+    ASSERT_EQ(memcmp(pol->client_server_addr[0].net, &s4.sin_addr, 4), 0);
+    ASSERT_EQ(pol->client_server_addr[1].family, 0);
+    mqvpn_client_destroy(c);
+}
+
 TEST(redundant_lane_raw_with_reorder)
 {
     uint16_t ports[] = {4200};
@@ -4835,6 +4878,7 @@ main(void)
     run_redundant_tables_full_fall_back();
     run_dgram_queue_drops_leave_no_reorder_gap();
     run_redundant_lane_raw_with_reorder();
+    run_set_server_addr_learns_dialed_address();
 
     /* Server info tests */
     run_server_get_client_info_null_safety();

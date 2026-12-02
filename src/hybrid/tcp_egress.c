@@ -233,36 +233,6 @@ svr_tcp_egress_acl_decide(uint8_t family, const uint8_t addr[16],
     return 1;
 }
 
-/* The IPv4 address inside a NAT64 or 6to4 target, in v4 ([0..3], rest
- * zero: the layout svr_tcp_egress_acl_decide takes). Returns 0 for any
- * other address. Only these two standard forms are recognised; a NAT64 on
- * an operator-chosen prefix is invisible here (EgressDeny that prefix).
- *  - NAT64 well-known prefix 64:ff9b::/96 (RFC 6052 §2.1): a translator
- *    on the server's path opens the connection to the IPv4 address in the
- *    last 32 bits (§2.2).
- *  - 6to4 2002::/16 (RFC 3056 §2): the server's 6to4 (sit) interface sends
- *    the packets, IPv6 in IPv4 (protocol 41), to the 6to4 router at
- *    V4ADDR, bits 16-47. RFC 3056 §9 makes encapsulators discard a private,
- *    loopback, broadcast or multicast V4ADDR, and Linux sit does not, so
- *    the address is judged here.
- * v4-mapped ::ffff:0:0/96 is not one of them: it stays a DEFAULT_DENY_V6
- * row backed by IPV6_V6ONLY. */
-static int
-svr_tcp_egress_embedded_v4(const uint8_t addr[16], uint8_t v4[16])
-{
-    static const uint8_t nat64_wkp[12] = {0x00, 0x64, 0xff, 0x9b};
-    const uint8_t *src;
-    if (memcmp(addr, nat64_wkp, sizeof(nat64_wkp)) == 0)
-        src = addr + 12;
-    else if (addr[0] == 0x20 && addr[1] == 0x02)
-        src = addr + 2;
-    else
-        return 0;
-    memset(v4, 0, 16);
-    memcpy(v4, src, 4);
-    return 1;
-}
-
 /* One destination: svr_tcp_egress_acl_decide, then the server's own address
  * as one more built-in deny that only egress_allow opens. Either way the
  * tunnel subnet, checked first in acl_decide, stays refused. */
@@ -292,7 +262,7 @@ svr_tcp_egress_acl_decide_target(uint8_t family, const uint8_t addr[16],
                                      &tunnels[family == 6 ? 1 : 0], is_local[0]))
         return 0;
     uint8_t v4[16];
-    if (family != 6 || !svr_tcp_egress_embedded_v4(addr, v4)) return 1;
+    if (family != 6 || !mqvpn_embedded_v4(addr, v4)) return 1;
     return svr_tcp_egress_dest_allowed(4, v4, allow, n_allow, deny, n_deny, &tunnels[0],
                                        is_local[1]);
 }
@@ -346,7 +316,7 @@ svr_tcp_egress_acl_allowed(mqvpn_server_t *server, const char *target_host,
         int answer[2] = {0, 0};
         uint8_t v4[16];
         answer[0] = svr_egress_dst_is_local(server, family, addr_bytes);
-        if (family == 6 && svr_tcp_egress_embedded_v4(addr_bytes, v4))
+        if (family == 6 && mqvpn_embedded_v4(addr_bytes, v4))
             answer[1] = svr_egress_dst_is_local(server, 4, v4);
         const uint8_t is_local[2] = {answer[0] != 0, answer[1] != 0};
         if (svr_tcp_egress_acl_decide_target(family, addr_bytes, allow, n_allow, deny,

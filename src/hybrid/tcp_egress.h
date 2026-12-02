@@ -185,7 +185,7 @@ int svr_tcp_egress_acl_decide(uint8_t family, const uint8_t addr[16],
  * use this, not svr_tcp_egress_acl_decide (one address) directly. A target
  * is every destination it reaches: the address itself and, for a NAT64
  * 64:ff9b::/96 or 6to4 2002::/16 address, the IPv4 address inside it too
- * (svr_tcp_egress_embedded_v4 in tcp_egress.c). A NAT64 translator connects
+ * (mqvpn_embedded_v4 in classifier.h). A NAT64 translator connects
  * to that IPv4 address; a 6to4 interface sends its packets to a router
  * there, which RFC 3056 §9 forbids for private and loopback addresses but
  * Linux sit does not check. Each destination goes through
