@@ -610,18 +610,35 @@ test_v6_eligibility(void)
     CHECK(v6_sent(p, sizeof(p), 2, 0) == 1);
 
     /* Non-first fragment: RFC 4443 2.4 (e) has no fragment rule (RFC 8200
-     * 4.5 even sends Parameter Problem about fragments), so a UDP fragment
-     * may draw one. An ICMPv6 fragment hides its type: none. */
-    v6_pkt(p, sizeof(p));
-    p[6] = 44;
-    p[40] = 17;
-    p[42] = 0x05; /* offset 181 */
-    p[43] = 0xA8;
-    CHECK(v6_sent(p, sizeof(p), 3, 0) == 1);
-    CHECK(v6_sent(p, sizeof(p), 2, 0) == 1);
-    p[40] = 58;
-    CHECK(v6_sent(p, sizeof(p), 3, 0) == 0);
-    CHECK(v6_sent(p, sizeof(p), 2, 0) == 0);
+     * 4.5 even sends Parameter Problem about fragments), so one whose Fragment
+     * header names a plain upper layer may draw one. One that names ICMPv6, or
+     * an extension header an ICMPv6 error could sit behind, hides it: none.
+     * The data after the Fragment header looks like headers (Destination
+     * Options, then ICMPv6) and must not be read as such: the last case would
+     * then see an Echo Request. Offsets 1 and 181 (8-octet units). */
+    const uint8_t offs[][2] = {{0x00, 0x08}, {0x05, 0xA8}};
+    const uint8_t hidden[] = {58, 0, 43, 44, 51, 60};
+    for (size_t o = 0; o < sizeof(offs) / sizeof(offs[0]); o++) {
+        v6_pkt(p, sizeof(p));
+        p[6] = 44;
+        p[42] = offs[o][0];
+        p[43] = offs[o][1];
+        p[48] = 58;                                /* "next header" ICMPv6, "length" 0 */
+        p[56] = 1;                                 /* "type" Destination Unreachable */
+        for (uint8_t up = 6; up <= 17; up += 11) { /* TCP, UDP */
+            p[40] = up;
+            CHECK(v6_sent(p, sizeof(p), 3, 0) == 1);
+            CHECK(v6_sent(p, sizeof(p), 2, 0) == 1);
+        }
+        for (size_t i = 0; i < sizeof(hidden); i++) {
+            p[40] = hidden[i];
+            CHECK(v6_sent(p, sizeof(p), 3, 0) == 0);
+            CHECK(v6_sent(p, sizeof(p), 2, 0) == 0);
+        }
+        p[40] = 58;
+        p[48] = 128; /* Echo Request if the data were read as the header */
+        CHECK(v6_sent(p, sizeof(p), 3, 0) == 0);
+    }
 
     /* ESP and No Next Header end the chain: not ICMPv6. */
     v6_pkt(p, sizeof(p));

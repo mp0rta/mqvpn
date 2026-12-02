@@ -118,10 +118,11 @@ v6_error_allowed(const uint8_t *orig, size_t orig_len, uint8_t type)
             hlen = ((size_t)orig[off + 1] + 2) * 4;
         } else if (nh == 44) { /* Fragment */
             if (orig_len - off < 8) return 0;
-            /* A non-first fragment does not carry the ICMPv6 type. RFC 4443
+            /* A non-first fragment carries data, not the headers its Next
+             * Header names: walk on as if the packet ended here, so only a
+             * plain upper layer (TCP, UDP, ...) may draw an error. RFC 4443
              * sets no rule for fragments otherwise. */
-            if (((orig[off + 2] << 8 | orig[off + 3]) & 0xFFF8) != 0)
-                return orig[off] != 58;
+            if (((orig[off + 2] << 8 | orig[off + 3]) & 0xFFF8) != 0) orig_len = off + 8;
             hlen = 8;
         } else {
             break;
