@@ -441,6 +441,12 @@ jobs:
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: sudo -E scripts/ci_e2e/run_pmtud_multipath_test.sh
 
+      - name: E2E ICMP errors test, Packet Too Big under a flood (netns)
+        env:
+          ASAN_OPTIONS: detect_leaks=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: sudo -E scripts/ci_e2e/run_icmp_errors_test.sh
+
       - name: E2E reconnect test (netns)
         env:
           ASAN_OPTIONS: detect_leaks=1

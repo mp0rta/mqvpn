@@ -4,8 +4,8 @@
 /*
  * test_reorder_gate.c — unit tests for src/reorder_gate.h: the shared
  * STAMP/RAW/DROP_MTU decision (mqvpn_rgate_decide) and the PTB token-bucket
- * rate limiter (mqvpn_ptb_bucket_*), extracted from the near-identical
- * TUN-ingress blocks in mqvpn_client.c and mqvpn_server.c.
+ * rate limiter (mqvpn_ptb_bucket_*, now in src/icmp.h), extracted from the
+ * near-identical TUN-ingress blocks in mqvpn_client.c and mqvpn_server.c.
  *
  * Build: see CMakeLists.txt (test_reorder_gate target). Links reorder_tx.c
  * (for the peek mqvpn_rgate_decide wraps) + icmp.c (for the PTB packet
@@ -41,19 +41,37 @@ static int g_pass = 0, g_fail = 0;
 
 /* ─────────────────────────── packet builders ──────────────────────────── */
 
+/* IPv4 header checksum of a 20-byte header (icmp.c checks it before a PTB). */
+static void
+v4_set_csum(uint8_t *buf)
+{
+    uint32_t sum = 0;
+    buf[10] = buf[11] = 0;
+    for (int i = 0; i < 20; i += 2)
+        sum += (uint32_t)buf[i] << 8 | buf[i + 1];
+    while (sum >> 16)
+        sum = (sum & 0xFFFF) + (sum >> 16);
+    buf[10] = (uint8_t)(~sum >> 8);
+    buf[11] = (uint8_t)(~sum);
+}
+
 /* Build a minimal IPv4 UDP packet with `payload` bytes of UDP payload after
- * the 8-byte UDP header (mirrors test_reorder_tx.c's build_v4_udp). */
+ * the 8-byte UDP header (mirrors test_reorder_tx.c's build_v4_udp), with the
+ * total length and header checksum a PTB needs. */
 static size_t
 build_v4_udp(uint8_t *buf, uint16_t sport, uint16_t dport, size_t payload)
 {
     size_t total = 28 + payload;
     memset(buf, 0, total);
     buf[0] = 0x45; /* v4, IHL 5 */
-    buf[9] = 17;   /* UDP */
+    buf[2] = (uint8_t)(total >> 8);
+    buf[3] = (uint8_t)(total);
+    buf[9] = 17; /* UDP */
     buf[12] = 10;
     buf[15] = 1;
     buf[16] = 10;
     buf[19] = 2;
+    v4_set_csum(buf);
     buf[20] = (uint8_t)(sport >> 8);
     buf[21] = (uint8_t)(sport);
     buf[22] = (uint8_t)(dport >> 8);
@@ -267,6 +285,26 @@ test_send_ptb_addr_not_ok_no_token_consumed(void)
                   "no token consumed by the skipped attempt");
 }
 
+/* A packet that may draw no ICMP error (here a non-initial fragment) is
+ * neither sent nor reported as sent, and consumes no token. */
+static void
+test_send_ptb_suppressed_no_token_consumed(void)
+{
+    mqvpn_ptb_bucket_t b;
+    mqvpn_ptb_bucket_init(&b);
+    uint8_t pkt[64];
+    size_t n = build_v4_udp(pkt, 5000, 443, 10);
+    pkt[7] = 0xB9; /* fragment offset 185 */
+    v4_set_csum(pkt);
+    uint8_t src4[4] = {10, 0, 0, 1};
+
+    reset_cap();
+    int sent = mqvpn_rgate_send_ptb(&b, 1000, 4, 1, src4, 1200, capture, NULL, pkt, n);
+    ASSERT_EQ_INT(sent, 0, "non-initial fragment -> not sent");
+    ASSERT_EQ_INT(g_cap.called, 0, "tun_output not invoked");
+    ASSERT_EQ_INT(b.tokens, MQVPN_PTB_RATE_LIMIT, "no token consumed");
+}
+
 /* addr_ok==1 sends via mqvpn_icmp_send_v4 (type 3 code 4, RFC 792 PTB) and
  * consumes exactly one token. */
 static void
@@ -303,8 +341,10 @@ test_send_ptb_v6_sends(void)
     uint8_t pkt[64];
     memset(pkt, 0, sizeof(pkt));
     pkt[0] = 0x60;
-    pkt[6] = 17; /* next header UDP */
-    pkt[7] = 64; /* hop limit */
+    pkt[6] = 17;   /* next header UDP */
+    pkt[7] = 64;   /* hop limit */
+    pkt[8] = 0xfd; /* source fd00::9: :: may draw no ICMPv6 error */
+    pkt[23] = 9;
     size_t n = 48;
     uint8_t src6[16] = {0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
 
@@ -336,6 +376,12 @@ test_send_ptb_exhausted_bucket_no_send(void)
     int sent = mqvpn_rgate_send_ptb(&b, 1000, 4, 1, src4, 1200, capture, NULL, pkt, n);
     ASSERT_EQ_INT(sent, 0, "exhausted bucket -> not sent");
     ASSERT_EQ_INT(g_cap.called, 0, "tun_output NOT invoked when rate-limited");
+
+    /* The packet itself may draw a PTB (it was the rate limit, not a
+     * suppression): the next window sends it. */
+    sent = mqvpn_rgate_send_ptb(&b, 2000, 4, 1, src4, 1200, capture, NULL, pkt, n);
+    ASSERT_EQ_INT(sent, 1, "same packet, next window -> sent");
+    ASSERT_EQ_INT(g_cap.called, 1, "tun_output invoked once");
 }
 
 /* v4 mtu above the 16-bit ICMP field silently clamps to 0xFFFF (bytes 6-7 of
@@ -430,6 +476,7 @@ main(void)
     test_bucket_exhaustion_and_refill();
 
     test_send_ptb_addr_not_ok_no_token_consumed();
+    test_send_ptb_suppressed_no_token_consumed();
     test_send_ptb_v4_sends_and_consumes_token();
     test_send_ptb_v6_sends();
     test_send_ptb_exhausted_bucket_no_send();
