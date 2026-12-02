@@ -379,7 +379,10 @@ for ipt in iptables ip6tables; do
 done
 # The server is still down from Test 3.
 KS_CLIENT_RECONNECT=" " start_ks_client "${WORK_DIR}/client_down.log"
-sleep 3
+for _ in $(seq 1 50); do
+    grep -q "kill switch enabled" "${WORK_DIR}/client_down.log" && break
+    sleep 0.2
+done
 expect_clear_blocked "before the first connection"
 
 start_server "$PSK"
