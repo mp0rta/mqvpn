@@ -424,15 +424,30 @@ svr_log_conn_stats(mqvpn_server_t *s, const char *tag, const xqc_cid_t *cid)
     free(st.paths_info);
 }
 
-/* ─── ICMP PTB rate limiter ───
- * Thin wrapper around the shared bucket (src/reorder_gate.h, also used by
- * mqvpn_client.c) so the many call sites below stay untouched; only the
- * struct field and the refill logic itself moved. */
-
+/* ─── ICMP errors ───
+ * Send an ICMP(v6) error (no MTU field) about pkt from the pool's server
+ * address, rate-limited by s->ptb_bucket. icmp.c refuses the packets no error
+ * may be sent about, except one to the pool subnet's broadcast address, which
+ * only the server can recognise (RFC 1812 4.3.2.7). Returns 1 if sent, so the
+ * caller can log it. */
 static int
-ptb_rate_allow(mqvpn_server_t *s)
+svr_send_icmp(mqvpn_server_t *s, mqvpn_tun_output_fn cb, void *ctx, uint8_t ip_ver,
+              uint8_t type, uint8_t code, const uint8_t *pkt, size_t len)
 {
-    return mqvpn_ptb_bucket_allow(&s->ptb_bucket, now_ms_mono());
+    if (ip_ver == 4) {
+        struct in_addr srv, dst;
+        memcpy(&dst.s_addr, pkt + 16, 4);
+        if (mqvpn_addr_pool_is_broadcast(&s->pool, &dst)) return 0;
+        mqvpn_addr_pool_server_addr(&s->pool, &srv);
+        return mqvpn_icmp_send_v4(cb, ctx, &s->ptb_bucket, now_ms_mono(),
+                                  (const uint8_t *)&srv.s_addr, type, code, 0, pkt,
+                                  len) == MQVPN_ICMP_SENT;
+    }
+    if (!s->pool.has_v6) return 0;
+    struct in6_addr srv6;
+    mqvpn_addr_pool_server_addr6(&s->pool, &srv6);
+    return mqvpn_icmp_send_v6(cb, ctx, &s->ptb_bucket, now_ms_mono(), srv6.s6_addr, type,
+                              code, 0, pkt, len) == MQVPN_ICMP_SENT;
 }
 
 /* ─── Thin wrapper: send ICMP packet via MASQUE datagram to client ─── */
@@ -2083,13 +2098,8 @@ forward_inner_ip(svr_conn_t *conn, const uint8_t *pkt, size_t len)
             return;
         }
         if (pkt[8] <= 1) {
-            if (ptb_rate_allow(s)) {
-                struct in_addr srv;
-                mqvpn_addr_pool_server_addr(&s->pool, &srv);
-                mqvpn_icmp_send_v4(send_icmp_via_datagram, conn,
-                                   (const uint8_t *)&srv.s_addr, 11, 0, 0, pkt, len);
+            if (svr_send_icmp(s, send_icmp_via_datagram, conn, 4, 11, 0, pkt, len))
                 LOG_D(s, "sent ICMP Time Exceeded to client");
-            }
             return;
         }
     } else if (ip_ver == 6) {
@@ -2099,13 +2109,8 @@ forward_inner_ip(svr_conn_t *conn, const uint8_t *pkt, size_t len)
             return;
         }
         if (pkt[7] <= 1) {
-            if (s->pool.has_v6 && ptb_rate_allow(s)) {
-                struct in6_addr srv6;
-                mqvpn_addr_pool_server_addr6(&s->pool, &srv6);
-                mqvpn_icmp_send_v6(send_icmp_via_datagram, conn, srv6.s6_addr, 3, 0, 0,
-                                   pkt, len);
+            if (svr_send_icmp(s, send_icmp_via_datagram, conn, 6, 3, 0, pkt, len))
                 LOG_D(s, "sent ICMPv6 Time Exceeded to client");
-            }
             return;
         }
     } else {
@@ -2805,21 +2810,11 @@ mqvpn_server_on_tun_packet(mqvpn_server_t *s, const uint8_t *pkt, size_t len)
     if (!target || !target->tunnel_established) {
         /* §7.3: ICMP Dest Unreachable for unknown destination (rate limited) */
         if (ip_ver == 4) {
-            if (ptb_rate_allow(s)) {
-                struct in_addr srv;
-                mqvpn_addr_pool_server_addr(&s->pool, &srv);
-                mqvpn_icmp_send_v4(s->cbs.tun_output, s->user_ctx,
-                                   (const uint8_t *)&srv.s_addr, 3, 1, 0, pkt, len);
+            if (svr_send_icmp(s, s->cbs.tun_output, s->user_ctx, 4, 3, 1, pkt, len))
                 LOG_D(s, "sent ICMP Dest Unreachable to TUN");
-            }
         } else {
-            if (s->pool.has_v6 && ptb_rate_allow(s)) {
-                struct in6_addr srv6;
-                mqvpn_addr_pool_server_addr6(&s->pool, &srv6);
-                mqvpn_icmp_send_v6(s->cbs.tun_output, s->user_ctx, srv6.s6_addr, 1, 3, 0,
-                                   pkt, len);
+            if (svr_send_icmp(s, s->cbs.tun_output, s->user_ctx, 6, 1, 3, pkt, len))
                 LOG_D(s, "sent ICMPv6 Dest Unreachable to TUN");
-            }
         }
         return MQVPN_OK;
     }
@@ -2876,24 +2871,14 @@ mqvpn_server_on_tun_packet(mqvpn_server_t *s, const uint8_t *pkt, size_t len)
     if (ip_ver == 4) {
         if (pkt[8] <= 1) {
             /* DL: source is on TUN side → ICMP goes via tun_output */
-            if (ptb_rate_allow(s)) {
-                struct in_addr srv;
-                mqvpn_addr_pool_server_addr(&s->pool, &srv);
-                mqvpn_icmp_send_v4(s->cbs.tun_output, s->user_ctx,
-                                   (const uint8_t *)&srv.s_addr, 11, 0, 0, pkt, len);
+            if (svr_send_icmp(s, s->cbs.tun_output, s->user_ctx, 4, 11, 0, pkt, len))
                 LOG_D(s, "sent ICMP Time Exceeded via TUN");
-            }
             return MQVPN_OK;
         }
     } else {
         if (pkt[7] <= 1) {
-            if (s->pool.has_v6 && ptb_rate_allow(s)) {
-                struct in6_addr srv6;
-                mqvpn_addr_pool_server_addr6(&s->pool, &srv6);
-                mqvpn_icmp_send_v6(s->cbs.tun_output, s->user_ctx, srv6.s6_addr, 3, 0, 0,
-                                   pkt, len);
+            if (svr_send_icmp(s, s->cbs.tun_output, s->user_ctx, 6, 3, 0, pkt, len))
                 LOG_D(s, "sent ICMPv6 Time Exceeded via TUN");
-            }
             return MQVPN_OK;
         }
     }

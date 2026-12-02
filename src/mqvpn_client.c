@@ -2548,8 +2548,8 @@ forward_inner_ip(cli_conn_t *conn, const uint8_t *pkt, size_t len)
         }
         if (pkt[8] <= 1) {
             if (c->conn && c->conn->addr_assigned)
-                mqvpn_icmp_send_v4(c->cbs.tun_output, c->user_ctx, c->conn->assigned_ip,
-                                   11, 0, 0, pkt, len);
+                mqvpn_icmp_send_v4(c->cbs.tun_output, c->user_ctx, NULL, 0,
+                                   c->conn->assigned_ip, 11, 0, 0, pkt, len);
             return;
         }
     } else if (ip_ver == 6) {
@@ -2559,8 +2559,8 @@ forward_inner_ip(cli_conn_t *conn, const uint8_t *pkt, size_t len)
         }
         if (pkt[7] <= 1) {
             if (c->conn && c->conn->addr6_assigned)
-                mqvpn_icmp_send_v6(c->cbs.tun_output, c->user_ctx, c->conn->assigned_ip6,
-                                   3, 0, 0, pkt, len);
+                mqvpn_icmp_send_v6(c->cbs.tun_output, c->user_ctx, NULL, 0,
+                                   c->conn->assigned_ip6, 3, 0, 0, pkt, len);
             return;
         }
     } else {

@@ -8,8 +8,10 @@
  * hands it to a callback — no sockets, no I/O — so it is fully unit-testable.
  * These tests pin (1) the IP/ICMP header field layout, (2) the RFC-mandated
  * quote-length + min-MTU truncation, (3) the guard conditions that must drop
- * the packet, and (4) checksum correctness (recomputed independently: a valid
- * checksum folds back to 0 over the covered bytes).
+ * the packet, (4) checksum correctness (recomputed independently: a valid
+ * checksum folds back to 0 over the covered bytes), (5) which offending
+ * packets may draw an ICMP error at all, malformed ones included, and (6) that
+ * only those take a token from the rate limiter.
  *
  * Uses an always-active CHECK (not assert()) so a Release / -DNDEBUG build
  * cannot silently no-op the assertions.
@@ -94,6 +96,55 @@ ref_icmpv6_cksum(const uint8_t *src6, const uint8_t *dst6, const uint8_t *icmp,
     return ~(uint16_t)s;
 }
 
+/* ── Offending packets that may draw an ICMP error ── */
+
+static void
+v4_csum(uint8_t *p)
+{
+    size_t ihl = (size_t)(p[0] & 0x0F) * 4;
+    p[10] = p[11] = 0;
+    uint16_t ck = ref_inet_fold(p, ihl);
+    p[10] = (uint8_t)(ck >> 8);
+    p[11] = (uint8_t)ck;
+}
+
+/* UDP datagram 10.0.0.9 -> 192.0.2.1 with TTL 1 and a valid header. */
+static void
+v4_pkt(uint8_t *p, size_t len)
+{
+    memset(p, 0, len);
+    p[0] = 0x45;
+    p[2] = (uint8_t)(len >> 8);
+    p[3] = (uint8_t)len;
+    p[8] = 1;
+    p[9] = 17;
+    p[12] = 10;
+    p[15] = 9;
+    p[16] = 192;
+    p[18] = 2;
+    p[19] = 1;
+    v4_csum(p);
+}
+
+/* UDP datagram fd00::9 -> 2001:db8::1 with hop limit 1. */
+static void
+v6_pkt(uint8_t *p, size_t len)
+{
+    memset(p, 0, len);
+    p[0] = 0x60;
+    p[4] = (uint8_t)((len - 40) >> 8);
+    p[5] = (uint8_t)(len - 40);
+    p[6] = 17;
+    p[7] = 1;
+    p[8] = 0xFD;
+    p[23] = 9;
+    p[24] = 0x20;
+    p[25] = 0x01;
+    p[26] = 0x0D;
+    p[27] = 0xB8;
+    p[39] = 1;
+}
+
 /* ── IPv4 ── */
 
 static void
@@ -102,15 +153,10 @@ test_v4_ptb_layout_and_checksums(void)
     reset_cap();
     /* 20-byte IPv4 header, IHL=5, original sender 10.0.0.9. */
     uint8_t orig[20];
-    memset(orig, 0, sizeof(orig));
-    orig[0] = 0x45;
-    orig[12] = 10;
-    orig[13] = 0;
-    orig[14] = 0;
-    orig[15] = 9;
+    v4_pkt(orig, sizeof(orig));
     const uint8_t src_ip[4] = {10, 0, 0, 1};
 
-    mqvpn_icmp_send_v4(capture, NULL, src_ip, 3, 4, 1400, orig, sizeof(orig));
+    mqvpn_icmp_send_v4(capture, NULL, NULL, 0, src_ip, 3, 4, 1400, orig, sizeof(orig));
 
     CHECK(g_cap.called == 1);
     /* icmp_data_len = min(ihl+8, orig_len) = min(28,20) = 20; total = 20+8+20 */
@@ -139,10 +185,11 @@ static void
 test_v4_time_exceeded_zero_mtu(void)
 {
     reset_cap();
-    uint8_t orig[20] = {0x45};
+    uint8_t orig[20];
+    v4_pkt(orig, sizeof(orig));
     const uint8_t src_ip[4] = {192, 168, 1, 1};
 
-    mqvpn_icmp_send_v4(capture, NULL, src_ip, 11, 0, 0, orig, sizeof(orig));
+    mqvpn_icmp_send_v4(capture, NULL, NULL, 0, src_ip, 11, 0, 0, orig, sizeof(orig));
 
     CHECK(g_cap.called == 1);
     const uint8_t *icmp = g_cap.buf + 20;
@@ -158,11 +205,10 @@ test_v4_quote_len_caps_at_ihl_plus_8(void)
     reset_cap();
     /* 60-byte original, IHL=5 -> quote = ihl+8 = 28 (not the whole 60). */
     uint8_t orig[60];
-    memset(orig, 0, sizeof(orig));
-    orig[0] = 0x45;
+    v4_pkt(orig, sizeof(orig));
 
-    mqvpn_icmp_send_v4(capture, NULL, (const uint8_t[]){1, 2, 3, 4}, 3, 4, 1400, orig,
-                       sizeof(orig));
+    mqvpn_icmp_send_v4(capture, NULL, NULL, 0, (const uint8_t[]){1, 2, 3, 4}, 3, 4, 1400,
+                       orig, sizeof(orig));
 
     CHECK(g_cap.called == 1);
     CHECK(g_cap.len == 20 + 8 + 28); /* = 56 */
@@ -176,25 +222,25 @@ test_v4_guards(void)
 
     /* NULL callback -> no output. */
     reset_cap();
-    mqvpn_icmp_send_v4(NULL, NULL, src_ip, 3, 4, 1400, orig, sizeof(orig));
+    mqvpn_icmp_send_v4(NULL, NULL, NULL, 0, src_ip, 3, 4, 1400, orig, sizeof(orig));
     CHECK(g_cap.called == 0);
 
     /* orig_len below the minimum IPv4 header -> dropped. */
     reset_cap();
-    mqvpn_icmp_send_v4(capture, NULL, src_ip, 3, 4, 1400, orig, 10);
+    mqvpn_icmp_send_v4(capture, NULL, NULL, 0, src_ip, 3, 4, 1400, orig, 10);
     CHECK(g_cap.called == 0);
 
     /* IHL claims 24 bytes but only 20 present -> dropped. */
     reset_cap();
     uint8_t bad[20] = {0x46}; /* IHL=6 -> 24 bytes */
-    mqvpn_icmp_send_v4(capture, NULL, src_ip, 3, 4, 1400, bad, sizeof(bad));
+    mqvpn_icmp_send_v4(capture, NULL, NULL, 0, src_ip, 3, 4, 1400, bad, sizeof(bad));
     CHECK(g_cap.called == 0);
 
     /* NULL orig / NULL src_ip -> dropped. */
     reset_cap();
-    mqvpn_icmp_send_v4(capture, NULL, NULL, 3, 4, 1400, orig, sizeof(orig));
+    mqvpn_icmp_send_v4(capture, NULL, NULL, 0, NULL, 3, 4, 1400, orig, sizeof(orig));
     CHECK(g_cap.called == 0);
-    mqvpn_icmp_send_v4(capture, NULL, src_ip, 3, 4, 1400, NULL, sizeof(orig));
+    mqvpn_icmp_send_v4(capture, NULL, NULL, 0, src_ip, 3, 4, 1400, NULL, sizeof(orig));
     CHECK(g_cap.called == 0);
 }
 
@@ -208,13 +254,14 @@ test_v6_ptb_layout_and_checksum(void)
     uint8_t orig[40];
     memset(orig, 0, sizeof(orig));
     orig[0] = 0x60;
+    orig[6] = 17; /* UDP */
     for (int i = 0; i < 16; i++)
         orig[8 + i] = (uint8_t)(0xA0 + i); /* original source addr */
     uint8_t src6[16];
     for (int i = 0; i < 16; i++)
         src6[i] = (uint8_t)(0x10 + i);
 
-    mqvpn_icmp_send_v6(capture, NULL, src6, 2, 0, 1400, orig, sizeof(orig));
+    mqvpn_icmp_send_v6(capture, NULL, NULL, 0, src6, 2, 0, 1400, orig, sizeof(orig));
 
     CHECK(g_cap.called == 1);
     /* icmpv6_len = 8 + 40 = 48; total = 40 + 48 = 88 (well under 1280). */
@@ -245,10 +292,9 @@ test_v6_truncates_to_min_mtu(void)
     /* Oversized original forces the quote down so the whole packet fits the
      * 1280-byte IPv6 minimum MTU: total = 40 + 8 + (1280-48) = 1280. */
     uint8_t orig[2000];
-    memset(orig, 0, sizeof(orig));
-    orig[0] = 0x60;
+    v6_pkt(orig, sizeof(orig));
 
-    mqvpn_icmp_send_v6(capture, NULL, (const uint8_t[16]){0}, 2, 0, 1400, orig,
+    mqvpn_icmp_send_v6(capture, NULL, NULL, 0, (const uint8_t[16]){0}, 2, 0, 1400, orig,
                        sizeof(orig));
 
     CHECK(g_cap.called == 1);
@@ -262,18 +308,361 @@ test_v6_guards(void)
     uint8_t src6[16] = {0};
 
     reset_cap();
-    mqvpn_icmp_send_v6(NULL, NULL, src6, 2, 0, 1400, orig, sizeof(orig));
+    mqvpn_icmp_send_v6(NULL, NULL, NULL, 0, src6, 2, 0, 1400, orig, sizeof(orig));
     CHECK(g_cap.called == 0);
 
     reset_cap();
-    mqvpn_icmp_send_v6(capture, NULL, src6, 2, 0, 1400, orig, 30); /* < 40 */
+    mqvpn_icmp_send_v6(capture, NULL, NULL, 0, src6, 2, 0, 1400, orig, 30); /* < 40 */
     CHECK(g_cap.called == 0);
 
     reset_cap();
-    mqvpn_icmp_send_v6(capture, NULL, NULL, 2, 0, 1400, orig, sizeof(orig));
+    mqvpn_icmp_send_v6(capture, NULL, NULL, 0, NULL, 2, 0, 1400, orig, sizeof(orig));
     CHECK(g_cap.called == 0);
-    mqvpn_icmp_send_v6(capture, NULL, src6, 2, 0, 1400, NULL, sizeof(orig));
+    mqvpn_icmp_send_v6(capture, NULL, NULL, 0, src6, 2, 0, 1400, NULL, sizeof(orig));
     CHECK(g_cap.called == 0);
+}
+
+/* ── Which packets may draw an ICMP error ──
+ * IPv4: RFC 1122 3.2.2 and RFC 1812 4.3.2.7 (with the 5.2.2 header checks).
+ * IPv6: RFC 4443 2.4 (e), RFC 4291 2.5.3 for a loopback source, and the
+ * RFC 8200 4 extension-header chain to find the upper-layer header. */
+
+static void
+v4_addr(uint8_t *p, int off, uint8_t a, uint8_t b, uint8_t c, uint8_t d)
+{
+    p[off] = a;
+    p[off + 1] = b;
+    p[off + 2] = c;
+    p[off + 3] = d;
+    v4_csum(p);
+}
+
+static int
+v4_sent(const uint8_t *orig, size_t len, uint8_t type, uint8_t code)
+{
+    reset_cap();
+    mqvpn_icmp_send_v4(capture, NULL, NULL, 0, (const uint8_t[]){10, 0, 0, 1}, type, code,
+                       type == 3 && code == 4 ? 1400 : 0, orig, len);
+    return g_cap.called;
+}
+
+static void
+test_v4_eligibility(void)
+{
+    uint8_t p[64];
+
+    v4_pkt(p, sizeof(p));
+    CHECK(v4_sent(p, sizeof(p), 11, 0) == 1);
+    CHECK(v4_sent(p, sizeof(p), 3, 4) == 1);
+    CHECK(v4_sent(p, sizeof(p), 3, 1) == 1);
+
+    /* Non-initial fragment: none. The first fragment (MF, offset 0) may. */
+    v4_pkt(p, sizeof(p));
+    p[7] = 0xB9; /* offset 185 */
+    v4_csum(p);
+    CHECK(v4_sent(p, sizeof(p), 11, 0) == 0);
+    CHECK(v4_sent(p, sizeof(p), 3, 4) == 0);
+    p[6] = 0x20; /* MF + offset 185 */
+    v4_csum(p);
+    CHECK(v4_sent(p, sizeof(p), 11, 0) == 0);
+    p[7] = 0; /* MF, offset 0 */
+    v4_csum(p);
+    CHECK(v4_sent(p, sizeof(p), 11, 0) == 1);
+    p[6] = 0x40; /* DF only */
+    v4_csum(p);
+    CHECK(v4_sent(p, sizeof(p), 3, 4) == 1);
+
+    /* Destination multicast, limited broadcast, or 0.0.0.0 (RFC 1812
+     * 4.2.3.1 treats it as a broadcast when it is not discarded). */
+    const uint8_t bad_dst[][4] = {
+        {224, 0, 0, 251}, {239, 255, 255, 250}, {255, 255, 255, 255}, {0, 0, 0, 0}};
+    for (size_t i = 0; i < sizeof(bad_dst) / sizeof(bad_dst[0]); i++) {
+        v4_pkt(p, sizeof(p));
+        v4_addr(p, 16, bad_dst[i][0], bad_dst[i][1], bad_dst[i][2], bad_dst[i][3]);
+        CHECK(v4_sent(p, sizeof(p), 11, 0) == 0);
+        CHECK(v4_sent(p, sizeof(p), 3, 4) == 0);
+    }
+    /* Class E is not a broadcast or multicast destination. */
+    v4_pkt(p, sizeof(p));
+    v4_addr(p, 16, 240, 0, 0, 1);
+    CHECK(v4_sent(p, sizeof(p), 11, 0) == 1);
+
+    /* Source that does not name a single host: network 0, loopback,
+     * multicast, Class E (which holds 255.255.255.255). */
+    const uint8_t bad_src[][4] = {{0, 0, 0, 0},   {0, 1, 2, 3},        {127, 0, 0, 1},
+                                  {127, 9, 9, 9}, {224, 0, 0, 1},      {239, 1, 1, 1},
+                                  {240, 0, 0, 1}, {255, 255, 255, 255}};
+    for (size_t i = 0; i < sizeof(bad_src) / sizeof(bad_src[0]); i++) {
+        v4_pkt(p, sizeof(p));
+        v4_addr(p, 12, bad_src[i][0], bad_src[i][1], bad_src[i][2], bad_src[i][3]);
+        CHECK(v4_sent(p, sizeof(p), 11, 0) == 0);
+        CHECK(v4_sent(p, sizeof(p), 3, 4) == 0);
+    }
+    v4_pkt(p, sizeof(p));
+    v4_addr(p, 12, 1, 0, 0, 0);
+    CHECK(v4_sent(p, sizeof(p), 11, 0) == 1);
+
+    /* ICMP error messages draw none; query messages may. */
+    const uint8_t errs[] = {3, 4, 5, 11, 12};
+    const uint8_t queries[] = {0, 8, 13, 14, 15, 16, 17, 18};
+    v4_pkt(p, sizeof(p));
+    p[9] = 1;
+    v4_csum(p);
+    for (size_t i = 0; i < sizeof(errs); i++) {
+        p[20] = errs[i];
+        CHECK(v4_sent(p, sizeof(p), 11, 0) == 0);
+        CHECK(v4_sent(p, sizeof(p), 3, 4) == 0);
+    }
+    for (size_t i = 0; i < sizeof(queries); i++) {
+        p[20] = queries[i];
+        CHECK(v4_sent(p, sizeof(p), 11, 0) == 1);
+    }
+    /* ICMP with no type octet: cannot rule out an error. */
+    v4_pkt(p, 20);
+    p[9] = 1;
+    v4_csum(p);
+    CHECK(v4_sent(p, 20, 11, 0) == 0);
+
+    /* RFC 1812 5.2.2 header checks: bad checksum, total length < header. */
+    v4_pkt(p, sizeof(p));
+    p[11] ^= 1;
+    CHECK(v4_sent(p, sizeof(p), 11, 0) == 0);
+    v4_pkt(p, sizeof(p));
+    p[2] = 0;
+    p[3] = 19;
+    v4_csum(p);
+    CHECK(v4_sent(p, sizeof(p), 11, 0) == 0);
+}
+
+static void
+test_v4_malformed(void)
+{
+    uint8_t p[64];
+
+    /* Truncated or inconsistent headers: nothing sent, nothing read past len. */
+    v4_pkt(p, sizeof(p));
+    CHECK(v4_sent(p, 0, 11, 0) == 0);
+    CHECK(v4_sent(p, 19, 11, 0) == 0);
+    p[0] = 0x44; /* IHL 4 */
+    v4_csum(p);
+    CHECK(v4_sent(p, sizeof(p), 11, 0) == 0);
+    v4_pkt(p, sizeof(p));
+    p[0] = 0x4F; /* IHL 15 = 60 bytes, only 40 present */
+    CHECK(v4_sent(p, 40, 11, 0) == 0);
+
+    /* Options (IHL 6) with a valid header: sent, quoting ihl + 8. */
+    v4_pkt(p, sizeof(p));
+    p[0] = 0x46;
+    v4_csum(p);
+    CHECK(v4_sent(p, sizeof(p), 11, 0) == 1);
+    CHECK(g_cap.len == 20 + 8 + 24 + 8);
+}
+
+static int
+v6_sent(const uint8_t *orig, size_t len, uint8_t type, uint8_t code)
+{
+    reset_cap();
+    mqvpn_icmp_send_v6(capture, NULL, NULL, 0, (const uint8_t[16]){0xFD, [15] = 1}, type,
+                       code, type == 2 ? 1280 : 0, orig, len);
+    return g_cap.called;
+}
+
+static void
+test_v6_eligibility(void)
+{
+    uint8_t p[128];
+
+    v6_pkt(p, sizeof(p));
+    CHECK(v6_sent(p, sizeof(p), 3, 0) == 1);
+    CHECK(v6_sent(p, sizeof(p), 2, 0) == 1);
+    CHECK(v6_sent(p, sizeof(p), 1, 3) == 1);
+
+    /* (e.6) Unspecified or multicast source; loopback (RFC 4291 2.5.3: the
+     * error would carry a loopback destination off the node). */
+    v6_pkt(p, sizeof(p));
+    memset(p + 8, 0, 16);
+    CHECK(v6_sent(p, sizeof(p), 3, 0) == 0);
+    CHECK(v6_sent(p, sizeof(p), 2, 0) == 0);
+    p[23] = 1; /* ::1 */
+    CHECK(v6_sent(p, sizeof(p), 3, 0) == 0);
+    p[8] = 0xFF; /* ff00::1 */
+    CHECK(v6_sent(p, sizeof(p), 3, 0) == 0);
+    CHECK(v6_sent(p, sizeof(p), 2, 0) == 0);
+    p[8] = 0xFE; /* fe00::1: unicast */
+    CHECK(v6_sent(p, sizeof(p), 3, 0) == 1);
+
+    /* (e.3) Multicast destination: only Packet Too Big. */
+    v6_pkt(p, sizeof(p));
+    p[24] = 0xFF;
+    p[25] = 0x02;
+    CHECK(v6_sent(p, sizeof(p), 3, 0) == 0);
+    CHECK(v6_sent(p, sizeof(p), 1, 3) == 0);
+    CHECK(v6_sent(p, sizeof(p), 2, 0) == 1);
+
+    /* (e.1, e.2) ICMPv6 errors and Redirect draw none, other informational
+     * messages may. */
+    const uint8_t errs[] = {1, 2, 3, 4, 100, 127, 137};
+    const uint8_t infos[] = {128, 129, 133, 135, 136, 255};
+    v6_pkt(p, sizeof(p));
+    p[6] = 58;
+    for (size_t i = 0; i < sizeof(errs); i++) {
+        p[40] = errs[i];
+        CHECK(v6_sent(p, sizeof(p), 3, 0) == 0);
+        CHECK(v6_sent(p, sizeof(p), 2, 0) == 0);
+    }
+    for (size_t i = 0; i < sizeof(infos); i++) {
+        p[40] = infos[i];
+        CHECK(v6_sent(p, sizeof(p), 3, 0) == 1);
+    }
+    /* ICMPv6 with no type octet: cannot rule out an error. */
+    CHECK(v6_sent(p, 40, 3, 0) == 0);
+
+    /* Behind Hop-by-Hop (8), Destination Options (16) and AH (24 bytes). */
+    v6_pkt(p, sizeof(p));
+    p[6] = 0;
+    p[40] = 60; /* HbH -> DestOpts, len 0 */
+    p[48] = 51; /* DestOpts -> AH, len 1 */
+    p[49] = 1;
+    p[64] = 58; /* AH -> ICMPv6, payload len 4: (4 + 2) * 4 = 24 */
+    p[65] = 4;
+    p[88] = 1; /* Destination Unreachable */
+    CHECK(v6_sent(p, sizeof(p), 3, 0) == 0);
+    p[88] = 128; /* Echo Request */
+    CHECK(v6_sent(p, sizeof(p), 3, 0) == 1);
+    p[64] = 17; /* AH -> UDP */
+    p[88] = 1;
+    CHECK(v6_sent(p, sizeof(p), 3, 0) == 1);
+
+    /* Behind a Routing header (Hdr Ext Len 2 = 24 bytes). */
+    v6_pkt(p, sizeof(p));
+    p[6] = 43;
+    p[40] = 58;
+    p[41] = 2;
+    p[64] = 3;
+    CHECK(v6_sent(p, sizeof(p), 3, 0) == 0);
+
+    /* First fragment (offset 0, M set): the ICMPv6 type is visible. */
+    v6_pkt(p, sizeof(p));
+    p[6] = 44;
+    p[40] = 58;
+    p[43] = 0x01;
+    p[48] = 1;
+    CHECK(v6_sent(p, sizeof(p), 3, 0) == 0);
+    p[48] = 128;
+    CHECK(v6_sent(p, sizeof(p), 3, 0) == 1);
+    p[40] = 17;
+    CHECK(v6_sent(p, sizeof(p), 2, 0) == 1);
+
+    /* Non-first fragment: RFC 4443 2.4 (e) has no fragment rule (RFC 8200
+     * 4.5 even sends Parameter Problem about fragments), so a UDP fragment
+     * may draw one. An ICMPv6 fragment hides its type: none. */
+    v6_pkt(p, sizeof(p));
+    p[6] = 44;
+    p[40] = 17;
+    p[42] = 0x05; /* offset 181 */
+    p[43] = 0xA8;
+    CHECK(v6_sent(p, sizeof(p), 3, 0) == 1);
+    CHECK(v6_sent(p, sizeof(p), 2, 0) == 1);
+    p[40] = 58;
+    CHECK(v6_sent(p, sizeof(p), 3, 0) == 0);
+    CHECK(v6_sent(p, sizeof(p), 2, 0) == 0);
+
+    /* ESP and No Next Header end the chain: not ICMPv6. */
+    v6_pkt(p, sizeof(p));
+    p[6] = 50;
+    CHECK(v6_sent(p, sizeof(p), 3, 0) == 1);
+    p[6] = 59;
+    CHECK(v6_sent(p, sizeof(p), 3, 0) == 1);
+}
+
+static void
+test_v6_malformed(void)
+{
+    uint8_t p[128];
+
+    /* Extension chain running off the end: nothing sent. */
+    v6_pkt(p, sizeof(p));
+    p[6] = 0;
+    p[40] = 58;
+    p[41] = 1; /* claims 16 bytes, 8 present */
+    CHECK(v6_sent(p, 48, 3, 0) == 0);
+    CHECK(v6_sent(p, 41, 3, 0) == 0); /* Hdr Ext Len itself missing */
+    CHECK(v6_sent(p, 40, 3, 0) == 0); /* whole header missing */
+    p[41] = 255;                      /* 2048 bytes */
+    CHECK(v6_sent(p, sizeof(p), 2, 0) == 0);
+
+    /* Fragment header cut short. */
+    v6_pkt(p, sizeof(p));
+    p[6] = 44;
+    CHECK(v6_sent(p, 44, 3, 0) == 0);
+    CHECK(v6_sent(p, 47, 2, 0) == 0);
+
+    /* AH cut short. */
+    v6_pkt(p, sizeof(p));
+    p[6] = 51;
+    p[41] = 4; /* 24 bytes */
+    CHECK(v6_sent(p, 60, 3, 0) == 0);
+
+    /* Chain of 8-byte Destination Options headers at 40, 48, ..., 120. */
+    v6_pkt(p, sizeof(p));
+    p[6] = 60;
+    for (size_t off = 40; off < sizeof(p); off += 8)
+        p[off] = 60;
+    CHECK(v6_sent(p, sizeof(p), 3, 0) == 0); /* the one at 120 names a 17th */
+    CHECK(v6_sent(p, 120, 2, 0) == 0);
+    p[120] = 17; /* the last one names UDP: walked to the end */
+    CHECK(v6_sent(p, sizeof(p), 3, 0) == 1);
+}
+
+/* Only an error that may be sent takes a token; the result tells the caller
+ * which of the four outcomes it got. */
+static void
+test_result_and_bucket(void)
+{
+    const uint8_t src4[4] = {10, 0, 0, 1};
+    const uint8_t src6[16] = {0xFD, [15] = 1};
+    uint8_t ok4[48], bad4[48], ok6[64], bad6[64];
+    v4_pkt(ok4, sizeof(ok4));
+    v4_pkt(bad4, sizeof(bad4));
+    v4_addr(bad4, 16, 224, 0, 0, 251);
+    v6_pkt(ok6, sizeof(ok6));
+    v6_pkt(bad6, sizeof(bad6));
+    bad6[6] = 58;
+    bad6[40] = 1; /* about an ICMPv6 error */
+
+    mqvpn_ptb_bucket_t b;
+    mqvpn_ptb_bucket_init(&b);
+    reset_cap();
+    for (int i = 0; i < 3 * MQVPN_PTB_RATE_LIMIT; i++) {
+        CHECK(mqvpn_icmp_send_v4(capture, NULL, &b, 1000, src4, 11, 0, 0, bad4,
+                                 sizeof(bad4)) == MQVPN_ICMP_SUPPRESSED);
+        CHECK(mqvpn_icmp_send_v6(capture, NULL, &b, 1000, src6, 3, 0, 0, bad6,
+                                 sizeof(bad6)) == MQVPN_ICMP_SUPPRESSED);
+        CHECK(mqvpn_icmp_send_v4(NULL, NULL, &b, 1000, src4, 11, 0, 0, ok4,
+                                 sizeof(ok4)) == MQVPN_ICMP_INVALID);
+    }
+    CHECK(g_cap.called == 0);
+    CHECK(b.tokens == MQVPN_PTB_RATE_LIMIT); /* untouched */
+
+    for (int i = 0; i < MQVPN_PTB_RATE_LIMIT / 2; i++) {
+        CHECK(mqvpn_icmp_send_v4(capture, NULL, &b, 1000, src4, 11, 0, 0, ok4,
+                                 sizeof(ok4)) == MQVPN_ICMP_SENT);
+        CHECK(mqvpn_icmp_send_v6(capture, NULL, &b, 1000, src6, 2, 0, 1280, ok6,
+                                 sizeof(ok6)) == MQVPN_ICMP_SENT);
+    }
+    CHECK(g_cap.called == MQVPN_PTB_RATE_LIMIT);
+    CHECK(mqvpn_icmp_send_v4(capture, NULL, &b, 1999, src4, 11, 0, 0, ok4, sizeof(ok4)) ==
+          MQVPN_ICMP_RATE_LIMITED);
+    CHECK(mqvpn_icmp_send_v6(capture, NULL, &b, 1999, src6, 3, 0, 0, ok6, sizeof(ok6)) ==
+          MQVPN_ICMP_RATE_LIMITED);
+    CHECK(g_cap.called == MQVPN_PTB_RATE_LIMIT);
+    CHECK(mqvpn_icmp_send_v4(capture, NULL, &b, 2000, src4, 11, 0, 0, ok4, sizeof(ok4)) ==
+          MQVPN_ICMP_SENT);
+
+    /* No bucket: never rate-limited. */
+    for (int i = 0; i < 2 * MQVPN_PTB_RATE_LIMIT; i++)
+        CHECK(mqvpn_icmp_send_v4(capture, NULL, NULL, 0, src4, 11, 0, 0, ok4,
+                                 sizeof(ok4)) == MQVPN_ICMP_SENT);
 }
 
 int
@@ -286,6 +675,11 @@ main(void)
     test_v6_ptb_layout_and_checksum();
     test_v6_truncates_to_min_mtu();
     test_v6_guards();
+    test_v4_eligibility();
+    test_v4_malformed();
+    test_v6_eligibility();
+    test_v6_malformed();
+    test_result_and_bucket();
 
     if (g_failed) {
         fprintf(stderr, "test_icmp: %d CHECK(s) FAILED\n", g_failed);

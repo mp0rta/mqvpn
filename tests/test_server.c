@@ -935,12 +935,36 @@ static mqvpn_reorder_mode_t g_lb_server_reorder = MQVPN_REORDER_OFF;
 static int g_lb_server_path_mtu = 0;
 static int g_lb_server_v6 = 0;
 
+/* "sent ICMP..." debug lines the server logged (with tweak_svr_log_debug). */
+static int g_svr_icmp_sent_logs = 0;
+
 static void
 lb_server_log(mqvpn_log_level_t level, const char *msg, void *user_ctx)
 {
     (void)level;
     (void)user_ctx;
     if (msg && strcmp(msg, "H3 connection closed") == 0) ev_add('X', 0);
+    if (msg && strncmp(msg, "sent ICMP", 9) == 0) g_svr_icmp_sent_logs++;
+}
+
+static void
+tweak_svr_log_debug(mqvpn_config_t *cfg)
+{
+    mqvpn_config_set_log_level(cfg, MQVPN_LOG_DEBUG);
+}
+
+/* Valid header checksum for a 20-byte IPv4 header. */
+static void
+ipv4_set_csum(uint8_t *p)
+{
+    uint32_t sum = 0;
+    p[10] = p[11] = 0;
+    for (int i = 0; i < 20; i += 2)
+        sum += (uint32_t)p[i] << 8 | p[i + 1];
+    while (sum >> 16)
+        sum = (sum & 0xFFFF) + (sum >> 16);
+    p[10] = (uint8_t)(~sum >> 8);
+    p[11] = (uint8_t)~sum;
 }
 
 /* Sockets, server, client (with every client mock registered, tunnel_closed
@@ -1916,7 +1940,9 @@ TEST(server_session_quic_loopback)
     loopback_t lb;
     memset(&g_vrec, 0, sizeof(g_vrec));
     g_vrec.ret = -1;
+    g_lb_server_tweak = tweak_svr_log_debug; /* Phase 2b counts "sent ICMP" logs */
     loopback_setup(&lb, tweak_insecure_with_rejecting_verifier);
+    g_lb_server_tweak = NULL;
 
     /* Phase 1: QUIC handshake + MASQUE tunnel setup (10 s ceiling for slow CI
      * runners). */
@@ -1995,12 +2021,33 @@ TEST(server_session_quic_loopback)
     ttl1_pkt[14] = 8;
     ttl1_pkt[15] = 8;
     memcpy(ttl1_pkt + 16, g_cli_tunnel_info.assigned_ip, 4);
+    ipv4_set_csum(ttl1_pkt);
 
     int tun_baseline = g_tun_output_called;
     int cli_baseline = g_cli_tun_output_called;
+    g_svr_icmp_sent_logs = 0;
     ASSERT_EQ(mqvpn_server_on_tun_packet(svr, ttl1_pkt, sizeof(ttl1_pkt)), MQVPN_OK);
     /* ICMP Time Exceeded should be sent via tun_output (not to client) */
     ASSERT_EQ(g_tun_output_called, tun_baseline + 1);
+    ASSERT_EQ(g_svr_icmp_sent_logs, 1);
+
+    /* An ICMP error (Dest Unreachable) with TTL 1 may draw no ICMP error: none
+     * sent or logged, and no token taken, so the 9 the first Time Exceeded
+     * left in the server's rate limiter all go to the next 9 that may. */
+    uint8_t err_pkt[48];
+    memset(err_pkt, 0, sizeof(err_pkt));
+    memcpy(err_pkt, ttl1_pkt, 20);
+    err_pkt[3] = sizeof(err_pkt);
+    err_pkt[9] = 1;  /* ICMP */
+    err_pkt[20] = 3; /* Destination Unreachable */
+    ipv4_set_csum(err_pkt);
+    for (int i = 0; i < 20; i++)
+        ASSERT_EQ(mqvpn_server_on_tun_packet(svr, err_pkt, sizeof(err_pkt)), MQVPN_OK);
+    ASSERT_EQ(g_tun_output_called, tun_baseline + 1);
+    for (int i = 0; i < 10; i++)
+        ASSERT_EQ(mqvpn_server_on_tun_packet(svr, ttl1_pkt, sizeof(ttl1_pkt)), MQVPN_OK);
+    ASSERT_EQ(g_tun_output_called, tun_baseline + 10); /* the last one rate-limited */
+    ASSERT_EQ(g_svr_icmp_sent_logs, 10);
     /* Client should NOT receive the expired packet */
     for (int i = 0; i < 30; i++) {
         drain_and_tick(svr, svr_tctx, cli, cli_tctx, path_h);

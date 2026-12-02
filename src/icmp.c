@@ -45,24 +45,114 @@ icmpv6_checksum(const uint8_t *src6, const uint8_t *dst6, const uint8_t *icmp,
     return ~(uint16_t)cksum;
 }
 
+/* ─── May an ICMP error be sent about this packet? ─── */
+
+/* RFC 1122 3.2.2 and RFC 1812 4.3.2.7. The link-layer broadcast and
+ * multicast rules do not apply: a TUN has no link layer. */
+static int
+v4_error_allowed(const uint8_t *orig, size_t orig_len)
+{
+    /* RFC 1812 5.2.2 header checks (the caller dispatched on the version) */
+    if (orig_len < IPV4_MIN_HDR) return 0;
+    size_t ihl = (size_t)(orig[0] & 0x0F) * 4;
+    size_t tot_len = (size_t)orig[2] << 8 | orig[3];
+    if (ihl < IPV4_MIN_HDR || ihl > orig_len || tot_len < ihl) return 0;
+    if (ipv4_checksum(orig, ihl) != 0) return 0;
+
+    if ((((size_t)orig[6] << 8 | orig[7]) & 0x1FFF) != 0) return 0; /* non-initial */
+
+    /* Source names one host: not network 0, 127, multicast or Class E (the
+     * last holds 255.255.255.255). */
+    const uint8_t *src = orig + 12;
+    if (src[0] == 0 || src[0] == 127 || src[0] >= 224) return 0;
+
+    /* Destination not multicast or a broadcast: 255.255.255.255, or 0.0.0.0,
+     * which RFC 1812 4.2.3.1 treats as one when it does not drop it. */
+    uint32_t dst = (uint32_t)orig[16] << 24 | (uint32_t)orig[17] << 16 |
+                   (uint32_t)orig[18] << 8 | orig[19];
+    if ((dst >> 28) == 0xE || dst == 0xFFFFFFFF || dst == 0) return 0;
+
+    /* Not an ICMP error message (RFC 1122 3.2.2 lists them); queries are
+     * fine. Without a type octet, it may be an error. */
+    if (orig[9] == 1) {
+        if (orig_len <= ihl || tot_len <= ihl) return 0;
+        uint8_t t = orig[ihl];
+        if (t == 3 || t == 4 || t == 5 || t == 11 || t == 12) return 0;
+    }
+    return 1;
+}
+
+/* RFC 4443 2.4 (e). The link-layer rules (e.4, e.5) do not apply to a TUN,
+ * and no anycast source (e.6) is known here. */
+static int
+v6_error_allowed(const uint8_t *orig, size_t orig_len, uint8_t type)
+{
+    if (orig_len < IPV6_MIN_HDR) return 0;
+
+    /* (e.6) Source names one node: not unspecified or multicast. Loopback
+     * neither: the error would go off the node to a loopback destination,
+     * which RFC 4291 2.5.3 forbids. */
+    static const uint8_t zero15[15];
+    const uint8_t *src = orig + 8;
+    if (src[0] == 0xFF || (memcmp(src, zero15, 15) == 0 && src[15] <= 1)) return 0;
+
+    /* (e.3) Not to multicast, except Packet Too Big. The other exception,
+     * Parameter Problem code 2 for an unrecognized option, is not
+     * originated here. */
+    if (orig[24] == 0xFF && type != 2) return 0;
+
+    /* (e.1, e.2) Not an ICMPv6 error or Redirect. Walk the extension headers
+     * RFC 8200 4 lists for a full IPv6 implementation up to the upper-layer
+     * header; any other Next Header value (ESP included: its payload is
+     * opaque) is the upper layer. off <= orig_len throughout, and every
+     * header is at least 8 bytes, so the walk ends. */
+    uint8_t nh = orig[6];
+    size_t off = IPV6_MIN_HDR;
+    for (;;) {
+        size_t hlen;
+        if (nh == 0 || nh == 43 || nh == 60) { /* Hop-by-Hop, Routing, Dest Opts */
+            if (orig_len - off < 2) return 0;
+            hlen = ((size_t)orig[off + 1] + 1) * 8;
+        } else if (nh == 51) { /* AH: length in 4-byte units, minus 2 (RFC 4302 2.2) */
+            if (orig_len - off < 2) return 0;
+            hlen = ((size_t)orig[off + 1] + 2) * 4;
+        } else if (nh == 44) { /* Fragment */
+            if (orig_len - off < 8) return 0;
+            /* A non-first fragment does not carry the ICMPv6 type. RFC 4443
+             * sets no rule for fragments otherwise. */
+            if (((orig[off + 2] << 8 | orig[off + 3]) & 0xFFF8) != 0)
+                return orig[off] != 58;
+            hlen = 8;
+        } else {
+            break;
+        }
+        if (orig_len - off < hlen) return 0;
+        nh = orig[off];
+        off += hlen;
+    }
+    if (nh != 58) return 1;
+    if (off == orig_len) return 0;
+    return orig[off] >= 128 && orig[off] != 137; /* 137: Redirect */
+}
+
 /* ─── Public API ─── */
 
-void
-mqvpn_icmp_send_v4(mqvpn_tun_output_fn cb, void *ctx, const uint8_t *src_ip, uint8_t type,
-                   uint8_t code, uint16_t mtu, const uint8_t *orig, size_t orig_len)
+mqvpn_icmp_result_t
+mqvpn_icmp_send_v4(mqvpn_tun_output_fn cb, void *ctx, mqvpn_ptb_bucket_t *bucket,
+                   int64_t now_ms, const uint8_t *src_ip, uint8_t type, uint8_t code,
+                   uint16_t mtu, const uint8_t *orig, size_t orig_len)
 {
-    if (!cb || !src_ip || !orig) return;
-    if (orig_len < IPV4_MIN_HDR) return;
+    if (!cb || !src_ip || !orig) return MQVPN_ICMP_INVALID;
+    if (!v4_error_allowed(orig, orig_len)) return MQVPN_ICMP_SUPPRESSED;
 
     size_t ihl = (size_t)(orig[0] & 0x0F) * 4;
-    if (ihl < IPV4_MIN_HDR || ihl > orig_len) return;
-
     size_t icmp_data_len = ihl + 8;
     if (icmp_data_len > orig_len) icmp_data_len = orig_len;
 
     size_t total = IPV4_MIN_HDR + 8 + icmp_data_len;
     uint8_t pkt[128];
-    if (total > sizeof(pkt)) return;
+    if (total > sizeof(pkt)) return MQVPN_ICMP_INVALID;
+    if (bucket && !mqvpn_ptb_bucket_allow(bucket, now_ms)) return MQVPN_ICMP_RATE_LIMITED;
 
     memset(pkt, 0, total);
 
@@ -102,15 +192,17 @@ mqvpn_icmp_send_v4(mqvpn_tun_output_fn cb, void *ctx, const uint8_t *src_ip, uin
     icmp[3] = ic & 0xFF;
 
     cb(pkt, total, ctx);
+    return MQVPN_ICMP_SENT;
 }
 
-void
-mqvpn_icmp_send_v6(mqvpn_tun_output_fn cb, void *ctx, const uint8_t *src_ip6,
-                   uint8_t type, uint8_t code, uint32_t mtu, const uint8_t *orig,
-                   size_t orig_len)
+mqvpn_icmp_result_t
+mqvpn_icmp_send_v6(mqvpn_tun_output_fn cb, void *ctx, mqvpn_ptb_bucket_t *bucket,
+                   int64_t now_ms, const uint8_t *src_ip6, uint8_t type, uint8_t code,
+                   uint32_t mtu, const uint8_t *orig, size_t orig_len)
 {
-    if (!cb || !src_ip6 || !orig) return;
-    if (orig_len < IPV6_MIN_HDR) return;
+    if (!cb || !src_ip6 || !orig) return MQVPN_ICMP_INVALID;
+    if (!v6_error_allowed(orig, orig_len, type)) return MQVPN_ICMP_SUPPRESSED;
+    if (bucket && !mqvpn_ptb_bucket_allow(bucket, now_ms)) return MQVPN_ICMP_RATE_LIMITED;
 
     size_t icmpv6_data_len = orig_len;
     if (IPV6_MIN_HDR + 8 + icmpv6_data_len > IPV6_MIN_MTU)
@@ -147,4 +239,5 @@ mqvpn_icmp_send_v6(mqvpn_tun_output_fn cb, void *ctx, const uint8_t *src_ip6,
     icmp[3] = ic & 0xFF;
 
     cb(pkt, total, ctx);
+    return MQVPN_ICMP_SENT;
 }

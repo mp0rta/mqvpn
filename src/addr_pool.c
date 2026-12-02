@@ -154,6 +154,15 @@ mqvpn_addr_pool_server_addr(const mqvpn_addr_pool_t *pool, struct in_addr *out)
     out->s_addr = htonl(base_h + 1);
 }
 
+int
+mqvpn_addr_pool_is_broadcast(const mqvpn_addr_pool_t *pool, const struct in_addr *addr)
+{
+    uint32_t host_mask = (1U << (32 - pool->prefix_len)) - 1; /* prefix_len 16..30 */
+    uint32_t addr_h = ntohl(addr->s_addr);
+    if ((addr_h & ~host_mask) != (ntohl(pool->base.s_addr) & ~host_mask)) return 0;
+    return (addr_h & host_mask) == 0 || (addr_h & host_mask) == host_mask;
+}
+
 /* ---- IPv6 pool (shares offsets with IPv4) ---- */
 
 int

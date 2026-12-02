@@ -56,6 +56,11 @@ int mqvpn_addr_pool_claim(mqvpn_addr_pool_t *pool, const struct in_addr *addr);
 /* Get the server-side IP (.1) for this pool. */
 void mqvpn_addr_pool_server_addr(const mqvpn_addr_pool_t *pool, struct in_addr *out);
 
+/* 1 when addr is the broadcast { <prefix>, -1 } or network { <prefix>, 0 }
+ * address of the pool's subnet, both broadcasts per RFC 1812 4.2.3.1. */
+int mqvpn_addr_pool_is_broadcast(const mqvpn_addr_pool_t *pool,
+                                 const struct in_addr *addr);
+
 /* Compute IPv6 address from a pool offset (same offset used for IPv4). */
 void mqvpn_addr_pool_get6(const mqvpn_addr_pool_t *pool, uint32_t offset,
                           struct in6_addr *out);

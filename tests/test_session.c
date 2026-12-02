@@ -277,6 +277,34 @@ test_subnet_size_28(void)
     ASSERT_TRUE(mqvpn_addr_pool_alloc(&pool, &ip) < 0, "/28 pool exhausted");
 }
 
+/* The subnet's broadcast and network addresses, from any base in it. */
+static void
+test_is_broadcast(void)
+{
+    mqvpn_addr_pool_t pool;
+    struct in_addr a;
+    ASSERT_EQ_INT(mqvpn_addr_pool_init(&pool, "10.0.0.0/25"), 0, "pool init /25");
+    const char *bcast[] = {"10.0.0.127", "10.0.0.0"};
+    const char *other[] = {"10.0.0.1",   "10.0.0.126",      "10.0.0.128",
+                           "10.0.0.255", "255.255.255.255", "10.0.1.127"};
+    for (size_t i = 0; i < sizeof(bcast) / sizeof(bcast[0]); i++) {
+        inet_pton(AF_INET, bcast[i], &a);
+        ASSERT_TRUE(mqvpn_addr_pool_is_broadcast(&pool, &a), bcast[i]);
+    }
+    for (size_t i = 0; i < sizeof(other) / sizeof(other[0]); i++) {
+        inet_pton(AF_INET, other[i], &a);
+        ASSERT_TRUE(!mqvpn_addr_pool_is_broadcast(&pool, &a), other[i]);
+    }
+
+    ASSERT_EQ_INT(mqvpn_addr_pool_init(&pool, "172.16.5.9/16"), 0, "pool init /16");
+    inet_pton(AF_INET, "172.16.255.255", &a);
+    ASSERT_TRUE(mqvpn_addr_pool_is_broadcast(&pool, &a), "/16 broadcast");
+    inet_pton(AF_INET, "172.16.0.0", &a);
+    ASSERT_TRUE(mqvpn_addr_pool_is_broadcast(&pool, &a), "/16 network");
+    inet_pton(AF_INET, "172.16.0.255", &a);
+    ASSERT_TRUE(!mqvpn_addr_pool_is_broadcast(&pool, &a), "/16 x.x.0.255 is a host");
+}
+
 static void
 test_subnet_size_16(void)
 {
@@ -840,6 +868,7 @@ main(void)
     test_invalid_cidr_bad_ip();
     test_invalid_cidr_empty_prefix();
     test_subnet_size_28();
+    test_is_broadcast();
     test_subnet_size_16();
     test_release_outside_range();
     test_release_double_free();
