@@ -5070,6 +5070,21 @@ mqvpn_client_set_server_addr(mqvpn_client_t *c, const struct sockaddr *addr,
     if (addrlen > sizeof(c->server_addr)) return MQVPN_ERR_INVALID_ARG;
     memcpy(&c->server_addr, addr, addrlen);
     c->server_addrlen = addrlen;
+
+    /* The classifier keeps TCP to the dialed address on the RAW lane
+     * (client_server_addr in classifier.h); learned here, from the address
+     * the QUIC connection dials, so every platform and every re-resolve
+     * that comes through this call keeps it current. */
+    const uint8_t *bytes = NULL;
+    uint8_t family = 0;
+    if (addr->sa_family == AF_INET && addrlen >= sizeof(struct sockaddr_in)) {
+        family = 4;
+        bytes = (const uint8_t *)&((const struct sockaddr_in *)addr)->sin_addr;
+    } else if (addr->sa_family == AF_INET6 && addrlen >= sizeof(struct sockaddr_in6)) {
+        family = 6;
+        bytes = (const uint8_t *)&((const struct sockaddr_in6 *)addr)->sin6_addr;
+    }
+    mqvpn_dialed_server_learn(family, bytes, c->config.hybrid.client_server_addr);
     return MQVPN_OK;
 }
 

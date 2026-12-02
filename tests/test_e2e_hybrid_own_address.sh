@@ -18,9 +18,11 @@
 # the same python3 http.server listener ([::], dual stack).
 #
 #   Phase 1, no EgressAllow: the server's addresses are refused (the client
-#     sees the lane's reset), the neighbours answer. An address added to the
-#     server at runtime is refused; the same address moved to the
-#     neighbour then answers, with the same server process.
+#     sees the lane's reset), the neighbours answer. The address the client
+#     dialed, routed into the tunnel as a mobile client does, answers: the
+#     client keeps it on the raw lane. An address added to the server at
+#     runtime is refused; the same address moved to the neighbour then
+#     answers, with the same server process.
 #   Phase 2, EgressAllow for the server's ranges: they all answer.
 #
 # Requires: root, netns support, curl, python3.
@@ -87,13 +89,21 @@ EX="ip netns exec $NS_EXT"
 $SV sysctl -w net.ipv6.conf.all.disable_ipv6=0 >/dev/null 2>&1 || true
 ip netns exec "$NS_CLIENT" sysctl -w net.ipv6.conf.all.disable_ipv6=0 >/dev/null 2>&1 || true
 
-$SV ip link add own0 type dummy
-$SV ip link set own0 up
+# A dummy interface in the server netns, or a veth pair where the dummy
+# module is missing, so each case keeps an interface of its own.
+add_if() {
+    if ! $SV ip link add "$1" type dummy 2>/dev/null; then
+        echo "note: no dummy interfaces here; using a veth pair for $1"
+        $SV ip link add "$1" type veth peer name "${1}p"
+        $SV ip link set "${1}p" up
+    fi
+    $SV ip link set "$1" up
+}
+add_if own0
 $SV ip addr add 198.18.0.1/24 dev own0
 $SV ip addr add 198.18.0.2/24 dev own0
 $SV ip -6 addr add 2001:db8:18::1/64 dev own0 nodad
-$SV ip link add own1 type dummy
-$SV ip link set own1 up
+add_if own1
 $SV ip addr add 198.18.1.1/24 dev own1
 $SV ip route add local 198.19.0.0/24 dev lo
 
@@ -171,6 +181,15 @@ expect 198.18.0.2 refused
 expect 198.18.1.1 refused
 expect 198.19.0.7 refused
 expect 2001:db8:18::1 refused
+
+# The server address the client dialed. A mobile client routes it into the
+# tunnel (Android adds 0.0.0.0/0 with no exclusion); the Linux client pins
+# it outside, so route it into the TUN here to stand in for one. The client
+# keeps TCP to it off the lane (raw), so it answers although the server
+# refuses its own addresses on the lane (the checks above).
+TUN_DEV="$(ip netns exec "$NS_CLIENT" ip -o link show type tun | awk -F': ' 'NR == 1 {print $2}')"
+ip netns exec "$NS_CLIENT" ip route replace "${IP_A_SERVER_ADDR}/32" dev "$TUN_DEV"
+expect "$IP_A_SERVER_ADDR" answers
 
 # Runtime: the server gains 198.18.3.1, then the address moves to the
 # neighbour. Same server process; no cache to wait out.

@@ -167,6 +167,28 @@ mqvpn_tunnel_subnet_learn_v6(const uint8_t ip6[16], int assigned_prefix,
     mqvpn_cidr_premask(out->net, plen);
 }
 
+/* Learn the server address the client dialed (`addr` in network order, 4 or
+ * 16 bytes by `family`) into out[2], the shape of client_server_addr: a /32
+ * or /128 in its family's entry, the other entry cleared so a re-resolve to
+ * the other family leaves nothing stale. A v4-mapped IPv6 address is learned
+ * as the IPv4 host it names, since packets to it leave the TUN as IPv4. Any
+ * other family clears both entries. */
+static inline void
+mqvpn_dialed_server_learn(uint8_t family, const uint8_t *addr, mqvpn_cidr_entry_t out[2])
+{
+    static const uint8_t v4mapped[12] = {[10] = 0xff, [11] = 0xff};
+    memset(out, 0, 2 * sizeof(out[0]));
+    if (family == 6 && memcmp(addr, v4mapped, sizeof(v4mapped)) == 0) {
+        family = 4;
+        addr += sizeof(v4mapped);
+    }
+    if (family != 4 && family != 6) return;
+    mqvpn_cidr_entry_t *e = &out[family == 6 ? 1 : 0];
+    e->family = family;
+    e->prefix_len = family == 6 ? 128 : 32;
+    memcpy(e->net, addr, family == 6 ? 16 : 4);
+}
+
 /* Parse "a.b.c.d/n" (n = 0..32) or "x:x::.../n" (n = 0..128) into *out,
  * network-byte-order, net pre-masked so a caller-supplied host part (e.g.
  * "10.1.2.3/8") is quietly normalized the way route tables normally are.
@@ -284,6 +306,20 @@ typedef struct {
      * both entries). Ignored by the server, mirroring how the egress ACL
      * fields above are ignored by the client. */
     mqvpn_cidr_entry_t client_tunnel_subnet[2];
+
+    /* Client-only, runtime-learned, not a config key: the server address
+     * this client dialed, a /32 or /128 in its family's entry (index 0 v4,
+     * 1 v6; the other entry has family 0). mqvpn_client_set_server_addr
+     * fills it (mqvpn_dialed_server_learn) from the same sockaddr the QUIC
+     * connection dials, so a platform that re-resolves and calls it again
+     * moves it. classify() keeps TCP to it on the RAW lane, for the reason
+     * the tunnel subnet stays RAW: the server refuses its own addresses on
+     * the TCP lane, while on the RAW lane the packet reaches the server's
+     * TUN with this client's tunnel source and the server host's firewall
+     * decides, exactly as with hybrid off. Only the dialed address: the
+     * server's other addresses are unknown here and stay refused unless the
+     * server's EgressAllow covers them. */
+    mqvpn_cidr_entry_t client_server_addr[2];
 } mqvpn_hybrid_config_t;
 
 /* Default for tcp_max_global_flows above — also the fallback budget when
