@@ -206,6 +206,8 @@ mqvpn_server_get_reorder_stats(const mqvpn_server_t *s, mqvpn_reorder_stats_t *o
     (void)s;
     memset(out, 0, sizeof(*out));
     out->delivered_count = 55;
+    out->gap_overflow_count = 3;
+    out->window_slide_count = 77;
     return g_reorder_rc;
 }
 
@@ -753,6 +755,9 @@ test_get_reorder_stats(void)
     call("{\"cmd\":\"get_reorder_stats\"}");
     CHECK_HAS("\"reorder\":{");
     CHECK_HAS("\"delivered_count\":55");
+    CHECK_HAS("\"too_far_ahead_drop_count\":0"); /* kept for old readers */
+    CHECK_HAS("\"gap_overflow_count\":3");
+    CHECK_HAS("\"window_slide_count\":77");
     CHECK_HAS("\"added_latency_p99_ms\":");
 }
 
