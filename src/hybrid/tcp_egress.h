@@ -192,8 +192,8 @@ int svr_tcp_egress_acl_decide(uint8_t family, const uint8_t addr[16],
  * svr_tcp_egress_acl_decide with its own family's tunnel subnet and the
  * target is allowed only if all are, so the IPv4 address meets exactly the
  * rules it meets when written directly (RFC 6052 §5.3): EgressAllow ::/0
- * does not open 64:ff9b::7f00:1, EgressAllow 10.0.0.0/8 opens
- * 64:ff9b::a00:5, and EgressDeny 64:ff9b::/96 still refuses it.
+ * does not open 64:ff9b::7f00:1, EgressAllow 10.0.5.0/24 opens
+ * 64:ff9b::a00:505, and EgressDeny 64:ff9b::/96 still refuses it.
  * `tunnels` is [0] = v4, [1] = v6, as svr_get_egress_policy fills it.
  *
  * is_local[0] says the address is one of the server's own, is_local[1] that
