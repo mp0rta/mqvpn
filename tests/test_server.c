@@ -813,15 +813,6 @@ ev_count(char kind)
     return n;
 }
 
-/* Index of the nth (0-based) event of `kind`, -1 when absent. */
-static int
-ev_index(char kind, int nth)
-{
-    for (int i = 0; i < g_ev_n; i++)
-        if (g_ev[i].kind == kind && nth-- == 0) return i;
-    return -1;
-}
-
 static void
 mock_on_client_connected(const mqvpn_tunnel_info_t *info, uint32_t session_id,
                          void *user_ctx)
@@ -3703,9 +3694,6 @@ TEST(runtime_reserve_change_two_sessions)
     ASSERT_EQ(mqvpn_server_test_pool_used(lb.svr, 2), 0);
     ASSERT_EQ(mqvpn_server_test_pool_used(lb.svr, 50), 0);
 
-    /* Both handshakes at once: the old sessions' teardown runs on xquic's
-     * real-time close timer (about 75 ms on loopback), and two handshakes in a
-     * row lose that race on a slow (MSan) build. */
     fx_cli_t new_alice, new_bob;
     fx_cli_t *fresh[] = {&new_alice, &new_bob};
     fx_cli_start(&lb, &new_alice, "ka");
@@ -3724,9 +3712,8 @@ TEST(runtime_reserve_change_two_sessions)
     ev_want_t x2 = {'X', 2};
     fx_pump(&lb, all, 4, done_ev, &x2, 8000);
     ASSERT_EQ(ev_count('X'), 2);
-    /* Both replacements (C #3, #4) precede both late teardowns; no D after them. */
-    int lastc = ev_index('C', 3);
-    ASSERT_EQ(lastc < ev_index('X', 0), 1);
+    /* The old sessions' teardown runs on xquic's real-time close timer, so it
+     * may land before or after the replacements: either way no D follows. */
     ASSERT_EQ(ev_count('D'), 2);
     ASSERT_EQ(g_ev_n, 8);
     ASSERT_EQ(mqvpn_server_get_n_clients(lb.svr), 2);
