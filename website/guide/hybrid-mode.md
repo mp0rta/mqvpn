@@ -54,7 +54,7 @@ Tcp = auto
 
 ## Server-side egress ACL
 
-Relayed TCP leaves the server as a normal outbound `connect()`, so the server enforces a **default-deny egress ACL for private ranges** — RFC1918, loopback, and link-local targets are refused even with nothing configured. This is a safety default against a compromised or misconfigured client using the VPN server as a pivot into its internal network.
+Relayed TCP leaves the server as a normal outbound `connect()`, so the server enforces a **default-deny egress ACL for private ranges** — RFC1918, loopback, and link-local targets are refused even with nothing configured, and each refusal shows up in the server log as `refused by the egress ACL`. This is a safety default against a compromised or misconfigured client using the VPN server as a pivot into its internal network.
 
 If relayed TCP legitimately needs to reach a private target, punch an explicit hole:
 
@@ -62,11 +62,12 @@ If relayed TCP legitimately needs to reach a private target, punch an explicit h
 [Hybrid]
 Enabled = true
 EgressAllow = 10.0.5.0/24
-# evaluated after EgressAllow
-EgressDeny = 10.0.5.13/32
+# also refuse a public range. EgressAllow is checked first: an address
+# it covers is allowed even if EgressDeny also lists it.
+EgressDeny = 203.0.113.0/24
 ```
 
-NAT64 (`64:ff9b::/96`) and 6to4 (`2002::/16`) addresses carry an IPv4 address inside them, and they are also checked as that IPv4 address, so `64:ff9b::a00:505` is refused like `10.0.5.5`. To allow such a destination, put its IPv4 range in `EgressAllow`: the example above opens both `10.0.5.5` and `64:ff9b::a00:505`. An IPv6 `EgressAllow`, even `::/0`, does not open it.
+NAT64 (`64:ff9b::/96`) and 6to4 (`2002::/16`) addresses, two standard ways to reach an IPv4 host through an IPv6 address, carry that IPv4 address inside them, and by default they are also checked as that IPv4 address, so `64:ff9b::a00:505` is refused like `10.0.5.5`. To allow such a destination, put its IPv4 range in `EgressAllow`: the example above opens both `10.0.5.5` and `64:ff9b::a00:505`. An IPv6 `EgressAllow`, even `::/0`, does not open it. Only these two standard prefixes are recognised: if the server's network runs NAT64 on another prefix, refuse that prefix with `EgressDeny`.
 
 ## Monitoring
 
