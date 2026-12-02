@@ -710,6 +710,65 @@ test_v6_malformed(void)
     CHECK(v6_sent(p, sizeof(p), 3, 0) == 1);
 }
 
+/* The walk reads no further than 40 + Payload Length, nor than the buffer. */
+static void
+test_v6_payload_length(void)
+{
+    uint8_t p[128];
+
+    /* Payload Length 8: one Destination Options header naming ICMPv6, and a
+     * byte past the declared end that would read as an Echo Request. */
+    v6_pkt(p, 48);
+    p[6] = 60;
+    p[40] = 58;
+    p[48] = 128;
+    CHECK(v6_sent(p, 48, 3, 0) == 0);
+    CHECK(v6_sent(p, 49, 3, 0) == 0);
+    p[5] = 16; /* declare the ICMPv6 type too: now it is seen */
+    CHECK(v6_sent(p, 49, 3, 0) == 1);
+
+    /* A header that ends past the declared length, inside the buffer. */
+    v6_pkt(p, sizeof(p));
+    p[5] = 8;
+    p[6] = 0;
+    p[40] = 17;
+    p[41] = 1; /* 16 bytes */
+    CHECK(v6_sent(p, sizeof(p), 3, 0) == 0);
+    p[5] = 16;
+    CHECK(v6_sent(p, sizeof(p), 3, 0) == 1);
+
+    /* Declared longer than the buffer (a quote of a cut packet): the buffer
+     * bounds the walk, as before. */
+    v6_pkt(p, sizeof(p));
+    p[4] = 0x05; /* 1280 + 8 */
+    p[5] = 0x08;
+    p[6] = 58;
+    p[40] = 128;
+    CHECK(v6_sent(p, 48, 3, 0) == 1);
+    p[40] = 1;
+    CHECK(v6_sent(p, 48, 3, 0) == 0);
+
+    /* Payload Length 0: a plain upper layer at the fixed header may draw an
+     * error; ICMPv6 or a Hop-by-Hop header (a jumbogram, RFC 2675) cannot be
+     * read and draws none. */
+    v6_pkt(p, sizeof(p));
+    p[4] = p[5] = 0;
+    CHECK(v6_sent(p, sizeof(p), 3, 0) == 1);
+    p[6] = 58;
+    p[40] = 128;
+    CHECK(v6_sent(p, sizeof(p), 3, 0) == 0);
+    p[6] = 0; /* Hop-by-Hop with a Jumbo Payload option, then UDP */
+    p[40] = 17;
+    p[41] = 0;
+    p[42] = 0xC2;
+    p[43] = 4;
+    p[44] = 0x00;
+    p[45] = 0x01; /* 65536 + 8 */
+    p[46] = 0x00;
+    p[47] = 0x08;
+    CHECK(v6_sent(p, sizeof(p), 2, 0) == 0);
+}
+
 /* Only an error that may be sent takes a token; the result tells the caller
  * which of the four outcomes it got. */
 static void
@@ -770,6 +829,7 @@ main(void)
     test_v4_malformed();
     test_v6_eligibility();
     test_v6_malformed();
+    test_v6_payload_length();
     test_result_and_bucket();
 
     if (g_failed) {

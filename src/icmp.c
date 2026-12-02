@@ -98,6 +98,14 @@ v6_error_allowed(const uint8_t *orig, size_t orig_len, uint8_t type)
      * originated here. */
     if (orig[24] == 0xFF && type != 2) return 0;
 
+    /* Read no further than the packet the header declares (RFC 8200 3:
+     * Payload Length counts the extension headers too), or than the bytes
+     * there are if it was cut short. With Payload Length 0, a jumbogram's
+     * Hop-by-Hop header (RFC 2675 3) is out of reach, like any chain that
+     * cannot be read. */
+    size_t end = IPV6_MIN_HDR + ((size_t)orig[4] << 8 | orig[5]);
+    if (end < orig_len) orig_len = end;
+
     /* (e.1, e.2) Not an ICMPv6 error or Redirect. Walk the extension headers
      * RFC 8200 4 lists for a full IPv6 implementation up to the upper-layer
      * header; any other Next Header value (ESP included: its payload is

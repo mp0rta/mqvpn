@@ -122,7 +122,8 @@ mqvpn_icmp_result_t mqvpn_icmp_send_v4(mqvpn_tun_output_fn cb, void *ctx,
  * (or ICMPv6 whose type is not in orig), is addressed to a multicast address
  * (Packet Too Big excepted), or comes from the unspecified, loopback
  * (RFC 4291 2.5.3) or a multicast address; also a header shorter than 40
- * bytes or an extension-header chain running past orig_len.
+ * bytes or an extension-header chain running past orig_len or past the
+ * Payload Length.
  *
  * bucket as for mqvpn_icmp_send_v4.
  */
