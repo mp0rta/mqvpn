@@ -2231,6 +2231,79 @@ TEST(server_client_icmp_pool_broadcast_and_rate_limit)
     loopback_teardown(&lb);
 }
 
+/* A packet arriving on the server's TUN that draws an ICMP error: kind 0
+ * expires (TTL / hop limit 1, to the client), kind 1 goes to an unused pool
+ * address (Dest Unreachable), kind 2 is oversize (Packet Too Big, to the
+ * client). Returns its length. */
+static size_t
+svr_icmp_trigger(uint8_t *p, int v6, int kind)
+{
+    size_t len = kind == 2 ? 1500 : v6 ? 48 : 40;
+    memset(p, 0, len);
+    if (!v6) {
+        p[0] = 0x45;
+        p[2] = (uint8_t)(len >> 8);
+        p[3] = (uint8_t)len;
+        p[8] = kind == 0 ? 1 : 64;
+        p[9] = 17;
+        memcpy(p + 12, (const uint8_t[]){8, 8, 8, 8}, 4);
+        if (kind == 1)
+            memcpy(p + 16, (const uint8_t[]){10, 0, 0, 100}, 4);
+        else
+            memcpy(p + 16, g_cli_tunnel_info.assigned_ip, 4);
+        ipv4_set_csum(p);
+    } else {
+        p[0] = 0x60;
+        p[4] = (uint8_t)((len - 40) >> 8);
+        p[5] = (uint8_t)(len - 40);
+        p[6] = 17;
+        p[7] = kind == 0 ? 1 : 64;
+        ASSERT_EQ(inet_pton(AF_INET6, "2001:db8::1", p + 8), 1);
+        if (kind == 1)
+            ASSERT_EQ(inet_pton(AF_INET6, "fd00::64", p + 24), 1);
+        else
+            memcpy(p + 24, g_cli_tunnel_info.assigned_ip6, 16);
+    }
+    return len;
+}
+
+/* Each kind of server ICMP error has its own bucket, in both families: with
+ * the Time Exceeded / Dest Unreachable bucket emptied all 10 Packet Too Big go
+ * out, and the other way round. A fresh session each time and exactly 10
+ * requests to the untouched bucket, so the counts hold whatever the clock. */
+TEST(server_icmp_bucket_per_kind)
+{
+    static uint8_t p[1500];
+    for (int v6 = 0; v6 <= 1; v6++) {
+        for (int ptb_first = 0; ptb_first <= 1; ptb_first++) {
+            loopback_t lb;
+            g_lb_server_v6 = 1;
+            loopback_setup(&lb, NULL);
+            g_lb_server_v6 = 0;
+            loopback_pump_until(&lb, done_established, 10000);
+            ASSERT_EQ(g_cli_tunnel_info.has_v6, 1);
+
+            /* empty one bucket: 20 Time Exceeded / Dest Unreachable, or 10
+             * Packet Too Big */
+            int base = g_tun_output_called;
+            for (int i = 0; i < (ptb_first ? 10 : 20); i++)
+                ASSERT_EQ(mqvpn_server_on_tun_packet(
+                              lb.svr, p, svr_icmp_trigger(p, v6, ptb_first ? 2 : i % 2)),
+                          MQVPN_OK);
+            ASSERT_EQ(g_tun_output_called >= base + 10, 1);
+
+            /* the other kind still sends its full 10 */
+            base = g_tun_output_called;
+            for (int i = 0; i < 10; i++)
+                ASSERT_EQ(mqvpn_server_on_tun_packet(
+                              lb.svr, p, svr_icmp_trigger(p, v6, ptb_first ? i % 2 : 2)),
+                          MQVPN_OK);
+            ASSERT_EQ(g_tun_output_called, base + 10);
+            loopback_teardown(&lb);
+        }
+    }
+}
+
 /* A client's bytes_tx in get_client_info (get_status) counts what the server
  * sent to it, not what it sent plus what it received. */
 TEST(server_client_info_bytes_tx_is_sent_bytes)
@@ -3778,6 +3851,7 @@ main(void)
     /* QUIC loopback integration test (test_server_session per impl_plan) */
     run_server_session_quic_loopback();
     run_server_client_icmp_pool_broadcast_and_rate_limit();
+    run_server_icmp_bucket_per_kind();
     run_server_client_info_bytes_tx_is_sent_bytes();
     run_server_path_mtu_negotiated();
     run_client_path_mtu_v6_minimum();
