@@ -54,7 +54,8 @@ int route_local_answer(int r, unsigned char rtm_type, int err);
 /* One RTM_GETROUTE for dst (oif 0: any). The kernel answers inside send(),
  * so the reply is read with MSG_DONTWAIT and never waited for. Returns 1
  * with the route type in *rtm_type, 0 with the kernel's errno in *err, or
- * -1 if the query itself failed (socket, ENOBUFS, no or short reply).
+ * -1 if the query itself failed (socket, ENOBUFS, no or short reply), with
+ * the local errno in *err (EBADMSG for a reply it could not read).
  * Limit: only RTA_DST (and RTA_OIF) is sent, so policy rules keyed on
  * protocol, port or mark, an OUTPUT-chain DNAT, or a VRF can route the real
  * TCP connect() differently from this answer. */
@@ -63,7 +64,10 @@ getroute(const struct sockaddr_storage *dst, unsigned int oif, unsigned int rtm_
          unsigned char *rtm_type, int *err)
 {
     int fd = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, NETLINK_ROUTE);
-    if (fd < 0) return -1;
+    if (fd < 0) {
+        *err = errno;
+        return -1;
+    }
 
     struct {
         struct nlmsghdr nh;
@@ -101,10 +105,15 @@ getroute(const struct sockaddr_storage *dst, unsigned int oif, unsigned int rtm_
     }
 
     int ret = -1;
-    if (send(fd, &req, req.nh.nlmsg_len, 0) == (ssize_t)req.nh.nlmsg_len) {
+    *err = EBADMSG;
+    ssize_t sent = send(fd, &req, req.nh.nlmsg_len, 0);
+    if (sent < 0) {
+        *err = errno;
+    } else if (sent == (ssize_t)req.nh.nlmsg_len) {
         char buf[4096];
-        int len = (int)recv(fd, buf, sizeof(buf), MSG_DONTWAIT);
+        ssize_t len = recv(fd, buf, sizeof(buf), MSG_DONTWAIT);
         const struct nlmsghdr *nh = (const struct nlmsghdr *)buf;
+        if (len < 0) *err = errno;
         if (len > 0 && NLMSG_OK(nh, len)) {
             if (nh->nlmsg_type == RTM_NEWROUTE &&
                 nh->nlmsg_len >= NLMSG_LENGTH(sizeof(struct rtmsg))) {
@@ -163,5 +172,11 @@ route_dst_is_local(const struct sockaddr_storage *dst)
     unsigned char type = 0;
     int err = 0;
     int r = getroute(dst, 0, 0, &type, &err);
-    return route_local_answer(r, type, err);
+    int answer = route_local_answer(r, type, err);
+    /* Debug only: this runs once per connect-tcp request. */
+    if (answer < 0)
+        LOG_DBG("route_check: RTM_GETROUTE %s (errno=%d) — cannot tell whether "
+                "the egress destination is local; it is refused",
+                r < 0 ? "failed" : "returned an error", err);
+    return answer;
 }
