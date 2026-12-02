@@ -376,6 +376,12 @@ test_send_ptb_exhausted_bucket_no_send(void)
     int sent = mqvpn_rgate_send_ptb(&b, 1000, 4, 1, src4, 1200, capture, NULL, pkt, n);
     ASSERT_EQ_INT(sent, 0, "exhausted bucket -> not sent");
     ASSERT_EQ_INT(g_cap.called, 0, "tun_output NOT invoked when rate-limited");
+
+    /* The packet itself may draw a PTB (it was the rate limit, not a
+     * suppression): the next window sends it. */
+    sent = mqvpn_rgate_send_ptb(&b, 2000, 4, 1, src4, 1200, capture, NULL, pkt, n);
+    ASSERT_EQ_INT(sent, 1, "same packet, next window -> sent");
+    ASSERT_EQ_INT(g_cap.called, 1, "tun_output invoked once");
 }
 
 /* v4 mtu above the 16-bit ICMP field silently clamps to 0xFFFF (bytes 6-7 of

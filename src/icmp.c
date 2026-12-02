@@ -143,7 +143,7 @@ mqvpn_icmp_send_v4(mqvpn_tun_output_fn cb, void *ctx, mqvpn_ptb_bucket_t *bucket
                    int64_t now_ms, const uint8_t *src_ip, uint8_t type, uint8_t code,
                    uint16_t mtu, const uint8_t *orig, size_t orig_len)
 {
-    if (!cb || !src_ip || !orig) return MQVPN_ICMP_INVALID;
+    if (!cb || !bucket || !src_ip || !orig) return MQVPN_ICMP_INVALID;
     if (!v4_error_allowed(orig, orig_len)) return MQVPN_ICMP_SUPPRESSED;
 
     size_t ihl = (size_t)(orig[0] & 0x0F) * 4;
@@ -200,7 +200,7 @@ mqvpn_icmp_send_v6(mqvpn_tun_output_fn cb, void *ctx, mqvpn_ptb_bucket_t *bucket
                    int64_t now_ms, const uint8_t *src_ip6, uint8_t type, uint8_t code,
                    uint32_t mtu, const uint8_t *orig, size_t orig_len)
 {
-    if (!cb || !src_ip6 || !orig) return MQVPN_ICMP_INVALID;
+    if (!cb || !bucket || !src_ip6 || !orig) return MQVPN_ICMP_INVALID;
     if (!v6_error_allowed(orig, orig_len, type)) return MQVPN_ICMP_SUPPRESSED;
     if (!mqvpn_ptb_bucket_allow(bucket, now_ms)) return MQVPN_ICMP_RATE_LIMITED;
 

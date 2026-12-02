@@ -2092,9 +2092,27 @@ done_cli_got_60_bytes(loopback_t *lb)
     return g_cli_tun_output_len == 60;
 }
 
+/* 1500-byte UDP datagram src -> dst with a valid header: over every tunnel's
+ * size, so it draws a Packet Too Big / Fragmentation Needed. */
+static void
+oversize_v4(uint8_t *p, const uint8_t *src, const uint8_t *dst)
+{
+    memset(p, 0, 1500);
+    p[0] = 0x45;
+    p[2] = 1500 >> 8;
+    p[3] = 1500 & 0xFF;
+    p[6] = 0x40; /* DF */
+    p[8] = 64;
+    p[9] = 17;
+    memcpy(p + 12, src, 4);
+    memcpy(p + 16, dst, 4);
+    ipv4_set_csum(p);
+}
+
 /* The server sends no Dest Unreachable for its pool's broadcast address
- * (RFC 1812 4.3.2.7), and the client's Time Exceeded, v4 and v6 alike, come
- * out of its one ICMP bucket (RFC 4443 2.4 (f)). */
+ * (RFC 1812 4.3.2.7). Each end rate-limits its Time Exceeded and Dest
+ * Unreachable (RFC 4443 2.4 (f)) apart from its Packet Too Big, so a flood of
+ * the first leaves every Packet Too Big standing. */
 TEST(server_client_icmp_pool_broadcast_and_rate_limit)
 {
     loopback_t lb;
@@ -2123,8 +2141,19 @@ TEST(server_client_icmp_pool_broadcast_and_rate_limit)
     ASSERT_EQ(mqvpn_server_on_tun_packet(lb.svr, p4, sizeof(p4)), MQVPN_OK);
     ASSERT_EQ(g_tun_output_called, base + 1);
 
-    /* 15 v4 and 15 v6 packets the server forwards with TTL / hop limit 1,
-     * then an ordinary 60-byte packet that marks the end. */
+    /* Server: 20 more Dest Unreachable use up their bucket; 10 Packet Too
+     * Big to the client right after all go out. */
+    for (int i = 0; i < 20; i++)
+        ASSERT_EQ(mqvpn_server_on_tun_packet(lb.svr, p4, sizeof(p4)), MQVPN_OK);
+    ASSERT_EQ(g_tun_output_called, base + 10);
+    uint8_t big[1500];
+    oversize_v4(big, (const uint8_t[]){8, 8, 8, 8}, g_cli_tunnel_info.assigned_ip);
+    for (int i = 0; i < 10; i++)
+        ASSERT_EQ(mqvpn_server_on_tun_packet(lb.svr, big, sizeof(big)), MQVPN_OK);
+    ASSERT_EQ(g_tun_output_called, base + 20);
+
+    /* Client: 20 v4 and 20 v6 packets the server forwards with TTL / hop
+     * limit 1, then an ordinary 60-byte packet that marks the end. */
     memcpy(p4 + 16, g_cli_tunnel_info.assigned_ip, 4);
     p4[8] = 2;
     ipv4_set_csum(p4);
@@ -2144,7 +2173,7 @@ TEST(server_client_icmp_pool_broadcast_and_rate_limit)
 
     double t0 = gap_now_ms();
     int cli_base = g_cli_tun_output_called;
-    for (int i = 0; i < 15; i++) {
+    for (int i = 0; i < 20; i++) {
         ASSERT_EQ(mqvpn_server_on_tun_packet(lb.svr, p4, sizeof(p4)), MQVPN_OK);
         ASSERT_EQ(mqvpn_server_on_tun_packet(lb.svr, p6, sizeof(p6)), MQVPN_OK);
     }
@@ -2153,11 +2182,20 @@ TEST(server_client_icmp_pool_broadcast_and_rate_limit)
     ASSERT_EQ(g_cli_tun_output_len, 60);
     int time_exceeded = g_cli_tun_output_called - cli_base - 1;
     double took_ms = gap_now_ms() - t0;
-    if (took_ms < 900)
-        ASSERT_EQ(time_exceeded, 10); /* MQVPN_PTB_RATE_LIMIT, one window */
-    else /* the bucket refilled during the run: the count is not pinned */
-        printf("(slow run, %.0f ms: %d Time Exceeded not checked) ", took_ms,
-               time_exceeded);
+    /* 10 per refill window (MQVPN_PTB_RATE_LIMIT), both families from one
+     * bucket: exactly one window's worth on a quick run, and on any run under
+     * 2 s fewer than the 40 an unlimited client would send. */
+    int max_te = 10 * ((int)(took_ms / 1000) + 2);
+    ASSERT_EQ(time_exceeded >= 10 && time_exceeded <= max_te, 1);
+    if (took_ms < 900) ASSERT_EQ(time_exceeded, 10);
+
+    /* Client: 10 oversize packets from the client's TUN right after all get
+     * their Packet Too Big. */
+    oversize_v4(big, g_cli_tunnel_info.assigned_ip, (const uint8_t[]){8, 8, 8, 8});
+    cli_base = g_cli_tun_output_called;
+    for (int i = 0; i < 10; i++)
+        ASSERT_EQ(mqvpn_client_on_tun_packet(lb.cli, big, sizeof(big)), MQVPN_OK);
+    ASSERT_EQ(g_cli_tun_output_called, cli_base + 10);
 
     loopback_teardown(&lb);
 }

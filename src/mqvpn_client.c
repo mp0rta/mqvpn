@@ -337,8 +337,10 @@ struct mqvpn_client_s {
      * (typically a dead primary path) before xquic's 120s idle_time_out. */
     uint64_t handshake_started_us;
 
-    /* ICMP PTB rate limit */
+    /* ICMP rate limits: Packet Too Big has its own bucket, so packets that
+     * expire here (err_bucket) cannot starve path MTU discovery */
     mqvpn_ptb_bucket_t ptb_bucket;
+    mqvpn_ptb_bucket_t err_bucket;
 
     /* Debug: tick thread assertion */
 #ifndef NDEBUG
@@ -1005,6 +1007,7 @@ client_init_handle(mqvpn_client_t *c, const mqvpn_config_t *cfg,
     c->state = MQVPN_STATE_IDLE;
     c->next_path_handle = 1;
     mqvpn_ptb_bucket_init(&c->ptb_bucket);
+    mqvpn_ptb_bucket_init(&c->err_bucket);
 }
 
 static void
@@ -2548,7 +2551,7 @@ forward_inner_ip(cli_conn_t *conn, const uint8_t *pkt, size_t len)
         }
         if (pkt[8] <= 1) {
             if (c->conn && c->conn->addr_assigned)
-                mqvpn_icmp_send_v4(c->cbs.tun_output, c->user_ctx, &c->ptb_bucket,
+                mqvpn_icmp_send_v4(c->cbs.tun_output, c->user_ctx, &c->err_bucket,
                                    now_ms_mono(), c->conn->assigned_ip, 11, 0, 0, pkt,
                                    len);
             return;
@@ -2560,7 +2563,7 @@ forward_inner_ip(cli_conn_t *conn, const uint8_t *pkt, size_t len)
         }
         if (pkt[7] <= 1) {
             if (c->conn && c->conn->addr6_assigned)
-                mqvpn_icmp_send_v6(c->cbs.tun_output, c->user_ctx, &c->ptb_bucket,
+                mqvpn_icmp_send_v6(c->cbs.tun_output, c->user_ctx, &c->err_bucket,
                                    now_ms_mono(), c->conn->assigned_ip6, 3, 0, 0, pkt,
                                    len);
             return;

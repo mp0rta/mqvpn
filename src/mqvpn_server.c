@@ -217,8 +217,10 @@ struct mqvpn_server_s {
     /* Actual TUN device MTU (set at startup) */
     int tun_mtu;
 
-    /* ICMP PTB rate limit */
+    /* ICMP rate limits: Packet Too Big has its own bucket, so expiring or
+     * misaddressed packets (err_bucket) cannot starve path MTU discovery */
     mqvpn_ptb_bucket_t ptb_bucket;
+    mqvpn_ptb_bucket_t err_bucket;
 
     /* Stats */
     uint64_t bytes_tx;
@@ -425,11 +427,13 @@ svr_log_conn_stats(mqvpn_server_t *s, const char *tag, const xqc_cid_t *cid)
 }
 
 /* ─── ICMP errors ───
- * Send an ICMP(v6) error (no MTU field) about pkt from the pool's server
- * address, rate-limited by s->ptb_bucket. icmp.c refuses the packets no error
- * may be sent about, except one to the pool subnet's broadcast address, which
- * only the server can recognise (RFC 1812 4.3.2.7). Returns 1 if sent, so the
- * caller can log it. */
+ * Send an ICMP(v6) Time Exceeded or Destination Unreachable about pkt from the
+ * pool's server address, rate-limited by s->err_bucket (Packet Too Big goes
+ * through mqvpn_rgate_send_ptb and s->ptb_bucket). icmp.c refuses the packets
+ * no error may be sent about, except one to the pool subnet's broadcast
+ * address, which only the server can recognise (RFC 1812 4.3.2.7). Callers
+ * pass ip_ver 6 only with an IPv6 pool. Returns 1 if sent, so the caller can
+ * log it. */
 static int
 svr_send_icmp(mqvpn_server_t *s, mqvpn_tun_output_fn cb, void *ctx, uint8_t ip_ver,
               uint8_t type, uint8_t code, const uint8_t *pkt, size_t len)
@@ -439,14 +443,13 @@ svr_send_icmp(mqvpn_server_t *s, mqvpn_tun_output_fn cb, void *ctx, uint8_t ip_v
         memcpy(&dst.s_addr, pkt + 16, 4);
         if (mqvpn_addr_pool_is_broadcast(&s->pool, &dst)) return 0;
         mqvpn_addr_pool_server_addr(&s->pool, &srv);
-        return mqvpn_icmp_send_v4(cb, ctx, &s->ptb_bucket, now_ms_mono(),
+        return mqvpn_icmp_send_v4(cb, ctx, &s->err_bucket, now_ms_mono(),
                                   (const uint8_t *)&srv.s_addr, type, code, 0, pkt,
                                   len) == MQVPN_ICMP_SENT;
     }
-    if (!s->pool.has_v6) return 0;
     struct in6_addr srv6;
     mqvpn_addr_pool_server_addr6(&s->pool, &srv6);
-    return mqvpn_icmp_send_v6(cb, ctx, &s->ptb_bucket, now_ms_mono(), srv6.s6_addr, type,
+    return mqvpn_icmp_send_v6(cb, ctx, &s->err_bucket, now_ms_mono(), srv6.s6_addr, type,
                               code, 0, pkt, len) == MQVPN_ICMP_SENT;
 }
 
@@ -2076,11 +2079,11 @@ cb_request_closing_notify(xqc_h3_request_t *h3_request, xqc_int_t err,
  * client and hand it to TUN. Shared by the RAW dispatch in cb_dgram_read AND the
  * reorder RX deliver() callback so reordered packets get IDENTICAL handling.
  *
- * Unlike the client helper, the server ADDITIONALLY (a) validates the inner
- * source address against the session's assigned IP (anti-spoof) and (b) emits
- * rate-limited ICMP Time-Exceeded back to the client via the datagram path. The
- * order is: src validation → TTL/ICMP (§5). `pkt[0..len)` is the bare inner IP
- * packet (no reorder header).
+ * Unlike the client helper, the server ADDITIONALLY validates the inner source
+ * address against the session's assigned IP (anti-spoof), and its rate-limited
+ * ICMP Time-Exceeded goes back to the client via the datagram path (the
+ * client's goes to its own TUN). The order is: src validation → TTL/ICMP (§5).
+ * `pkt[0..len)` is the bare inner IP packet (no reorder header).
  */
 static void
 forward_inner_ip(svr_conn_t *conn, const uint8_t *pkt, size_t len)
@@ -2322,6 +2325,7 @@ mqvpn_server_new(const mqvpn_config_t *cfg, const mqvpn_server_callbacks_t *cbs,
     s->log_level = cfg->log_level;
     s->max_clients = cfg->max_clients > 0 ? cfg->max_clients : 64;
     mqvpn_ptb_bucket_init(&s->ptb_bucket);
+    mqvpn_ptb_bucket_init(&s->err_bucket);
     s->boot_us = now_us();
     /* Sanitize the [Hybrid] block at its consumer (validate-at-consumer
      * pattern — same as mqvpn_reorder_config_validate run by

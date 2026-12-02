@@ -19,11 +19,14 @@
 
 /* ─────────────────────── ICMP error token bucket ──────────────────────────
  *
- * Rate limit for originated ICMP errors (RFC 4443 2.4 (f) for ICMPv6). Named
- * for Packet Too Big, its first user; the client and the server each put
- * every ICMP error they originate through one bucket. The refill clock
- * (now_ms, monotonic milliseconds) is injected by the caller, so this header
- * stays clock-source-free.
+ * Rate limit for originated ICMP errors: RFC 4443 2.4 (f) requires one for
+ * ICMPv6, and RFC 1812 4.3.2.8 leaves how limits are applied to the
+ * implementation. The client and the server each keep two buckets, one for
+ * Packet Too Big and one for every other kind, so a stream of packets that
+ * expire or go nowhere cannot use up the tokens path MTU discovery needs. The
+ * caller picks the bucket. Named for Packet Too Big, its first user. The
+ * refill clock (now_ms, monotonic milliseconds) is injected by the caller, so
+ * this header stays clock-source-free.
  */
 
 #define MQVPN_PTB_RATE_LIMIT 10 /* tokens per 1000ms window */
@@ -68,7 +71,7 @@ typedef enum {
     MQVPN_ICMP_SENT,         /* handed to cb */
     MQVPN_ICMP_SUPPRESSED,   /* no ICMP error may be sent about orig (see below) */
     MQVPN_ICMP_RATE_LIMITED, /* allowed, but the bucket had no token */
-    MQVPN_ICMP_INVALID,      /* NULL cb, src_ip or orig */
+    MQVPN_ICMP_INVALID,      /* NULL cb, bucket, src_ip or orig */
 } mqvpn_icmp_result_t;
 
 /*

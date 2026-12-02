@@ -58,8 +58,8 @@ reset_cap(void)
 }
 
 /* ── Independent checksum recomputations ──
- * ref_inet_fold matches icmp.c's ICMP-body folding (the `if (i+1<len)` odd-byte
- * guard at icmp.c:96) and, for the even-length IPv4 header verified here,
+ * ref_inet_fold matches the ICMP-body folding in mqvpn_icmp_send_v4 (its
+ * `if (i+1<len)` odd-byte guard) and, for the even-length IPv4 header verified here,
  * yields the same value as ipv4_checksum(). ref_icmpv6_cksum is a line-for-line
  * mirror of icmpv6_checksum(). A valid checksum folds back to 0 over its bytes. */
 
@@ -269,10 +269,12 @@ test_v4_guards(void)
     v4_pkt(orig, 20);
     const uint8_t src_ip[4] = {1, 1, 1, 1};
 
-    /* NULL callback, source or orig -> INVALID, no output. */
+    /* NULL callback, bucket, source or orig -> INVALID, no output. */
     reset_cap();
     CHECK(mqvpn_icmp_send_v4(NULL, NULL, fresh_bucket(), 0, src_ip, 3, 4, 1400, orig,
                              20) == MQVPN_ICMP_INVALID);
+    CHECK(mqvpn_icmp_send_v4(capture, NULL, NULL, 0, src_ip, 3, 4, 1400, orig, 20) ==
+          MQVPN_ICMP_INVALID);
     CHECK(mqvpn_icmp_send_v4(capture, NULL, fresh_bucket(), 0, NULL, 3, 4, 1400, orig,
                              20) == MQVPN_ICMP_INVALID);
     CHECK(mqvpn_icmp_send_v4(capture, NULL, fresh_bucket(), 0, src_ip, 3, 4, 1400, NULL,
@@ -362,6 +364,8 @@ test_v6_guards(void)
 
     reset_cap();
     CHECK(mqvpn_icmp_send_v6(NULL, NULL, fresh_bucket(), 0, src6, 2, 0, 1400, orig, 40) ==
+          MQVPN_ICMP_INVALID);
+    CHECK(mqvpn_icmp_send_v6(capture, NULL, NULL, 0, src6, 2, 0, 1400, orig, 40) ==
           MQVPN_ICMP_INVALID);
     CHECK(mqvpn_icmp_send_v6(capture, NULL, fresh_bucket(), 0, NULL, 2, 0, 1400, orig,
                              40) == MQVPN_ICMP_INVALID);
