@@ -842,25 +842,50 @@ capture_log(mqvpn_log_level_t level, const char *msg, void *user_ctx)
  * starting a harness; harness_start installs it only while g_fake_local.on
  * is set, so every other test keeps the callback NULL. `old_struct_size`
  * passes a struct_size that ends before the field, as a platform built
- * against an older header would. `asked4` records the last IPv4 address
- * asked about. */
+ * against an older header would. `asked` records what each call was given:
+ * the family, the length and the address bytes that length covers. */
 static struct {
     int on, old_struct_size;
     int answer4, answer6;
     int calls;
-    uint8_t asked4[4];
+    struct {
+        int family;
+        socklen_t len;
+        uint8_t addr[16];
+    } asked[4];
 } g_fake_local;
 
 static int
 fake_egress_dst_is_local(const struct sockaddr *dst, socklen_t dst_len, void *user_ctx)
 {
     (void)user_ctx;
-    g_fake_local.calls++;
-    if (dst->sa_family == AF_INET && dst_len >= sizeof(struct sockaddr_in)) {
-        memcpy(g_fake_local.asked4, &((const struct sockaddr_in *)dst)->sin_addr, 4);
-        return g_fake_local.answer4;
+    if (g_fake_local.calls < 4) {
+        int i = g_fake_local.calls;
+        g_fake_local.asked[i].family = dst->sa_family;
+        g_fake_local.asked[i].len = dst_len;
+        if (dst->sa_family == AF_INET && dst_len >= sizeof(struct sockaddr_in))
+            memcpy(g_fake_local.asked[i].addr,
+                   &((const struct sockaddr_in *)dst)->sin_addr, 4);
+        else if (dst->sa_family == AF_INET6 && dst_len >= sizeof(struct sockaddr_in6))
+            memcpy(g_fake_local.asked[i].addr,
+                   &((const struct sockaddr_in6 *)dst)->sin6_addr, 16);
     }
-    return g_fake_local.answer6;
+    g_fake_local.calls++;
+    return dst->sa_family == AF_INET ? g_fake_local.answer4 : g_fake_local.answer6;
+}
+
+/* Asserts the fake's call `i` was asked about `literal` as a whole sockaddr
+ * of its family. */
+static void
+check_asked(int i, const char *literal)
+{
+    uint8_t want[16] = {0};
+    int v6 = strchr(literal, ':') != NULL;
+    ASSERT_EQ(inet_pton(v6 ? AF_INET6 : AF_INET, literal, want), 1);
+    ASSERT_EQ(g_fake_local.asked[i].family, v6 ? AF_INET6 : AF_INET);
+    ASSERT_EQ(g_fake_local.asked[i].len,
+              (socklen_t)(v6 ? sizeof(struct sockaddr_in6) : sizeof(struct sockaddr_in)));
+    ASSERT_EQ(memcmp(g_fake_local.asked[i].addr, want, v6 ? 16 : 4), 0);
 }
 
 /* Everything up to (and including) the QUIC connect. Returns 0 on success;
@@ -1825,6 +1850,7 @@ TEST(mqvpn_tcp_own_address_denied_gets_403)
     g_log.on = 0;
     ASSERT_STREQ(status, "403");
     ASSERT_EQ(g_fake_local.calls, 1);
+    check_asked(0, "192.0.2.1");
     /* The refusal line names the reason, so an operator can tell it apart. */
     ASSERT_EQ(strstr(g_log.buf,
                      "connect-tcp: flow to 192.0.2.1:80 (user (global)) refused by "
@@ -1848,7 +1874,8 @@ TEST(mqvpn_tcp_own_address_denied_gets_403)
                           status, sizeof(status));
     ASSERT_STREQ(status, "403");
     ASSERT_EQ(g_fake_local.calls, 2);
-    ASSERT_EQ(memcmp(g_fake_local.asked4, (const uint8_t[]){192, 0, 2, 1}, 4), 0);
+    check_asked(0, "64:ff9b::c000:201");
+    check_asked(1, "192.0.2.1");
     /* "Cannot tell" for the IPv4 address inside it refuses as well, and the
      * log says the check failed rather than claiming it is the server's. */
     memset(&g_log, 0, sizeof(g_log));
@@ -4211,6 +4238,34 @@ TEST(acl_target_own_address_inside_translated_v4)
  * s->pool, both fully populated by mqvpn_server_new() alone. Available here
  * because hybrid/tcp_egress.h already pulls in mqvpn_server_internal.h. */
 
+TEST(egress_dst_is_local_null_callback_means_not_local)
+{
+    /* The rule is off without the callback: the passthrough answers "not
+     * local", never "cannot tell" (which would refuse everything EgressAllow
+     * does not cover). With the callback, its answer comes through as is. */
+    for (int with_cb = 0; with_cb < 2; with_cb++) {
+        mqvpn_config_t *cfg = mqvpn_config_new();
+        mqvpn_config_set_listen(cfg, "0.0.0.0", 443);
+        mqvpn_config_set_subnet(cfg, "10.0.0.0/24");
+        mqvpn_config_set_tls_cert(cfg, TEST_CERT_FILE, TEST_KEY_FILE);
+        mqvpn_config_set_log_level(cfg, MQVPN_LOG_ERROR);
+        mqvpn_server_callbacks_t cbs = MQVPN_SERVER_CALLBACKS_INIT;
+        cbs.tun_output = counting_tun_output;
+        cbs.tunnel_config_ready = noop_tunnel_config_ready;
+        if (with_cb) cbs.egress_dst_is_local = fake_egress_dst_is_local;
+        mqvpn_server_t *svr = mqvpn_server_new(cfg, &cbs, NULL);
+        mqvpn_config_free(cfg);
+        ASSERT_EQ(svr != NULL, 1);
+
+        memset(&g_fake_local, 0, sizeof(g_fake_local));
+        g_fake_local.answer4 = -1;
+        const uint8_t addr[16] = {192, 0, 2, 1};
+        ASSERT_EQ(svr_egress_dst_is_local(svr, 4, addr), with_cb ? -1 : 0);
+        ASSERT_EQ(g_fake_local.calls, with_cb);
+        mqvpn_server_destroy(svr);
+    }
+}
+
 TEST(get_egress_policy_v6_tunnel_unset_without_subnet6)
 {
     /* Subnet6 left unconfigured: tunnels[1] must stay family==0 (unset
@@ -4457,6 +4512,7 @@ main(void)
     run_acl_target_other_targets_unchanged();
     run_acl_target_own_address_refused_unless_allowed();
     run_acl_target_own_address_inside_translated_v4();
+    run_egress_dst_is_local_null_callback_means_not_local();
     run_get_egress_policy_v6_tunnel_unset_without_subnet6();
     run_get_egress_policy_v6_tunnel_set_when_subnet6_configured();
     run_parse_path_accepts_valid();
