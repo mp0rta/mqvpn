@@ -1786,9 +1786,18 @@ TEST(mqvpn_tcp_own_address_denied_gets_403)
                      "connect-tcp: flow to 192.0.2.1:80 (user (global)) refused by "
                      "the egress ACL (server's own address)\n") != NULL,
               1);
-    probe_with_fake_local(-1, -1, "/.well-known/mqvpn/tcp/192.0.2.1/80/", NULL, status,
-                          sizeof(status));
+    /* "Cannot tell" refuses too, with its own reason in the log line. */
+    memset(&g_log, 0, sizeof(g_log));
+    g_log.on = 1;
+    probe_with_fake_local(-1, -1, "/.well-known/mqvpn/tcp/192.0.2.1/80/",
+                          harness_cfg_log_info, status, sizeof(status));
+    g_log.on = 0;
     ASSERT_STREQ(status, "403");
+    ASSERT_EQ(strstr(g_log.buf,
+                     "connect-tcp: flow to 192.0.2.1:80 (user (global)) refused by "
+                     "the egress ACL (could not check whether it is the server's "
+                     "own address)\n") != NULL,
+              1);
     /* The NAT64 form of 192.0.2.1: its IPv6 address is not local, the IPv4
      * address inside it is, and both are asked about. */
     probe_with_fake_local(1, 0, "/.well-known/mqvpn/tcp/64:ff9b::c000:201/80/", NULL,
@@ -1796,6 +1805,10 @@ TEST(mqvpn_tcp_own_address_denied_gets_403)
     ASSERT_STREQ(status, "403");
     ASSERT_EQ(g_fake_local.calls, 2);
     ASSERT_EQ(memcmp(g_fake_local.asked4, (const uint8_t[]){192, 0, 2, 1}, 4), 0);
+    /* "Cannot tell" for the IPv4 address inside it refuses as well. */
+    probe_with_fake_local(-1, 0, "/.well-known/mqvpn/tcp/64:ff9b::c000:201/80/", NULL,
+                          status, sizeof(status));
+    ASSERT_STREQ(status, "403");
 }
 
 TEST(mqvpn_tcp_own_address_old_struct_size_ignores_callback)
@@ -1813,8 +1826,8 @@ TEST(mqvpn_tcp_own_address_old_struct_size_ignores_callback)
     g_fake_local.on = 0;
     g_fake_local.old_struct_size = 0;
     ASSERT_EQ(rc, 0);
-    ASSERT_STREQ(status, "403"); /* RFC 1918, refused without asking */
-    ASSERT_EQ(g_fake_local.calls, 0);
+    ASSERT_STREQ(status, "403");      /* the RFC 1918 row refuses it */
+    ASSERT_EQ(g_fake_local.calls, 0); /* the callback past struct_size is never called */
 }
 
 TEST(mqvpn_tcp_own_address_allow_hole_reaches_real_connect)

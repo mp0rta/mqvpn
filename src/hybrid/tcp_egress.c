@@ -343,20 +343,26 @@ svr_tcp_egress_acl_allowed(mqvpn_server_t *server, const char *target_host,
         svr_get_egress_policy(server, &allow, &n_allow, &deny, &n_deny, tunnels);
         /* The platform's answer for each destination the target reaches;
          * "cannot tell" (< 0) counts as local, so it fails closed. */
-        uint8_t is_local[2] = {0, 0};
+        int answer[2] = {0, 0};
         uint8_t v4[16];
-        is_local[0] = svr_egress_dst_is_local(server, family, addr_bytes) != 0;
+        answer[0] = svr_egress_dst_is_local(server, family, addr_bytes);
         if (family == 6 && svr_tcp_egress_embedded_v4(addr_bytes, v4))
-            is_local[1] = svr_egress_dst_is_local(server, 4, v4) != 0;
+            answer[1] = svr_egress_dst_is_local(server, 4, v4);
+        const uint8_t is_local[2] = {answer[0] != 0, answer[1] != 0};
         if (svr_tcp_egress_acl_decide_target(family, addr_bytes, allow, n_allow, deny,
                                              n_deny, tunnels, is_local))
             return 1;
 
-        /* Refused only because the address is the server's own? Say so. */
+        /* Refused only by the own-address rule: say whether the platform
+         * answered "local" or could not tell. */
         static const uint8_t not_local[2] = {0, 0};
+        const uint8_t sure_local[2] = {answer[0] > 0, answer[1] > 0};
         if (svr_tcp_egress_acl_decide_target(family, addr_bytes, allow, n_allow, deny,
                                              n_deny, tunnels, not_local))
-            why = " (server's own address)";
+            why = svr_tcp_egress_acl_decide_target(family, addr_bytes, allow, n_allow,
+                                                   deny, n_deny, tunnels, sure_local)
+                      ? " (could not check whether it is the server's own address)"
+                      : " (server's own address)";
 
         char ip[INET6_ADDRSTRLEN];
         inet_ntop(family == 6 ? AF_INET6 : AF_INET, addr_bytes, ip, sizeof(ip));

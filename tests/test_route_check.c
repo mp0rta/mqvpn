@@ -8,15 +8,18 @@
  * where NDEBUG would silently no-op every assertion in this file. */
 #undef NDEBUG
 #include <assert.h>
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 #include <arpa/inet.h>
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <sys/socket.h>
+#include <linux/rtnetlink.h>
 
 int iface_has_route_to_server(const char *ifname, const struct sockaddr_storage *server);
 int route_dst_is_local(const struct sockaddr_storage *dst);
+int route_local_answer(int r, unsigned char rtm_type, int err);
 
 static struct sockaddr_storage
 v4(const char *ip)
@@ -92,6 +95,17 @@ main(void)
     dst = v6("2001:db8::1");
     r = route_dst_is_local(&dst);
     assert(r == 0 || r == -1);
+
+    /* The answer mapping, independent of this host's routes: a "local"
+     * route is local, any other route is not, the kernel's no-route errors
+     * are "not local" (nothing is delivered here), and anything else
+     * (prohibit, a failed query) is "cannot tell". */
+    assert(route_local_answer(1, RTN_LOCAL, 0) == 1);
+    assert(route_local_answer(1, RTN_UNICAST, 0) == 0);
+    assert(route_local_answer(0, 0, ENETUNREACH) == 0);
+    assert(route_local_answer(0, 0, EHOSTUNREACH) == 0);
+    assert(route_local_answer(0, 0, EACCES) == -1);
+    assert(route_local_answer(-1, 0, 0) == -1);
 
     /* Every address on this host's interfaces that are up is local. */
     struct ifaddrs *ifa_list = NULL;

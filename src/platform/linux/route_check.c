@@ -49,11 +49,15 @@
 
 int iface_has_route_to_server(const char *ifname, const struct sockaddr_storage *server);
 int route_dst_is_local(const struct sockaddr_storage *dst);
+int route_local_answer(int r, unsigned char rtm_type, int err);
 
 /* One RTM_GETROUTE for dst (oif 0: any). The kernel answers inside send(),
  * so the reply is read with MSG_DONTWAIT and never waited for. Returns 1
  * with the route type in *rtm_type, 0 with the kernel's errno in *err, or
- * -1 if the query itself failed (socket, ENOBUFS, no or short reply). */
+ * -1 if the query itself failed (socket, ENOBUFS, no or short reply).
+ * Limit: only RTA_DST (and RTA_OIF) is sent, so policy rules keyed on
+ * protocol, port or mark, an OUTPUT-chain DNAT, or a VRF can route the real
+ * TCP connect() differently from this answer. */
 static int
 getroute(const struct sockaddr_storage *dst, unsigned int oif, unsigned int rtm_flags,
          unsigned char *rtm_type, int *err)
@@ -143,13 +147,21 @@ iface_has_route_to_server(const char *ifname, const struct sockaddr_storage *ser
     return -1;
 }
 
+/* route_dst_is_local's answer for one getroute() result; on its own so the
+ * no-route case is testable on a host that has a default route. */
+int
+route_local_answer(int r, unsigned char rtm_type, int err)
+{
+    if (r == 1) return rtm_type == RTN_LOCAL;
+    if (r == 0 && no_route(err)) return 0; /* not delivered anywhere, so not here */
+    return -1;
+}
+
 int
 route_dst_is_local(const struct sockaddr_storage *dst)
 {
-    unsigned char type;
+    unsigned char type = 0;
     int err = 0;
     int r = getroute(dst, 0, 0, &type, &err);
-    if (r == 1) return type == RTN_LOCAL;
-    if (r == 0 && no_route(err)) return 0; /* not delivered anywhere, so not here */
-    return -1;
+    return route_local_answer(r, type, err);
 }
