@@ -13,7 +13,7 @@
 #                              veth-wan-s ─────────────── veth-wan-e
 #                              172.16.0.1/24              172.16.0.2/24
 #
-# Usage: sudo ./scripts/run_killswitch_test.sh [path-to-mqvpn-binary]
+# Usage: sudo ./scripts/ci_e2e/run_killswitch_test.sh [path-to-mqvpn-binary]
 
 set -e
 
@@ -289,15 +289,9 @@ stop_server
 echo "Server killed. Waiting for client to detect disconnect..."
 sleep 5
 
-# Client should have exited (--no-reconnect)
-# But kill switch rules should still block traffic even if client cleans up routes
-# Note: with --no-reconnect the client exits and cleanup runs.
-# The kill switch rules are removed on clean exit, which is correct behavior.
-# The real protection is during the window between tunnel drop and client exit.
-# We test that the iptables rules were present while tunnel was up (Test 2).
-
-# For a stronger test: if client is still alive (reconnecting), traffic should be blocked.
-# Since we use --no-reconnect, let's verify client exited cleanly.
+# With --no-reconnect the client exits once it notices the server is gone, and
+# a clean exit removes the kill switch rules. If it is still running, traffic
+# must be blocked. The block while a client keeps reconnecting is Test 5.
 if kill -0 "$CLIENT_PID" 2>/dev/null; then
     echo "Client still running — checking kill switch blocks traffic"
     if ip netns exec vpn-client ping -c 1 -W 2 172.16.0.2 >/dev/null 2>&1; then
