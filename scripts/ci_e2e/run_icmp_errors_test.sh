@@ -252,8 +252,11 @@ cap_start() {
     local ns
     CAP_PIDS=""
     for ns in "$NS_C" "$NS_S"; do
-        ip netns exec "$ns" tcpdump -U -n -i mqvpn0 -Q in -w "${WORK_DIR}/${ns}.pcap" \
-            'icmp or icmp6' 2>"${WORK_DIR}/${ns}.tcpdump" &
+        # -Z root: Ubuntu's tcpdump otherwise drops to its own user, which
+        # cannot write into WORK_DIR; the .pcap suffix is what its AppArmor
+        # profile allows it to write
+        ip netns exec "$ns" tcpdump -Z root -U -n -i mqvpn0 -Q in \
+            -w "${WORK_DIR}/${ns}.pcap" 'icmp or icmp6' 2>"${WORK_DIR}/${ns}.tcpdump" &
         CAP_PIDS="$CAP_PIDS $!"
     done
     for ns in "$NS_C" "$NS_S"; do
