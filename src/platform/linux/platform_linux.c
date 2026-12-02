@@ -1033,6 +1033,22 @@ platform_egress_fd_unregister(int fd, void *user_ctx)
     slot->fd_ctx = NULL;
 }
 
+/* mqvpn_server_callbacks_t.egress_dst_is_local: one RTM_GETROUTE
+ * (route_check.c), answered inside the send() call, so the event loop never
+ * waits on it. It runs once per connect-tcp request, which is about to
+ * create a socket and connect() anyway. */
+static int
+platform_egress_dst_is_local(const struct sockaddr *dst, socklen_t dst_len,
+                             void *user_ctx)
+{
+    (void)user_ctx;
+    struct sockaddr_storage ss;
+    if (dst_len > sizeof(ss)) return -1;
+    memset(&ss, 0, sizeof(ss));
+    memcpy(&ss, dst, dst_len);
+    return route_dst_is_local(&ss);
+}
+
 static void
 svr_on_signal(evutil_socket_t sig, short what, void *arg)
 {
@@ -1204,6 +1220,7 @@ linux_platform_run_server(const mqvpn_server_cfg_t *cfg)
     cbs.log = svr_cb_log;
     cbs.egress_fd_register = platform_egress_fd_register;
     cbs.egress_fd_unregister = platform_egress_fd_unregister;
+    cbs.egress_dst_is_local = platform_egress_dst_is_local;
 
     /* Create server */
     sp.server = mqvpn_server_new(lib_cfg, &cbs, &sp);

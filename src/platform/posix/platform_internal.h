@@ -232,6 +232,10 @@ int mqvpn_parse_route_get_output(const char *out, char *gateway, size_t gw_len,
 /* route_check.c (linux) / route_mon.c (darwin) */
 int iface_has_route_to_server(const char *ifname, const struct sockaddr_storage *server);
 
+/* route_check.c (linux): 1 if packets to dst are delivered to this host,
+ * 0 if not, -1 if it cannot tell. The server's egress_dst_is_local. */
+int route_dst_is_local(const struct sockaddr_storage *dst);
+
 /* darwin/routing.c — (re)installs ifname's RTF_IFSCOPE host route to the
  * server via that interface's own default gateway (follow-up #F1: without
  * it, a recovered path whose interface flap flushed the unscoped server

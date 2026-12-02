@@ -54,7 +54,7 @@ Tcp = auto
 
 ## Server-side egress ACL
 
-Relayed TCP leaves the server as a normal outbound `connect()`, so the server enforces a **default-deny egress ACL for private ranges** — RFC1918, loopback, and link-local targets are refused even with nothing configured, and each refusal shows up in the server log as `refused by the egress ACL`. This is a safety default against a compromised or misconfigured client using the VPN server as a pivot into its internal network.
+Relayed TCP leaves the server as a normal outbound `connect()`, so the server enforces a **default-deny egress ACL for private ranges** — RFC1918, loopback, and link-local targets are refused even with nothing configured, and each refusal shows up in the server log as `refused by the egress ACL`. This is a safety default against a compromised or misconfigured client using the VPN server as a pivot into its internal network. The server's own addresses, such as its public address, are refused the same way; allow them with `EgressAllow` if clients should reach services on the server itself.
 
 If relayed TCP legitimately needs to reach a private target, punch an explicit hole:
 
