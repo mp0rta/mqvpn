@@ -196,6 +196,15 @@ static const mqvpn_cidr_entry_t DEFAULT_DENY_V6[] = {
      * defense-in-depth) in exactly that case, and fails closed — see its
      * comment. */
     {6, 96, {[10] = 0xff, [11] = 0xff}},
+    /* Teredo 2001::/32 (RFC 4380 §2.6): an address holds two IPv4
+     * addresses, the Teredo server's in clear and the client's obfuscated
+     * (§4), so there is no one IPv4 destination to judge; Global: False in
+     * RFC 6890 §2.2.3. Refused outright, not decoded. */
+    {6, 32, {0x20, 0x01}},
+    /* NAT64 local-use 64:ff9b:1::/48 (RFC 8215): not globally reachable
+     * (§7), and where the IPv4 address sits depends on the operator's
+     * prefix, which §5 says not to guess. Refused outright, not decoded. */
+    {6, 48, {0x00, 0x64, 0xff, 0x9b, 0x00, 0x01}},
 };
 
 int
@@ -230,6 +239,40 @@ svr_tcp_egress_acl_decide(uint8_t family, const uint8_t addr[16],
         if (mqvpn_cidr_match(&deny[i], family, addr)) return 0;
     }
 
+    return 1;
+}
+
+/* IPv6 prefixes whose addresses carry an IPv4 address at a fixed byte
+ * offset, which a translator or 6to4 tunnel on the server's path delivers
+ * to. A further prefix of this kind is one more row; the IPv4 address must
+ * be 4 contiguous bytes (RFC 6052 §2.2 network-specific prefixes of /40,
+ * /48 and /56 split it around bits 64-71 and would need more than an
+ * offset). v4-mapped ::ffff:0:0/96 is not a translator form: it stays a
+ * DEFAULT_DENY_V6 row backed by IPV6_V6ONLY. */
+static const struct {
+    mqvpn_cidr_entry_t prefix;
+    uint8_t v4_offset;
+} TRANSLATED_V4[] = {
+    {{6, 96, {0x00, 0x64, 0xff, 0x9b}}, 12}, /* NAT64 64:ff9b::/96, RFC 6052 §2.1-2.2 */
+    {{6, 16, {0x20, 0x02}}, 2}, /* 6to4 2002::/16, V4ADDR = bits 16-47, RFC 3056 §2 */
+};
+
+int
+svr_tcp_egress_acl_decide_target(uint8_t family, const uint8_t addr[16],
+                                 const mqvpn_cidr_entry_t *allow, int n_allow,
+                                 const mqvpn_cidr_entry_t *deny, int n_deny,
+                                 const mqvpn_cidr_entry_t tunnels[2])
+{
+    if (!svr_tcp_egress_acl_decide(family, addr, allow, n_allow, deny, n_deny,
+                                   &tunnels[family == 6 ? 1 : 0]))
+        return 0;
+    for (size_t i = 0; i < sizeof(TRANSLATED_V4) / sizeof(TRANSLATED_V4[0]); i++) {
+        if (!mqvpn_cidr_match(&TRANSLATED_V4[i].prefix, family, addr)) continue;
+        uint8_t v4[16] = {0};
+        memcpy(v4, addr + TRANSLATED_V4[i].v4_offset, 4);
+        return svr_tcp_egress_acl_decide(4, v4, allow, n_allow, deny, n_deny,
+                                         &tunnels[0]);
+    }
     return 1;
 }
 
@@ -270,8 +313,8 @@ svr_tcp_egress_acl_allowed(mqvpn_server_t *server, const char *target_host,
     mqvpn_cidr_entry_t tunnels[2]; /* [0]=v4, [1]=v6 (family=0 unless has_v6) */
     svr_get_egress_policy(server, &allow, &n_allow, &deny, &n_deny, tunnels);
 
-    return svr_tcp_egress_acl_decide(family, addr_bytes, allow, n_allow, deny, n_deny,
-                                     &tunnels[family == 6 ? 1 : 0]);
+    return svr_tcp_egress_acl_decide_target(family, addr_bytes, allow, n_allow, deny,
+                                            n_deny, tunnels);
 }
 
 /* svr_log-routed log macros — the only logging path this file has (see

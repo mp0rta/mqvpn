@@ -1457,6 +1457,22 @@ TEST(mqvpn_tcp_v6_tunnel_subnet_denied_gets_403)
     ASSERT_STREQ(status, "403");
 }
 
+TEST(mqvpn_tcp_translated_v4_denied_gets_403)
+{
+    /* Live wiring for the embedded-IPv4 check: NAT64 64:ff9b::7f00:1 and
+     * 6to4 2002:7f00:1:: both lead to 127.0.0.1, so the request path must
+     * deny them like the plain IPv4 literal, before any socket exists. */
+    const char *paths[] = {"/.well-known/mqvpn/tcp/64:ff9b::7f00:1/80/",
+                           "/.well-known/mqvpn/tcp/2002:7f00:1::/80/"};
+    for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
+        char status[16] = {0};
+        int rc = run_dispatch_probe_with_path("mqvpn-tcp", 9, paths[i], NULL, status,
+                                              sizeof(status));
+        ASSERT_EQ(rc, 0);
+        ASSERT_STREQ(status, "403");
+    }
+}
+
 /* Config hook for hybrid_disabled_gets_501 below: overrides harness_start's
  * default (Enabled=1, see its comment) back to false, matching the real
  * documented default (docs/control-api.md: "[Hybrid] Enabled" is a
@@ -3720,6 +3736,135 @@ TEST(acl_v6_ungated_prefix0_would_deny_all_regression)
     ASSERT_EQ(allowed, 0); /* demonstrates the bug this gate prevents */
 }
 
+TEST(acl_v6_blocks_teredo)
+{
+    /* 2001::/32 (RFC 4380 §2.6) holds two IPv4 addresses, the server's in
+     * clear and the client's obfuscated, so it is refused, not decoded. The
+     * /32 is 2001:0000::, so 2001:1:: is just outside it. */
+    uint8_t addr[16];
+    ipv6_addr("2001:0:cb00:7101::1", addr);
+    ASSERT_EQ(svr_tcp_egress_acl_decide(6, addr, NULL, 0, NULL, 0, &NEUTRAL_TUNNEL_V6),
+              0);
+    ipv6_addr("2001:1::1", addr);
+    ASSERT_EQ(svr_tcp_egress_acl_decide(6, addr, NULL, 0, NULL, 0, &NEUTRAL_TUNNEL_V6),
+              1);
+}
+
+TEST(acl_v6_blocks_nat64_local_use)
+{
+    /* 64:ff9b:1::/48 (RFC 8215) is not globally reachable; where the IPv4
+     * address sits depends on the operator's prefix, so it is refused, not
+     * decoded. 64:ff9b:2:: is just outside the /48. */
+    uint8_t addr[16];
+    ipv6_addr("64:ff9b:1::a00:5", addr);
+    ASSERT_EQ(svr_tcp_egress_acl_decide(6, addr, NULL, 0, NULL, 0, &NEUTRAL_TUNNEL_V6),
+              0);
+    ipv6_addr("64:ff9b:2::1", addr);
+    ASSERT_EQ(svr_tcp_egress_acl_decide(6, addr, NULL, 0, NULL, 0, &NEUTRAL_TUNNEL_V6),
+              1);
+}
+
+TEST(acl_v6_allow_reopens_teredo_and_nat64_local_use)
+{
+    /* The way an operator restores the pre-change behavior for these two
+     * ranges: an EgressAllow entry covering them. */
+    mqvpn_cidr_entry_t allow[2] = {{6, 32, {0x20, 0x01}},
+                                   {6, 48, {0x00, 0x64, 0xff, 0x9b, 0x00, 0x01}}};
+    uint8_t addr[16];
+    ipv6_addr("2001:0:cb00:7101::1", addr);
+    ASSERT_EQ(svr_tcp_egress_acl_decide(6, addr, allow, 2, NULL, 0, &NEUTRAL_TUNNEL_V6),
+              1);
+    ipv6_addr("64:ff9b:1::a00:5", addr);
+    ASSERT_EQ(svr_tcp_egress_acl_decide(6, addr, allow, 2, NULL, 0, &NEUTRAL_TUNNEL_V6),
+              1);
+}
+
+/* ── svr_tcp_egress_acl_decide_target — the whole target, embedded IPv4 included ── */
+
+/* Decides `literal` (v4 or v6 text) as the request path does: tunnels[0] is
+ * `tunnel_v4`, tunnels[1] is NEUTRAL_TUNNEL_V6. */
+static int
+decide_target(const char *literal, const mqvpn_cidr_entry_t *allow, int n_allow,
+              const mqvpn_cidr_entry_t *deny, int n_deny,
+              const mqvpn_cidr_entry_t *tunnel_v4)
+{
+    const mqvpn_cidr_entry_t tunnels[2] = {*tunnel_v4, NEUTRAL_TUNNEL_V6};
+    uint8_t addr[16] = {0};
+    uint8_t family = strchr(literal, ':') ? 6 : 4;
+    if (family == 6)
+        ipv6_addr(literal, addr);
+    else
+        ASSERT_EQ(inet_pton(AF_INET, literal, addr), 1);
+    return svr_tcp_egress_acl_decide_target(family, addr, allow, n_allow, deny, n_deny,
+                                            tunnels);
+}
+
+TEST(acl_target_translated_v4_meets_default_deny)
+{
+    /* NAT64 well-known prefix: IPv4 in the last 32 bits (RFC 6052 §2.2).
+     * 6to4: IPv4 in bits 16-47 (RFC 3056 §2); 2002:c0a8:101:: is 192.168.1.1
+     * only when read from byte 2, so a wrong offset lets it through. */
+    ASSERT_EQ(decide_target("64:ff9b::7f00:1", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL), 0);
+    ASSERT_EQ(decide_target("64:ff9b::a00:5", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL), 0);
+    ASSERT_EQ(decide_target("2002:7f00:1::", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL), 0);
+    ASSERT_EQ(decide_target("2002:c0a8:101::1", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL), 0);
+    /* Public IPv4 behind either prefix stays reachable. */
+    ASSERT_EQ(decide_target("64:ff9b::808:808", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL), 1);
+    ASSERT_EQ(decide_target("2002:808:808::1", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL), 1);
+}
+
+TEST(acl_target_translated_v4_meets_deny_and_tunnel)
+{
+    /* EgressDeny and the v4 tunnel subnet use TEST-NET-3, outside every
+     * default-deny row, so only the embedded-address check can deny. The
+     * neighbour .8 pins the offset. */
+    mqvpn_cidr_entry_t deny[1] = {{4, 32, {203, 0, 113, 7}}};
+    ASSERT_EQ(decide_target("64:ff9b::cb00:7107", NULL, 0, deny, 1, &NEUTRAL_TUNNEL), 0);
+    ASSERT_EQ(decide_target("2002:cb00:7107::1", NULL, 0, deny, 1, &NEUTRAL_TUNNEL), 0);
+    ASSERT_EQ(decide_target("64:ff9b::cb00:7108", NULL, 0, deny, 1, &NEUTRAL_TUNNEL), 1);
+
+    mqvpn_cidr_entry_t tunnel_v4 = {4, 24, {203, 0, 113}};
+    ASSERT_EQ(decide_target("64:ff9b::cb00:7105", NULL, 0, NULL, 0, &tunnel_v4), 0);
+    ASSERT_EQ(decide_target("2002:cb00:7105::1", NULL, 0, NULL, 0, &tunnel_v4), 0);
+}
+
+TEST(acl_target_allow_and_deny_follow_each_destination)
+{
+    /* EgressAllow for the IPv4 range opens its translated forms too (the
+     * restore path for the compatibility change)... */
+    mqvpn_cidr_entry_t allow_v4[1] = {{4, 8, {10}}};
+    ASSERT_EQ(decide_target("64:ff9b::a00:5", allow_v4, 1, NULL, 0, &NEUTRAL_TUNNEL), 1);
+    ASSERT_EQ(decide_target("2002:a00:5::1", allow_v4, 1, NULL, 0, &NEUTRAL_TUNNEL), 1);
+    /* ...but an allow that covers only the IPv6 form does not open the IPv4
+     * address behind it, as IPV6_V6ONLY does for v4-mapped. */
+    mqvpn_cidr_entry_t allow_all_v6[1] = {{6, 0, {0}}};
+    ASSERT_EQ(decide_target("64:ff9b::7f00:1", allow_all_v6, 1, NULL, 0, &NEUTRAL_TUNNEL),
+              0);
+    /* A rule on the IPv6 form still applies to it. */
+    mqvpn_cidr_entry_t deny_nat64[1] = {{6, 96, {0x00, 0x64, 0xff, 0x9b}}};
+    ASSERT_EQ(decide_target("64:ff9b::808:808", NULL, 0, deny_nat64, 1, &NEUTRAL_TUNNEL),
+              0);
+}
+
+TEST(acl_target_other_targets_unchanged)
+{
+    /* Outside every translated prefix the target-level decision is exactly
+     * svr_tcp_egress_acl_decide with the family's tunnel. 64:ff9b::1:7f00:1
+     * sits just outside the /96, so it is judged as IPv6 only. */
+    ASSERT_EQ(decide_target("64:ff9b::1:7f00:1", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL), 1);
+    ASSERT_EQ(decide_target("2606:4700::1", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL), 1);
+    ASSERT_EQ(decide_target("8.8.8.8", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL), 1);
+    ASSERT_EQ(decide_target("10.0.0.5", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL), 0);
+    ASSERT_EQ(decide_target("198.51.100.5", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL), 0);
+    ASSERT_EQ(decide_target("2001:db8::5", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL), 0);
+    /* v4-mapped: denied by default, and an allow covering it still lets it
+     * through to IPV6_V6ONLY, as before. */
+    mqvpn_cidr_entry_t allow_mapped[1] = {{6, 96, {[10] = 0xff, [11] = 0xff}}};
+    ASSERT_EQ(decide_target("::ffff:127.0.0.1", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL), 0);
+    ASSERT_EQ(
+        decide_target("::ffff:127.0.0.1", allow_mapped, 1, NULL, 0, &NEUTRAL_TUNNEL), 1);
+}
+
 /* ── svr_get_egress_policy — has_v6 gate (Task 6.2) ──
  *
  * Direct unit tests of the real function (not just a stand-in shape passed
@@ -3905,6 +4050,7 @@ main(void)
     run_mqvpn_tcp_acl_denied_gets_403();
     run_mqvpn_tcp_v6_loopback_denied_gets_403();
     run_mqvpn_tcp_v6_tunnel_subnet_denied_gets_403();
+    run_mqvpn_tcp_translated_v4_denied_gets_403();
     run_hybrid_disabled_gets_501();
     run_mqvpn_tcp_acl_allow_hole_reaches_real_connect();
     run_mqvpn_tcp_connect_timeout_gets_504();
@@ -3958,6 +4104,13 @@ main(void)
     run_acl_v6_allow_beats_deny();
     run_acl_v6_tunnel_unset_allows_public_gua();
     run_acl_v6_ungated_prefix0_would_deny_all_regression();
+    run_acl_v6_blocks_teredo();
+    run_acl_v6_blocks_nat64_local_use();
+    run_acl_v6_allow_reopens_teredo_and_nat64_local_use();
+    run_acl_target_translated_v4_meets_default_deny();
+    run_acl_target_translated_v4_meets_deny_and_tunnel();
+    run_acl_target_allow_and_deny_follow_each_destination();
+    run_acl_target_other_targets_unchanged();
     run_get_egress_policy_v6_tunnel_unset_without_subnet6();
     run_get_egress_policy_v6_tunnel_set_when_subnet6_configured();
     run_parse_path_accepts_valid();

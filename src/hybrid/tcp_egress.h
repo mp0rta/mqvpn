@@ -159,9 +159,9 @@ int svr_tcp_egress_parse_path(const char *path, size_t path_len, char *out_host,
  * guaranteed non-match), not a NULL pointer. Returns 1 = allowed, 0 =
  * denied. Family-aware: family == 4 walks DEFAULT_DENY_V4, family == 6
  * walks DEFAULT_DENY_V6 (loopback/link-local/ULA/multicast/unspecified/
- * v4-mapped) — the array AND its element count are selected together from
- * the same branch (see the comment at the selection site), so a v6 call
- * never partially reuses the v4 table.
+ * v4-mapped/Teredo/NAT64 local-use) — the array AND its element count are
+ * selected together from the same branch (see the comment at the selection
+ * site), so a v6 call never partially reuses the v4 table.
  *
  * Evaluation order (do not reorder without updating the docstring AND the
  * self-review note in the task that introduced this):
@@ -169,7 +169,7 @@ int svr_tcp_egress_parse_path(const char *path, size_t path_len, char *out_host,
  *   2. egress_allow    -> punches holes through the default-deny below
  *   3. built-in default-deny ranges, family-selected (loopback/RFC1918/
  *      link-local/CGNAT/multicast/broadcast for v4; loopback/link-local/
- *      ULA/multicast/unspecified/v4-mapped for v6)
+ *      ULA/multicast/unspecified/v4-mapped/Teredo/NAT64 local-use for v6)
  *   4. egress_deny     -> extra blocks past the built-in set
  *   5. default allow — this is a general-purpose egress proxy, not a
  *      walled garden; only enumerated private/special ranges are blocked
@@ -178,5 +178,21 @@ int svr_tcp_egress_acl_decide(uint8_t family, const uint8_t addr[16],
                               const mqvpn_cidr_entry_t *allow, int n_allow,
                               const mqvpn_cidr_entry_t *deny, int n_deny,
                               const mqvpn_cidr_entry_t *tunnel);
+
+/* The decision the request path makes, also pure. A target is every
+ * destination it reaches: the address itself and, for an IPv6 address in a
+ * prefix that carries an IPv4 address (TRANSLATED_V4 in tcp_egress.c: NAT64
+ * 64:ff9b::/96, 6to4 2002::/16), that IPv4 address too, since a translator
+ * or 6to4 tunnel on the server's path delivers there. Each destination goes
+ * through svr_tcp_egress_acl_decide with its own family's tunnel subnet and
+ * the target is allowed only if all are, so the IPv4 address meets exactly
+ * the rules it meets when written directly (RFC 6052 §5.3): EgressAllow
+ * ::/0 does not open 64:ff9b::7f00:1, EgressAllow 10.0.0.0/8 opens
+ * 64:ff9b::a00:5. `tunnels` is [0] = v4, [1] = v6, as svr_get_egress_policy
+ * fills it. Returns 1 = allowed, 0 = denied. */
+int svr_tcp_egress_acl_decide_target(uint8_t family, const uint8_t addr[16],
+                                     const mqvpn_cidr_entry_t *allow, int n_allow,
+                                     const mqvpn_cidr_entry_t *deny, int n_deny,
+                                     const mqvpn_cidr_entry_t tunnels[2]);
 
 #endif /* MQVPN_HYBRID_TCP_EGRESS_H */
