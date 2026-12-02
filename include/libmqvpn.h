@@ -641,6 +641,21 @@ typedef struct {
     void (*egress_fd_register)(int fd, int want_read, int want_write, void *fd_ctx,
                                void *user_ctx);
     void (*egress_fd_unregister)(int fd, void *user_ctx);
+
+    /* The server's own addresses, for the connect-tcp egress ACL — appended
+     * under ABI 3 (additive struct_size growth; OPTIONAL). Called once per
+     * connect-tcp request for each destination it reaches: the target, and
+     * the IPv4 address inside a NAT64 64:ff9b::/96 or 6to4 2002::/16 target.
+     * dst is an AF_INET or AF_INET6 sockaddr with port 0. Return 1 if
+     * packets to dst would be delivered to this host, 0 if not, < 0 if that
+     * cannot be told. A local destination is refused like the built-in
+     * private ranges unless EgressAllow covers it, and < 0 counts as local
+     * (fail closed). NULL disables the check: a platform that leaves it NULL
+     * lets clients reach services on the server host through its own
+     * addresses. Runs on the tick thread, so it must answer without waiting;
+     * the Linux platform asks the kernel with one RTM_GETROUTE. */
+    int (*egress_dst_is_local)(const struct sockaddr *dst, socklen_t dst_len,
+                               void *user_ctx);
 } mqvpn_server_callbacks_t;
 
 #define MQVPN_SERVER_CALLBACKS_INIT                      \
