@@ -514,7 +514,7 @@ mqvpn_reorder_config_finalize(mqvpn_reorder_config_t *cfg)
 typedef struct {
     uint64_t delivered_count;
     uint64_t too_late_drop_count;
-    uint64_t too_far_ahead_drop_count;
+    uint64_t too_far_ahead_drop_count; /* always 0: the window slides instead */
     uint64_t duplicate_drop_count;
     uint64_t per_flow_limit_drop_count;
     uint64_t pool_drop_count;

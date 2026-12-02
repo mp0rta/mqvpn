@@ -276,10 +276,9 @@ delivered=$(echo "$reorder_stats"      | jq '.reorder.delivered_count // 0'   2>
 ack_demote=$(echo "$reorder_stats"     | jq '.reorder.ack_demote_count // 0'  2>/dev/null || echo 0)
 too_late=$(echo "$reorder_stats"       | jq '.reorder.too_late_drop_count // 0' 2>/dev/null || echo 0)
 lat_max_ms=$(echo "$reorder_stats"     | jq '.reorder.added_latency_max_ms // 0' 2>/dev/null || echo 0)
-too_far_ahead=$(echo "$reorder_stats" | jq '.reorder.too_far_ahead_drop_count // 0' 2>/dev/null || echo 0)
 gap_overflow=$(echo "$reorder_stats"  | jq '.reorder.gap_overflow_count // 0'      2>/dev/null || echo 0)
 
-echo "INFO: reorder stats — gap_filled=$gap_filled gap_timeout=$gap_timeout delivered=$delivered ack_demote=$ack_demote too_late=$too_late too_far_ahead=$too_far_ahead gap_overflow=$gap_overflow added_latency_max_ms=$lat_max_ms"
+echo "INFO: reorder stats — gap_filled=$gap_filled gap_timeout=$gap_timeout delivered=$delivered ack_demote=$ack_demote too_late=$too_late gap_overflow=$gap_overflow added_latency_max_ms=$lat_max_ms"
 # ack_demote not asserted: the iperf3 -u workload is one-directional (client->
 # server data, all large packets), so there is no small-packet ACK/return
 # direction for the classifier to demote. ACK-direction demotion needs a
@@ -342,15 +341,15 @@ if [ "$WORKLOAD_KIND" = "iperf3" ]; then
         echo "      raw=$reorder_stats"
         fail=1
     fi
-    # A held gap pins `expected`: arrivals beyond the cap window are dropped as
-    # too_far_ahead and arrivals beyond the per-flow byte limit force an
-    # overflow flush. At 20M (~1.7k pps) neither bound is reachable; record
-    # both and fail on far-ahead drops.
-    if [ "${too_far_ahead:-0}" -eq 0 ]; then
-        echo "PASS: no far-ahead drops (too_far_ahead=0 gap_overflow=$gap_overflow)"
+    # A held gap pins `expected`: an arrival beyond the cap window slides the
+    # window past the gap, and an arrival beyond the per-flow byte limit forces
+    # an overflow flush. Both end the wait early and count in gap_overflow. At
+    # 20M (~1.7k pps) neither bound is reachable.
+    if [ "${gap_overflow:-0}" -eq 0 ]; then
+        echo "PASS: no wait ended early by a buffer bound (gap_overflow=0)"
     else
-        echo "FAIL: too_far_ahead=$too_far_ahead at 20M — a hold exceeded the cap window" \
-             "(gap_overflow=$gap_overflow)"
+        echo "FAIL: gap_overflow=$gap_overflow at 20M — a hold exceeded the cap window" \
+             "or the byte limit"
         echo "      raw=$reorder_stats"
         fail=1
     fi
