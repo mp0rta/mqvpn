@@ -2360,6 +2360,12 @@ mqvpn_server_new(const mqvpn_config_t *cfg, const mqvpn_server_callbacks_t *cbs,
         LOG_E(s, "failed to init address pool: %s", cfg->subnet);
         goto cleanup;
     }
+    /* Judged by the base: an aligned pool (prefix 16..30) lies in one /8. */
+    if (!mqvpn_icmp_v4_host((uint8_t)(ntohl(s->pool.base.s_addr) >> 24)))
+        LOG_W(s,
+              "subnet %s is in a reserved range that cannot receive ICMP errors: "
+              "path MTU discovery and traceroute will not work for its clients",
+              cfg->subnet);
     if (cfg->subnet6[0] != '\0') {
         if (mqvpn_addr_pool_init6(&s->pool, cfg->subnet6) < 0) {
             LOG_E(s, "failed to init IPv6 pool: %s", cfg->subnet6);

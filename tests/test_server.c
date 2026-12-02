@@ -99,6 +99,7 @@ static int g_tunnel_config_ready_called = 0;
 static mqvpn_tunnel_info_t g_last_tunnel_info;
 static int g_log_called = 0;
 static int g_mtu_warning_called = 0;
+static int g_icmp_subnet_warning_called = 0;
 
 static void
 mock_tun_output(const uint8_t *pkt, size_t len, void *user_ctx)
@@ -124,6 +125,8 @@ mock_log(mqvpn_log_level_t level, const char *msg, void *user_ctx)
     (void)user_ctx;
     if (level == MQVPN_LOG_WARN && strstr(msg, "exceeds available inner MTU"))
         g_mtu_warning_called++;
+    if (level == MQVPN_LOG_WARN && strstr(msg, "cannot receive ICMP errors"))
+        g_icmp_subnet_warning_called++;
     g_log_called++;
 }
 
@@ -135,6 +138,7 @@ reset_mocks(void)
     memset(&g_last_tunnel_info, 0, sizeof(g_last_tunnel_info));
     g_log_called = 0;
     g_mtu_warning_called = 0;
+    g_icmp_subnet_warning_called = 0;
 }
 
 /* Helper: create a valid server config */
@@ -447,6 +451,33 @@ TEST(server_path_mtu_warning)
         ASSERT_EQ(mqvpn_server_start(s), MQVPN_OK);
         ASSERT_EQ(g_mtu_warning_called, mtus[i] > 1418);
         ASSERT_EQ(g_last_tunnel_info.mtu, mtus[i] ? mtus[i] : 1418);
+        mqvpn_server_destroy(s);
+    }
+}
+
+/* A pool its clients cannot be sent ICMP errors in starts, with a warning. */
+TEST(server_reserved_subnet_warning)
+{
+    static const struct {
+        const char *subnet;
+        int warn;
+    } cases[] = {
+        {"10.0.0.0/24", 0},  {"223.255.0.0/24", 0}, {"0.0.1.0/24", 1},
+        {"127.0.0.0/24", 1}, {"224.1.0.0/24", 1},   {"240.0.0.0/24", 1},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        reset_mocks();
+        mqvpn_config_t *cfg = make_server_config();
+        ASSERT_EQ(mqvpn_config_set_subnet(cfg, cases[i].subnet), MQVPN_OK);
+        ASSERT_EQ(mqvpn_config_set_log_level(cfg, MQVPN_LOG_WARN), MQVPN_OK);
+        mqvpn_server_callbacks_t cbs = MQVPN_SERVER_CALLBACKS_INIT;
+        cbs.tun_output = mock_tun_output;
+        cbs.tunnel_config_ready = mock_tunnel_config_ready;
+        cbs.log = mock_log;
+        mqvpn_server_t *s = mqvpn_server_new(cfg, &cbs, NULL);
+        ASSERT_NOT_NULL(s);
+        mqvpn_config_free(cfg);
+        ASSERT_EQ(g_icmp_subnet_warning_called, cases[i].warn);
         mqvpn_server_destroy(s);
     }
 }
@@ -3715,6 +3746,7 @@ main(void)
     run_server_lifecycle_with_tun_mtu();
     run_server_lifecycle_with_path_mtu();
     run_server_path_mtu_warning();
+    run_server_reserved_subnet_warning();
     run_server_lifecycle_path_mtu_v6_minimum();
     run_server_lifecycle_with_v6();
     run_server_double_start();
