@@ -7,7 +7,7 @@
  * end to end against fake `iptables`/`ip6tables` on PATH (see
  * tests/fake_cmd.h). Linux port of test_killswitch_rules_darwin.c.
  *
- * The two OUTPUT rules are pinned to the FULL logged line including the
+ * The OUTPUT jump is pinned to the FULL logged line including the
  * PID-qualified comment tag, and the chain name carries the same pid: the
  * test runs setup_killswitch() in-process, so getpid() here equals the pid
  * production uses.
@@ -62,7 +62,7 @@ static char g_chain[32];
 #define NEEDLE_MAX 192
 
 /* Builds "<prefix>|-m|comment|--comment|<tag>" — the full logged tail of the
- * two OUTPUT rules. */
+ * OUTPUT jump. */
 static void
 tagged(char *buf, const char *prefix)
 {
@@ -113,7 +113,7 @@ on_chain(char *buf, const char *ipt, const char *op, const char *rest)
     snprintf(buf, NEEDLE_MAX, "%s|%s|%s%s", ipt, op, g_chain, rest);
 }
 
-/* Builds the tagged OUTPUT jump ("-I" or "-D") to the chain. */
+/* Builds the tagged OUTPUT jump ("-I", "-C" or "-D") to the chain. */
 static void
 output_jump(char *buf, const char *ipt, const char *op)
 {
@@ -122,14 +122,17 @@ output_jump(char *buf, const char *ipt, const char *op)
     tagged(buf, prefix);
 }
 
-/* One family's install: chain, its ACCEPTs, then the jump, the DROP last. */
+/* One family's install: leftovers out, then the chain with its ACCEPTs and
+ * the DROP as its last rule, and only then the jump from OUTPUT. */
 static void
 assert_family_installed(const char *log, const char *ipt, const char *server_rule,
                         const char *tag)
 {
-    char n[5][NEEDLE_MAX], drop[NEEDLE_MAX / 2];
-    const char *seq[5];
+    char n[8][NEEDLE_MAX];
+    const char *seq[8];
     int k = 0;
+    output_jump(n[k], ipt, "-D");
+    seq[k] = n[k], k++;
     on_chain(n[k], ipt, "-N", "");
     seq[k] = n[k], k++;
     on_chain(n[k], ipt, "-A", "|-o|lo|-j|ACCEPT");
@@ -138,26 +141,29 @@ assert_family_installed(const char *log, const char *ipt, const char *server_rul
         on_chain(n[k], ipt, "-A", server_rule);
         seq[k] = n[k], k++;
     }
-    output_jump(n[k], ipt, "-I");
+    if (strcmp(ipt, "ip6tables") == 0) { /* neighbour discovery must pass */
+        on_chain(n[k], ipt, "-A", "|-p|ipv6-icmp|--icmpv6-type|135|-j|ACCEPT");
+        seq[k] = n[k], k++;
+        on_chain(n[k], ipt, "-A", "|-p|ipv6-icmp|--icmpv6-type|136|-j|ACCEPT");
+        seq[k] = n[k], k++;
+    }
+    on_chain(n[k], ipt, "-A", "|-j|DROP");
     seq[k] = n[k], k++;
-    snprintf(drop, sizeof(drop), "%s|-A|OUTPUT|-j|DROP", ipt);
-    tagged(n[k], drop);
+    output_jump(n[k], ipt, "-I");
     seq[k] = n[k], k++;
     assert_log_order(log, seq, k, tag);
 }
 
-/* One family's removal: both OUTPUT rules, then the chain. */
+/* One family's removal: the OUTPUT jump, then the chain. */
 static void
 assert_family_removed(const char *log, const char *ipt, const char *tag)
 {
-    char n[4][NEEDLE_MAX], drop[NEEDLE_MAX / 2];
-    snprintf(drop, sizeof(drop), "%s|-D|OUTPUT|-j|DROP", ipt);
-    tagged(n[0], drop);
-    output_jump(n[1], ipt, "-D");
-    on_chain(n[2], ipt, "-F", "");
-    on_chain(n[3], ipt, "-X", "");
-    const char *seq[] = {n[0], n[1], n[2], n[3]};
-    assert_log_order(log, seq, 4, tag);
+    char n[3][NEEDLE_MAX];
+    output_jump(n[0], ipt, "-D");
+    on_chain(n[1], ipt, "-F", "");
+    on_chain(n[2], ipt, "-X", "");
+    const char *seq[] = {n[0], n[1], n[2]};
+    assert_log_order(log, seq, 3, tag);
 }
 
 #define V4_SERVER_RULE "|-p|udp|-d|203.0.113.9/32|--dport|51820|-j|ACCEPT"
@@ -187,6 +193,12 @@ test_v4_server(fake_cmd_env_t *e)
     char v6srv[NEEDLE_MAX];
     on_chain(v6srv, "ip6tables", "-A", "|-p|udp");
     ASSERT_TRUE(strstr(log, v6srv) == NULL, "v4 server ACCEPT is in iptables only");
+    ASSERT_TRUE(strstr(log, "iptables|-A|OUTPUT") == NULL &&
+                    strstr(log, "ip6tables|-A|OUTPUT") == NULL,
+                "nothing is appended to OUTPUT");
+    char v4icmp[NEEDLE_MAX];
+    on_chain(v4icmp, "iptables", "-A", "|-p|ipv6-icmp");
+    ASSERT_TRUE(strstr(log, v4icmp) == NULL, "ICMPv6 rules are in ip6tables only");
     ASSERT_TRUE(strstr(log, "|-o|mqvpn0|") == NULL, "no TUN rule before the TUN exists");
 
     fake_cmd_reset(e);
@@ -236,7 +248,23 @@ test_tun_rule_follows_tun(fake_cmd_env_t *e)
     fake_cmd_read_log(e, log, sizeof(log));
     const char *allow[] = {a4, a6};
     assert_log_order(log, allow, 2, "TUN up: one ACCEPT per family");
-    ASSERT_TRUE(strstr(log, "OUTPUT") == NULL, "TUN up leaves OUTPUT alone");
+    ASSERT_TRUE(strstr(log, "|-N|") == NULL && strstr(log, "|-D|") == NULL,
+                "TUN up with the rules in place installs nothing else");
+
+    /* Rules flushed from outside (a firewall reload): the next tunnel-up
+     * finds the jump gone and puts the family back before the TUN rule. */
+    killswitch_disallow_tun(&p);
+    fake_cmd_reset(e);
+    fake_cmd_set_fail_substr("|-C|");
+    ASSERT_EQ_INT(killswitch_allow_tun(&p), 0, "allow after a flush rc");
+    fake_cmd_clear_fail();
+    fake_cmd_read_log(e, log, sizeof(log));
+    assert_family_installed(log, "iptables", V4_SERVER_RULE, "flushed: iptables back");
+    assert_family_installed(log, "ip6tables", NULL, "flushed: ip6tables back");
+    char j6[NEEDLE_MAX];
+    output_jump(j6, "ip6tables", "-I");
+    const char *back[] = {j6, a4, a6};
+    assert_log_order(log, back, 3, "flushed: block back before the TUN rule");
 
     /* The tunnel drops (RECONNECTING): only the TUN rule goes. */
     fake_cmd_reset(e);
@@ -264,7 +292,7 @@ test_tun_rule_follows_tun(fake_cmd_env_t *e)
     const char *renamed[] = {d4, d6, n4};
     assert_log_order(log, renamed, 3, "renamed TUN: old rule out, new rule in");
 
-    fake_cmd_set_fail_substr("|-I|");
+    fake_cmd_set_fail_substr("|-o|mqvpn1|");
     ASSERT_EQ_INT(killswitch_allow_tun(&p), -1, "allow failure rc");
     ASSERT_EQ_INT(p.killswitch_active, 1, "a failed TUN rule keeps the block");
     fake_cmd_clear_fail();
@@ -281,7 +309,7 @@ test_setup_failure_undoes(fake_cmd_env_t *e)
     platform_ctx_t p;
 
     fake_cmd_reset(e);
-    fake_cmd_set_fail_substr("iptables|-A|OUTPUT|-j|DROP");
+    fake_cmd_set_fail_substr("iptables|-I|OUTPUT");
     init_ctx_v4(&p);
     ASSERT_EQ_INT(setup_killswitch(&p), -1, "iptables failure rc");
     ASSERT_EQ_INT(p.killswitch_active, 0, "iptables failure ends inactive");

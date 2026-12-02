@@ -141,11 +141,13 @@ echo "OK: client -> server underlay (IPv6)"
 ip netns exec vpn-server ping -c 1 -W 1 172.16.0.2 >/dev/null
 echo "OK: server -> external WAN"
 
-# start_server <auth key>: sets SERVER_PID.
+# start_server <auth key>: sets SERVER_PID. SERVER_ADDR picks the underlay
+# address the server listens on and the client connects to.
+SERVER_ADDR="192.168.100.2"
 start_server() {
     ip netns exec vpn-server "$MQVPN" \
         --mode server \
-        --listen 192.168.100.2:4433 \
+        --listen "${SERVER_ADDR}:4433" \
         --subnet "$SUBNET" \
         --cert "${WORK_DIR}/server.crt" \
         --key "${WORK_DIR}/server.key" \
@@ -174,7 +176,7 @@ echo "Server running (PID $SERVER_PID)"
 start_ks_client() {
     ip netns exec vpn-client ${2:-} "$MQVPN" \
         --mode client \
-        --server 192.168.100.2:4433 \
+        --server "${SERVER_ADDR}:4433" \
         --auth-key "$PSK" \
         --insecure \
         --kill-switch \
@@ -183,8 +185,11 @@ start_ks_client() {
     CLIENT_PID=$!
 }
 
+# Every kill switch rule and chain, in both address families.
 ks_rules() {
-    ip netns exec vpn-client iptables -S OUTPUT 2>/dev/null | grep "mqvpn-ks:" || true
+    { ip netns exec vpn-client iptables-save 2>/dev/null
+      ip netns exec vpn-client ip6tables-save 2>/dev/null; } |
+        awk '/mqvpn-ks:|MQVPN-KS-/' || true
 }
 
 # A client that is stopped must take its kill switch down, whatever stops
@@ -324,7 +329,7 @@ fi
 
 echo ""
 echo "=== Test 4: Kill switch rules cleaned up after exit ==="
-REMAINING=$(ip netns exec vpn-client iptables -L OUTPUT -v -n 2>/dev/null | grep "mqvpn-ks:" || true)
+REMAINING=$(ks_rules)
 if [ -n "$REMAINING" ]; then
     echo "=== Test 4 (Rules cleaned up): FAIL — rules still present ==="
     echo "$REMAINING"
@@ -366,6 +371,12 @@ wait_tunnel() {
 
 echo ""
 echo "=== Test 5: Blocked while the tunnel is down (connecting, reconnecting) ==="
+# A host firewall that accepts outgoing connections further down OUTPUT (ufw
+# does) must not let traffic past the kill switch.
+for ipt in iptables ip6tables; do
+    ip netns exec vpn-client "$ipt" -A OUTPUT -m conntrack \
+        --ctstate NEW,ESTABLISHED,RELATED -j ACCEPT
+done
 # The server is still down from Test 3.
 KS_CLIENT_RECONNECT=" " start_ks_client "${WORK_DIR}/client_down.log"
 sleep 3
@@ -381,10 +392,10 @@ stop_server
 start_server "not-the-clients-key"
 for _ in 1 2 3 4 5 6 7 8 9 10; do
     ip netns exec vpn-client ping -c 1 -W 1 172.16.0.2 >/dev/null 2>&1 || true
-    grep -q "RECONNECTING" "${WORK_DIR}/client_down.log" && break
+    grep -q "ESTABLISHED → RECONNECTING" "${WORK_DIR}/client_down.log" && break
     sleep 1
 done
-if ! grep -q "RECONNECTING" "${WORK_DIR}/client_down.log"; then
+if ! grep -q "ESTABLISHED → RECONNECTING" "${WORK_DIR}/client_down.log"; then
     echo "=== Test 5: FAIL — client never started reconnecting ==="
     cat "${WORK_DIR}/client_down.log"
     exit 1
@@ -401,3 +412,30 @@ expect_clean_stop "SIGTERM after a reconnection" "${WORK_DIR}/client_down.log" \
     'kill "$CLIENT_PID"'
 echo ""
 echo "=== Test 5 (Blocked while the tunnel is down): PASS ==="
+
+echo ""
+echo "=== Test 6: IPv6 server, neighbour discovery passes the kill switch ==="
+# The client has to find the server's link-layer address with the block
+# already in place, and keep that neighbour entry alive afterwards.
+stop_server
+SERVER_ADDR="[fd00:77::2]"
+start_server "$PSK"
+ip netns exec vpn-client ip -6 neigh flush all
+start_ks_client "${WORK_DIR}/client_down.log"
+wait_tunnel "IPv6 server"
+sleep 20
+if ! ip netns exec vpn-client ping -c 1 -W 2 172.16.0.2 >/dev/null 2>&1; then
+    echo "=== Test 6: FAIL — tunnel to the IPv6 server did not stay up ==="
+    ip netns exec vpn-client ip -6 neigh
+    cat "${WORK_DIR}/client_down.log"
+    exit 1
+fi
+expect_clear_blocked "with an IPv6 server"
+expect_clean_stop "SIGTERM with an IPv6 server" "${WORK_DIR}/client_down.log" \
+    'kill "$CLIENT_PID"'
+for ipt in iptables ip6tables; do
+    ip netns exec vpn-client "$ipt" -D OUTPUT -m conntrack \
+        --ctstate NEW,ESTABLISHED,RELATED -j ACCEPT
+done
+echo ""
+echo "=== Test 6 (IPv6 server): PASS ==="
