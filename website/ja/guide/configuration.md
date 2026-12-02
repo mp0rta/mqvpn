@@ -395,7 +395,7 @@ reorder は**デフォルトで無効**であり、有効な範囲の中での�
 JSON では `"hybrid"` オブジェクトに snake_case キーで指定します（`enabled`, `tcp`, `tcp_max_flows`, `tcp_idle_timeout_sec`, `tcp_connect_timeout_sec`, `tcp_max_global_flows`, `egress_allow`, `egress_deny`）。
 
 > egress ACL は `EgressAllow`/`EgressDeny` を何も設定しなくても RFC1918・
-> ループバック・リンクローカル宛（NAT64 や 6to4 のアドレスで書かれた場合も含む）と、
+> ループバック・リンクローカル宛（NAT64 の `64:ff9b::/96` や 6to4 の `2002::/16` のアドレスで書かれた場合も含む。それ以外の NAT64 プレフィックスは認識しない）と、
 > サーバのホスト自身に設定されているアドレス宛をデフォルト拒否します。侵害された
 > クライアントがサーバを内部ネットワークへの踏み台に使うことへの安全側デフォルトです。
 > 詳しくは[ハイブリッドモード → サーバ側 egress ACL](./hybrid-mode#サーバ側-egress-acl)を参照してください。

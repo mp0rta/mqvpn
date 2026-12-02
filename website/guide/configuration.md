@@ -413,7 +413,8 @@ counting — TIME_WAIT, LAST_ACK and CLOSING outlive the flow itself.
 In JSON, the section is a `"hybrid"` object with snake_case keys (`enabled`, `tcp`, `tcp_max_flows`, `tcp_idle_timeout_sec`, `tcp_connect_timeout_sec`, `tcp_max_global_flows`, `egress_allow`, `egress_deny`).
 
 > The egress ACL default-denies RFC1918, loopback, and link-local targets
-> (also when written as NAT64 or 6to4 addresses) and the addresses configured
+> (also when written as NAT64 `64:ff9b::/96` or 6to4 `2002::/16` addresses;
+> other NAT64 prefixes are not recognised) and the addresses configured
 > on the server host itself, even with no `EgressAllow`/`EgressDeny`
 > configured — a safety default against a compromised client using the server
 > as an internal-network pivot. Details are in
