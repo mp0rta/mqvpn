@@ -268,7 +268,7 @@ A flow-aware reorder buffer for inner UDP traffic. It targets a single inner con
 |-----|-------------|---------|
 | `Enabled` | Master switch (`true` / `false`) | `false` |
 | `MaxWaitMs` | How long to hold a gap before skipping the missing datagram (ms) | `30` |
-| `CapPackets` | Max buffered datagrams per flow (power of two) | `1024` |
+| `CapPackets` | Max buffered datagrams per flow (power of two). It must cover the flow's packets per second multiplied by how long a missing datagram is waited for (up to twice `MaxWaitMs`): 10,000 packets per second with `MaxWaitMs = 60` needs more than 1,200. When it is too small, the receiver gives up waiting early and late datagrams are lost; `window_slide_count` in `get_reorder_stats` counts those events | `1024` |
 | `MaxBytesPerFlow` | Max buffered bytes per flow | `1572864` |
 | `ClassifyWindow` | Datagrams observed to classify a flow's direction (`0` disables ACK-direction demotion) | `64` |
 | `AckDemoteMaxLarge` | Large-packet count at or below which a flow is judged ACK-direction | `3` |

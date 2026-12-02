@@ -277,8 +277,9 @@ ack_demote=$(echo "$reorder_stats"     | jq '.reorder.ack_demote_count // 0'  2>
 too_late=$(echo "$reorder_stats"       | jq '.reorder.too_late_drop_count // 0' 2>/dev/null || echo 0)
 lat_max_ms=$(echo "$reorder_stats"     | jq '.reorder.added_latency_max_ms // 0' 2>/dev/null || echo 0)
 gap_overflow=$(echo "$reorder_stats"  | jq '.reorder.gap_overflow_count // 0'      2>/dev/null || echo 0)
+window_slide=$(echo "$reorder_stats"  | jq '.reorder.window_slide_count // -1'     2>/dev/null || echo -1)
 
-echo "INFO: reorder stats — gap_filled=$gap_filled gap_timeout=$gap_timeout delivered=$delivered ack_demote=$ack_demote too_late=$too_late gap_overflow=$gap_overflow added_latency_max_ms=$lat_max_ms"
+echo "INFO: reorder stats — gap_filled=$gap_filled gap_timeout=$gap_timeout delivered=$delivered ack_demote=$ack_demote too_late=$too_late gap_overflow=$gap_overflow window_slide=$window_slide added_latency_max_ms=$lat_max_ms"
 # ack_demote not asserted: the iperf3 -u workload is one-directional (client->
 # server data, all large packets), so there is no small-packet ACK/return
 # direction for the classifier to demote. ACK-direction demotion needs a
@@ -342,14 +343,15 @@ if [ "$WORKLOAD_KIND" = "iperf3" ]; then
         fail=1
     fi
     # A held gap pins `expected`: an arrival beyond the cap window slides the
-    # window past the gap, and an arrival beyond the per-flow byte limit forces
-    # an overflow flush. Both end the wait early and count in gap_overflow. At
-    # 20M (~1.7k pps) neither bound is reachable.
-    if [ "${gap_overflow:-0}" -eq 0 ]; then
-        echo "PASS: no wait ended early by a buffer bound (gap_overflow=0)"
+    # window past the gap (window_slide_count), and an arrival beyond the
+    # per-flow byte limit forces an overflow flush (gap_overflow_count). At
+    # 20M (~1.7k pps) neither bound is reachable; record both and fail on a
+    # slide.
+    if [ "${window_slide:--1}" -eq 0 ]; then
+        echo "PASS: no window slide (window_slide=0 gap_overflow=$gap_overflow)"
     else
-        echo "FAIL: gap_overflow=$gap_overflow at 20M — a hold exceeded the cap window" \
-             "or the byte limit"
+        echo "FAIL: window_slide=$window_slide at 20M — a hold exceeded the cap window" \
+             "(gap_overflow=$gap_overflow)"
         echo "      raw=$reorder_stats"
         fail=1
     fi

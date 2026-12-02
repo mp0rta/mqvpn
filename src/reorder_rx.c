@@ -344,6 +344,7 @@ mqvpn_reorder_stats_accumulate(mqvpn_reorder_stats_t *dst,
         dst->residence_bucket[i] += src->residence_bucket[i];
     if (src->residence_max_us > dst->residence_max_us)
         dst->residence_max_us = src->residence_max_us;
+    dst->window_slide_count += src->window_slide_count;
 }
 
 /* ─────────────────────────── flow table (§14.1) ───────────────────────────
@@ -691,7 +692,9 @@ overflow_flush(mqvpn_reorder_rx_t *rx, mqvpn_reorder_flow_t *f, uint64_t now_us)
  * for any longer. Dropping the arrival instead left the window where it was,
  * and only a timeout or a flush of BUFFERED packets moves it: a flow that lost
  * cap or more packets in a row with nothing buffered then dropped everything
- * it received for as long as it kept sending.
+ * it received until idle eviction reset it (ingress_idle_timeout_sec, 30 s by
+ * default), and so did a flow whose packet rate times the time a gap is held
+ * reached cap.
  *
  * Move the window just far enough that the arrival is its last slot (the
  * caller passes origin = seq - cap + 1), so packets still in flight behind it
@@ -705,6 +708,7 @@ static void
 slide_window_to(mqvpn_reorder_rx_t *rx, mqvpn_reorder_flow_t *f, uint64_t origin,
                 uint64_t now_us)
 {
+    uint64_t delivered = f->stats.delivered_count;
     uint64_t end = origin;
     if (end - f->expected > f->buffer.size) {
         end = f->expected + f->buffer.size;
@@ -720,7 +724,13 @@ slide_window_to(mqvpn_reorder_rx_t *rx, mqvpn_reorder_flow_t *f, uint64_t origin
     }
     f->expected = origin;
     drain_contiguous(rx, f, now_us);
-    f->last_progress_us = now_us;
+    f->stats.window_slide_count++;
+    /* Progress is a delivery, not the move itself: if the arrival is then
+     * refused (a byte limit below one packet), the flow must still idle out
+     * and cold-start instead of sliding forever. */
+    if (f->stats.delivered_count != delivered) {
+        f->last_progress_us = now_us;
+    }
     period_end_if_done(f, &f->stats.gap_overflow_count);
     period_start_if_needed(rx, f, now_us);
 }

@@ -100,8 +100,8 @@ test_ring_empty_when_slots_null(void)
 static void
 test_ring_offbyone(void)
 {
-    /* §13.4 / §24.9: with cap=C, seq==expected+C rejected (>=cap),
-     * seq==expected+C-1 accepted. The far-ahead test is a pure cap check that
+    /* §13.4 / §24.9: with cap=C, seq==expected+C is beyond the window (>=cap),
+     * seq==expected+C-1 inside it. The far-ahead test is a pure cap check that
      * must work even before slots are allocated (§24.9 line 1131). */
     uint32_t C = 16;
     struct ring r;
@@ -429,6 +429,7 @@ test_rx_far_ahead_slides_window(void)
     ASSERT_EQ_INT((int)f->expected, 25, "window origin = seq - cap + 1");
     ASSERT_TRUE(ring_contains(&f->buffer, 40), "far-ahead arrival buffered");
     ASSERT_EQ_INT(f->stats.too_far_ahead_drop_count, 0, "nothing dropped as far-ahead");
+    ASSERT_EQ_INT(f->stats.window_slide_count, 1, "the slide is counted");
     ASSERT_EQ_INT(f->stats.gap_overflow_count, 1, "the slide ended the period");
     ASSERT_TRUE(f->gap_timer_active, "a new period waits for the arrival's gap");
     ASSERT_TRUE(invariant_holds(rx), "invariant after a slide");
@@ -488,7 +489,7 @@ test_rx_burst_loss_does_not_stall(void)
 {
     /* A whole window (or more) lost in a row with nothing buffered: no timeout
      * or flush can move the window, so every later arrival used to be dropped
-     * for as long as the flow kept sending. */
+     * until idle eviction reset the flow (30 s by default). */
     recorder_t rec = {0};
     mqvpn_reorder_config_t c = rx_cfg();
     c.cap_packets_per_flow = 16;
@@ -506,8 +507,66 @@ test_rx_burst_loss_does_not_stall(void)
     mqvpn_reorder_rx_tick(rx, now + (uint64_t)c.max_wait_ms * 2000);
     mqvpn_reorder_flow_t *f = only_flow(rx);
     ASSERT_EQ_INT((int)f->stats.delivered_count, 1010, "every arrival delivered");
+    ASSERT_TRUE(f->stats.window_slide_count > 0, "the burst shows as window slides");
     ASSERT_EQ_INT((int)f->expected, 1060, "window caught up with the sender");
     ASSERT_TRUE(invariant_holds(rx), "invariant after the burst");
+    mqvpn_reorder_rx_free(rx);
+}
+
+static void
+test_rx_slide_takes_the_mark_before_the_arrival(void)
+{
+    /* As after an overflow flush, the next period's mark is taken before the
+     * arrival is inserted: the gap the arrival opens waits its own period.
+     * cap 4, expected 1, buffered {2, 4}, then 6 slides the window to [3,7). */
+    recorder_t rec = {0};
+    mqvpn_reorder_config_t c = rx_cfg();
+    c.cap_packets_per_flow = 4;
+    mqvpn_reorder_rx_t *rx = mqvpn_reorder_rx_new(&c, 0x1, mock_deliver, &rec);
+    uint64_t w = (uint64_t)c.max_wait_ms * 1000;
+
+    feed(rx, 0, 1, 1);
+    feed(rx, 2, 2, 2);
+    feed(rx, 4, 3, 3);
+    feed(rx, 6, 4, 1000); /* slide: seq 2 out, new period armed at t=1000 */
+    ASSERT_EQ_INT(rec.n, 2, "slide delivers seq 2");
+
+    mqvpn_reorder_rx_tick(rx, 1000 + w + 500);
+    ASSERT_EQ_INT(rec.n, 3, "first wait releases seq 4 only");
+    ASSERT_EQ_INT(rec.tags[2], 3, "it is seq 4");
+    mqvpn_reorder_rx_tick(rx, 1000 + 2 * w + 1000);
+    ASSERT_EQ_INT(rec.n, 4, "the arrival's own gap waits one more period");
+    ASSERT_TRUE(invariant_holds(rx), "invariant after both periods");
+    mqvpn_reorder_rx_free(rx);
+}
+
+static void
+test_rx_slide_without_delivery_is_not_progress(void)
+{
+    /* A byte limit below one packet: nothing can be buffered, so after a
+     * burst loss every arrival slides the window and is then refused. That
+     * must not count as progress, or the flow never idles out and never
+     * cold-starts again. */
+    recorder_t rec = {0};
+    mqvpn_reorder_config_t c = rx_cfg();
+    c.cap_packets_per_flow = 16;
+    c.max_buffer_bytes_per_flow = 64; /* a test packet is 136 bytes */
+    c.ingress_idle_timeout_sec = 1;
+    mqvpn_reorder_rx_t *rx = mqvpn_reorder_rx_new(&c, 0x1, mock_deliver, &rec);
+
+    uint64_t now = 1000;
+    for (uint64_t seq = 0; seq < 10; seq++) {
+        feed(rx, seq, (uint16_t)seq, now += 1000);
+    }
+    /* seqs 10..99 lost; 3 s of traffic at one packet per ms, ticked. */
+    for (uint64_t seq = 100; seq < 3100; seq++) {
+        feed(rx, seq, (uint16_t)seq, now += 1000);
+        mqvpn_reorder_rx_tick(rx, now);
+    }
+    mqvpn_reorder_stats_t st;
+    mqvpn_reorder_rx_get_stats(rx, &st);
+    ASSERT_TRUE(st.delivered_count > 1000,
+                "flow idles out and delivers again despite the slides");
     mqvpn_reorder_rx_free(rx);
 }
 
@@ -2361,6 +2420,8 @@ main(void)
     test_rx_far_ahead_slides_window();
     test_rx_far_ahead_slide_drains_to_arrival();
     test_rx_burst_loss_does_not_stall();
+    test_rx_slide_takes_the_mark_before_the_arrival();
+    test_rx_slide_without_delivery_is_not_progress();
     test_rx_duplicate_drop();
     test_rx_invariant_timer_iff_nonempty();
     test_rx_lazy_cap_check_before_slots();

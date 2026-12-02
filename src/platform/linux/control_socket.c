@@ -35,6 +35,7 @@
  *    "gap_reset_count":N,"ack_demote_count":N,"too_late_drop_count":N,
  *    "too_far_ahead_drop_count":N,"duplicate_drop_count":N,"pool_drop_count":N,
  *    "per_flow_limit_drop_count":N,"reset_discard_count":N,"delivered_count":N,
+ *    "window_slide_count":N,
  *    "added_latency_p99_ms":F,"added_latency_max_ms":F,
  *    "added_latency_buffered_p99_ms":F}}
  */
@@ -527,6 +528,7 @@ ctrl_cmd_get_reorder_stats(yyjson_val *req, char *resp, size_t resp_len,
                                   rs.per_flow_limit_drop_count);
     ok &= yyjson_mut_obj_add_uint(doc, r, "reset_discard_count", rs.reset_discard_count);
     ok &= yyjson_mut_obj_add_uint(doc, r, "delivered_count", rs.delivered_count);
+    ok &= yyjson_mut_obj_add_uint(doc, r, "window_slide_count", rs.window_slide_count);
     ok &= ctrl_add_ms(doc, r, "added_latency_p99_ms",
                       mqvpn_reorder_latency_percentile(&rs, 0.99));
     ok &=

@@ -753,6 +753,8 @@ test_get_reorder_stats(void)
     call("{\"cmd\":\"get_reorder_stats\"}");
     CHECK_HAS("\"reorder\":{");
     CHECK_HAS("\"delivered_count\":55");
+    CHECK_HAS("\"too_far_ahead_drop_count\":0"); /* kept for old readers */
+    CHECK_HAS("\"window_slide_count\":");
     CHECK_HAS("\"added_latency_p99_ms\":");
 }
 
