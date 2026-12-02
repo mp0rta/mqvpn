@@ -5080,7 +5080,7 @@ mqvpn_client_set_server_addr(mqvpn_client_t *c, const struct sockaddr *addr,
      * that comes through this call keeps it current. */
     const uint8_t *bytes = NULL;
     uint8_t family = 0;
-    if (addrlen >= sizeof(struct sockaddr_in) && addr->sa_family == AF_INET) {
+    if (addr->sa_family == AF_INET) {
         family = 4;
         bytes = (const uint8_t *)&((const struct sockaddr_in *)addr)->sin_addr;
     } else if (addrlen >= sizeof(struct sockaddr_in6) && addr->sa_family == AF_INET6) {
