@@ -370,12 +370,12 @@ Terminates inner TCP locally and relays it over an HTTP/3 request stream so a si
 | Key | Description | Applies to | Default |
 |-----|-------------|------------|---------|
 | `Enabled` | Master switch | client + server | `false` |
-| `Tcp` | Per-flow TCP lane policy: `stream` (always), `raw` (never — byte-identical to hybrid disabled), or `auto` (TCP lane once ≥2 paths are active at SYN time; latched for the flow's lifetime) | client | `auto` |
+| `Tcp` | Per-flow TCP lane policy: `stream` (every TCP flow except those to the tunnel subnet, to the server address the client connected to, and a few IPv6 forms listed under [known limitations](./hybrid-mode#known-limitations)), `raw` (never — byte-identical to hybrid disabled), or `auto` (TCP lane once ≥2 paths are active at SYN time; latched for the flow's lifetime) | client | `auto` |
 | `TcpMaxFlows` | Concurrent TCP-lane flow cap. **The client and the server enforce it on different machinery and fail differently** — see **Notes on `TcpMaxFlows`** right below this table | client + server | `256` |
 | `TcpIdleTimeoutSec` | Idle-eviction timeout for TCP-lane flows; `0` disables idle eviction | client + server | `300` |
 | `TcpConnectTimeoutSec` | Timeout for the server's egress `connect()`; on expiry the client gets HTTP `504` | server | `10` |
 | `TcpMaxGlobalFlows` | Whole-server cap on concurrent egress TCP flows across all sessions | server | `4096` |
-| `EgressAllow` | CIDR allowed through the default-deny egress ACL for private ranges (repeatable, up to 32) | server | — |
+| `EgressAllow` | CIDR allowed through the default-deny egress ACL (private ranges and the server host's own addresses) (repeatable, up to 32) | server | — |
 | `EgressDeny` | Additional CIDR to block, evaluated after `EgressAllow` (repeatable, up to 32) | server | — |
 
 #### Notes on `TcpMaxFlows`
@@ -412,9 +412,13 @@ counting — TIME_WAIT, LAST_ACK and CLOSING outlive the flow itself.
 
 In JSON, the section is a `"hybrid"` object with snake_case keys (`enabled`, `tcp`, `tcp_max_flows`, `tcp_idle_timeout_sec`, `tcp_connect_timeout_sec`, `tcp_max_global_flows`, `egress_allow`, `egress_deny`).
 
-> The egress ACL default-denies RFC1918, loopback, and link-local targets even
-> with no `EgressAllow`/`EgressDeny` configured — a safety default against a
-> compromised client using the server as an internal-network pivot.
+> The egress ACL default-denies RFC1918, loopback, and link-local targets
+> (also when written as NAT64 `64:ff9b::/96` or 6to4 `2002::/16` addresses;
+> other NAT64 prefixes are not recognised) and the addresses configured
+> on the server host itself, even with no `EgressAllow`/`EgressDeny`
+> configured — a safety default against a compromised client using the server
+> as an internal-network pivot. Details are in
+> [Hybrid Mode → Server-side egress ACL](./hybrid-mode#server-side-egress-acl).
 
 ### `[Advanced]`
 

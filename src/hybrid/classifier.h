@@ -167,6 +167,65 @@ mqvpn_tunnel_subnet_learn_v6(const uint8_t ip6[16], int assigned_prefix,
     mqvpn_cidr_premask(out->net, plen);
 }
 
+/* The IPv4 address inside a NAT64 or 6to4 IPv6 address, in v4 ([0..3],
+ * rest zero: the mqvpn_cidr_entry_t layout). Returns 0 for any other IPv6
+ * address. Only these two standard forms are recognised; a NAT64 on an
+ * operator-chosen prefix is invisible here. Shared by the server's egress
+ * ACL (which judges the IPv4 address too) and the client's dialed-address
+ * learning.
+ *  - NAT64 well-known prefix 64:ff9b::/96 (RFC 6052 §2.1): a translator
+ *    opens the connection to the IPv4 address in the last 32 bits (§2.2).
+ *  - 6to4 2002::/16 (RFC 3056 §2): a 6to4 (sit) interface sends the
+ *    packets, IPv6 in IPv4 (protocol 41), to the 6to4 router at V4ADDR,
+ *    bits 16-47. RFC 3056 §9 makes encapsulators discard a private,
+ *    loopback, broadcast or multicast V4ADDR, and Linux sit does not.
+ * v4-mapped ::ffff:0:0/96 is not one of them. */
+static inline int
+mqvpn_embedded_v4(const uint8_t addr[16], uint8_t v4[16])
+{
+    static const uint8_t nat64_wkp[12] = {0x00, 0x64, 0xff, 0x9b};
+    const uint8_t *src;
+    if (memcmp(addr, nat64_wkp, sizeof(nat64_wkp)) == 0)
+        src = addr + 12;
+    else if (addr[0] == 0x20 && addr[1] == 0x02)
+        src = addr + 2;
+    else
+        return 0;
+    memset(v4, 0, 16);
+    memcpy(v4, src, 4);
+    return 1;
+}
+
+/* Learn the server address the client dialed (`addr` in network order, 4 or
+ * 16 bytes by `family`) into out[2], the shape of client_server_addr: a /32
+ * or /128 in its family's entry. A re-learn replaces both entries, so a
+ * re-resolve to the other family leaves nothing stale. A v4-mapped IPv6
+ * address is learned as the IPv4 host it names, since packets to it leave
+ * the TUN as IPv4. A NAT64 or 6to4 address (a DNS64 answer on an IPv6-only
+ * network) also fills the IPv4 entry with the address inside it, the
+ * address apps in the tunnel reach the server by; for 6to4 that is the
+ * 6to4 router, usually the server itself, and an extra RAW exemption only
+ * costs the lane, never reachability. Any other family clears both. */
+static inline void
+mqvpn_dialed_server_learn(uint8_t family, const uint8_t *addr, mqvpn_cidr_entry_t out[2])
+{
+    static const uint8_t v4mapped[12] = {[10] = 0xff, [11] = 0xff};
+    memset(out, 0, 2 * sizeof(out[0]));
+    if (family == 6 && memcmp(addr, v4mapped, sizeof(v4mapped)) == 0) {
+        family = 4;
+        addr += sizeof(v4mapped);
+    }
+    if (family != 4 && family != 6) return;
+    mqvpn_cidr_entry_t *e = &out[family == 6 ? 1 : 0];
+    e->family = family;
+    e->prefix_len = family == 6 ? 128 : 32;
+    memcpy(e->net, addr, family == 6 ? 16 : 4);
+    if (family == 6 && mqvpn_embedded_v4(addr, out[0].net)) {
+        out[0].family = 4;
+        out[0].prefix_len = 32;
+    }
+}
+
 /* Parse "a.b.c.d/n" (n = 0..32) or "x:x::.../n" (n = 0..128) into *out,
  * network-byte-order, net pre-masked so a caller-supplied host part (e.g.
  * "10.1.2.3/8") is quietly normalized the way route tables normally are.
@@ -284,6 +343,20 @@ typedef struct {
      * both entries). Ignored by the server, mirroring how the egress ACL
      * fields above are ignored by the client. */
     mqvpn_cidr_entry_t client_tunnel_subnet[2];
+
+    /* Client-only, runtime-learned, not a config key: the server address
+     * this client dialed, a /32 or /128 in its family's entry (index 0 v4,
+     * 1 v6; the other entry has family 0). mqvpn_client_set_server_addr
+     * fills it (mqvpn_dialed_server_learn) from the same sockaddr the QUIC
+     * connection dials, so a platform that re-resolves and calls it again
+     * moves it. classify() keeps TCP to it on the RAW lane, for the reason
+     * the tunnel subnet stays RAW: the server refuses its own addresses on
+     * the TCP lane, while on the RAW lane the packet reaches the server's
+     * TUN with this client's tunnel source and the server host's firewall
+     * decides, exactly as with hybrid off. Only the dialed address: the
+     * server's other addresses are unknown here and stay refused unless the
+     * server's EgressAllow covers them. */
+    mqvpn_cidr_entry_t client_server_addr[2];
 } mqvpn_hybrid_config_t;
 
 /* Default for tcp_max_global_flows above — also the fallback budget when
@@ -377,8 +450,9 @@ mqvpn_hybrid_config_sanitize(mqvpn_hybrid_config_t *cfg, const char **names,
  * is TCP (an ext-header-then-TCP packet is pre-accept-undeliverable in
  * lwIP) && (IPv6 only) the address class is lwIP-deliverable — not
  * v4-mapped, not multicast src/dst, not an unspecified source — && dst
- * outside the matching-family client_tunnel_subnet entry (see the field's
- * docstring above); UDP → DGRAM; ICMP/other/parse-fail → RAW. */
+ * outside the matching-family client_tunnel_subnet entry && dst not the
+ * matching-family client_server_addr entry, the dialed server (see the
+ * fields' docstrings above); UDP → DGRAM; ICMP/other/parse-fail → RAW. */
 mqvpn_hybrid_lane_t mqvpn_hybrid_classify(const uint8_t *pkt, size_t len,
                                           const mqvpn_hybrid_config_t *pol,
                                           mqvpn_flow_key_t *out_key);

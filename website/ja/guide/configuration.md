@@ -357,12 +357,12 @@ reorder は**デフォルトで無効**であり、有効な範囲の中での�
 | キー | 説明 | 対象 | デフォルト |
 |------|------|------|-----------|
 | `Enabled` | マスタースイッチ | client + server | `false` |
-| `Tcp` | フロー単位の TCP レーンポリシー: `stream`（常に使用）、`raw`（不使用 — hybrid 無効時とバイト同一）、`auto`（SYN 時点でアクティブパスが 2 本以上なら TCP レーン。判定はフローの生存期間中固定） | client | `auto` |
+| `Tcp` | フロー単位の TCP レーンポリシー: `stream`（トンネルのサブネット宛、接続先のサーバアドレス宛、[既知の制限](./hybrid-mode#既知の制限)に挙げた一部の IPv6 形式を除くすべての TCP フロー）、`raw`（不使用 — hybrid 無効時とバイト同一）、`auto`（SYN 時点でアクティブパスが 2 本以上なら TCP レーン。判定はフローの生存期間中固定） | client | `auto` |
 | `TcpMaxFlows` | 同時 TCP レーンフロー数の上限。**client と server で実装も失敗時の挙動も異なる** — 詳細はこの表の直下の **`TcpMaxFlows`の注意点** を参照 | client + server | `256` |
 | `TcpIdleTimeoutSec` | TCP レーンフローのアイドル破棄タイムアウト。`0` で無効化 | client + server | `300` |
 | `TcpConnectTimeoutSec` | サーバの egress `connect()` タイムアウト。超過時クライアントは HTTP `504` を受け取ります | server | `10` |
 | `TcpMaxGlobalFlows` | 全セッション合計の egress TCP フロー数のサーバ全体上限 | server | `4096` |
-| `EgressAllow` | プライベートレンジ向けデフォルト拒否 egress ACL を通す CIDR（繰り返し可、最大 32） | server | — |
+| `EgressAllow` | デフォルト拒否 egress ACL（プライベートレンジとサーバのホスト自身のアドレス）を通す CIDR（繰り返し可、最大 32） | server | — |
 | `EgressDeny` | 追加で拒否する CIDR。`EgressAllow` の後に評価されます（繰り返し可、最大 32） | server | — |
 
 #### `TcpMaxFlows`の注意点
@@ -395,8 +395,10 @@ reorder は**デフォルトで無効**であり、有効な範囲の中での�
 JSON では `"hybrid"` オブジェクトに snake_case キーで指定します（`enabled`, `tcp`, `tcp_max_flows`, `tcp_idle_timeout_sec`, `tcp_connect_timeout_sec`, `tcp_max_global_flows`, `egress_allow`, `egress_deny`）。
 
 > egress ACL は `EgressAllow`/`EgressDeny` を何も設定しなくても RFC1918・
-> ループバック・リンクローカル宛をデフォルト拒否します。侵害されたクライアントが
-> サーバを内部ネットワークへの踏み台に使うことへの安全側デフォルトです。
+> ループバック・リンクローカル宛（NAT64 の `64:ff9b::/96` や 6to4 の `2002::/16` のアドレスで書かれた場合も含む。それ以外の NAT64 プレフィックスは認識しない）と、
+> サーバのホスト自身に設定されているアドレス宛をデフォルト拒否します。侵害された
+> クライアントがサーバを内部ネットワークへの踏み台に使うことへの安全側デフォルトです。
+> 詳しくは[ハイブリッドモード → サーバ側 egress ACL](./hybrid-mode#サーバ側-egress-acl)を参照してください。
 
 ### `[Advanced]`
 

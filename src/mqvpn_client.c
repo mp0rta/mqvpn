@@ -5071,10 +5071,28 @@ mqvpn_client_set_server_addr(mqvpn_client_t *c, const struct sockaddr *addr,
      * clamping) also avoids memcpy over-reading the caller's real sockaddr
      * object, which is typically far smaller than the bogus length; every
      * legitimate sockaddr fits in sockaddr_storage, so an oversized length
-     * is always a caller bug. Mirrors mqvpn_server_set_transport. */
-    if (addrlen > sizeof(c->server_addr)) return MQVPN_ERR_INVALID_ARG;
+     * is always a caller bug. Mirrors mqvpn_server_set_transport. A length
+     * too short for any IP sockaddr is refused too, before sa_family or any
+     * state is touched: the server address is always IPv4 or IPv6. */
+    if (addrlen > sizeof(c->server_addr) || addrlen < sizeof(struct sockaddr_in))
+        return MQVPN_ERR_INVALID_ARG;
     memcpy(&c->server_addr, addr, addrlen);
     c->server_addrlen = addrlen;
+
+    /* The classifier keeps TCP to the dialed address on the RAW lane
+     * (client_server_addr in classifier.h); learned here, from the address
+     * the QUIC connection dials, so every platform and every re-resolve
+     * that comes through this call keeps it current. */
+    const uint8_t *bytes = NULL;
+    uint8_t family = 0;
+    if (addr->sa_family == AF_INET) {
+        family = 4;
+        bytes = (const uint8_t *)&((const struct sockaddr_in *)addr)->sin_addr;
+    } else if (addrlen >= sizeof(struct sockaddr_in6) && addr->sa_family == AF_INET6) {
+        family = 6;
+        bytes = (const uint8_t *)&((const struct sockaddr_in6 *)addr)->sin6_addr;
+    }
+    mqvpn_dialed_server_learn(family, bytes, c->config.hybrid.client_server_addr);
     return MQVPN_OK;
 }
 
@@ -5161,6 +5179,13 @@ mqvpn_client_test_decide_lane(mqvpn_client_t *c, const uint8_t *pkt, size_t len,
     *redundant = 0;
     return (int)tun_decide_lane(c, c->conn, pkt, len, pkt[0] >> 4, do_stamp, &peek,
                                 redundant);
+}
+
+MQVPN_INTERNAL
+const mqvpn_hybrid_config_t *
+mqvpn_client_test_hybrid_policy(const mqvpn_client_t *c)
+{
+    return &c->config.hybrid;
 }
 
 MQVPN_INTERNAL

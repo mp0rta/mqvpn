@@ -185,7 +185,7 @@ int svr_tcp_egress_acl_decide(uint8_t family, const uint8_t addr[16],
  * use this, not svr_tcp_egress_acl_decide (one address) directly. A target
  * is every destination it reaches: the address itself and, for a NAT64
  * 64:ff9b::/96 or 6to4 2002::/16 address, the IPv4 address inside it too
- * (svr_tcp_egress_embedded_v4 in tcp_egress.c). A NAT64 translator connects
+ * (mqvpn_embedded_v4 in classifier.h). A NAT64 translator connects
  * to that IPv4 address; a 6to4 interface sends its packets to a router
  * there, which RFC 3056 §9 forbids for private and loopback addresses but
  * Linux sit does not check. Each destination goes through
@@ -195,10 +195,17 @@ int svr_tcp_egress_acl_decide(uint8_t family, const uint8_t addr[16],
  * does not open 64:ff9b::7f00:1, EgressAllow 10.0.5.0/24 opens
  * 64:ff9b::a00:505, and EgressDeny 64:ff9b::/96 still refuses it.
  * `tunnels` is [0] = v4, [1] = v6, as svr_get_egress_policy fills it.
- * Returns 1 = allowed, 0 = denied. */
+ *
+ * is_local[0] says the address is one of the server's own, is_local[1] that
+ * the IPv4 address inside it is (read only for a NAT64/6to4 target); the
+ * request path fills them from the platform's egress_dst_is_local. A local
+ * destination is one more built-in deny: refused unless egress_allow covers
+ * it, and the tunnel subnet stays refused before that. Returns 1 = allowed,
+ * 0 = denied. */
 int svr_tcp_egress_acl_decide_target(uint8_t family, const uint8_t addr[16],
                                      const mqvpn_cidr_entry_t *allow, int n_allow,
                                      const mqvpn_cidr_entry_t *deny, int n_deny,
-                                     const mqvpn_cidr_entry_t tunnels[2]);
+                                     const mqvpn_cidr_entry_t tunnels[2],
+                                     const uint8_t is_local[2]);
 
 #endif /* MQVPN_HYBRID_TCP_EGRESS_H */

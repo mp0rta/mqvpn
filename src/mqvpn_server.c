@@ -1753,6 +1753,27 @@ svr_egress_fd_unregister(mqvpn_server_t *s, int fd)
     if (s->cbs.egress_fd_unregister) s->cbs.egress_fd_unregister(fd, s->user_ctx);
 }
 
+int
+svr_egress_dst_is_local(mqvpn_server_t *s, uint8_t family, const uint8_t addr[16])
+{
+    if (!s->cbs.egress_dst_is_local) return 0;
+    struct sockaddr_storage dst;
+    memset(&dst, 0, sizeof(dst));
+    socklen_t len;
+    if (family == 6) {
+        struct sockaddr_in6 *d6 = (struct sockaddr_in6 *)&dst;
+        d6->sin6_family = AF_INET6;
+        memcpy(&d6->sin6_addr, addr, 16);
+        len = sizeof(*d6);
+    } else {
+        struct sockaddr_in *d4 = (struct sockaddr_in *)&dst;
+        d4->sin_family = AF_INET;
+        memcpy(&d4->sin_addr, addr, 4);
+        len = sizeof(*d4);
+    }
+    return s->cbs.egress_dst_is_local((struct sockaddr *)&dst, len, s->user_ctx);
+}
+
 uint64_t
 svr_now_us(void)
 {

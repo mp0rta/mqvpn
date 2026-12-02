@@ -175,6 +175,11 @@ int svr_egress_fd_register_is_set(mqvpn_server_t *s);
  * platform never installed the callback. */
 void svr_egress_fd_unregister(mqvpn_server_t *s, int fd);
 
+/* egress_dst_is_local passthrough for one destination (`addr` in the
+ * mqvpn_cidr_entry_t layout, v4 in [0..3]): the platform's answer (1 local,
+ * 0 not, < 0 cannot tell), or 0 if the platform never installed it. */
+int svr_egress_dst_is_local(mqvpn_server_t *s, uint8_t family, const uint8_t addr[16]);
+
 /* Microseconds on the server's clock — the SAME source mqvpn_server.c uses
  * everywhere else (the library's clock, mqvpn_clock.c: not the wall clock;
  * see now_us() in mqvpn_server.c). Exposed so tcp_egress.c's connect-deadline

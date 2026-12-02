@@ -14,7 +14,7 @@ Classification is per packet on the client, with the lane decision latched per T
 TUN packet
   │
   ▼
-classifier (per packet: protocol + Tcp mode + tunnel-subnet carve-out)
+classifier (per packet: protocol + Tcp mode + carve-outs for the tunnel subnet and the server address)
   │
   ├─ TCP, Tcp=stream (or Tcp=auto with ≥2 active paths)
   │     └─▶ tcp lane (client-side lwIP) ─▶ HTTP/3 request stream ─▶ server egress connect()
@@ -56,6 +56,8 @@ Tcp = auto
 
 Relayed TCP leaves the server as a normal outbound `connect()`, so the server enforces a **default-deny egress ACL for private ranges** — RFC1918, loopback, and link-local targets are refused even with nothing configured, and each refusal shows up in the server log as `refused by the egress ACL` (at `LogLevel` `info`, the default, or `debug`). This is a safety default against a compromised or misconfigured client using the VPN server as a pivot into its internal network.
 
+Addresses configured on the server host itself are refused the same way; the log line then ends in `(server's own address)`, or in `(could not check whether it is the server's own address)` when the server could not tell. A public address the host has only through NAT (common in clouds, and for a server in a container with its own network) is not covered. A client of version 0.22.0 or later still reaches the server address it connected to, because it sends TCP to that address outside the TCP lane; an older client is refused there too. A client that connected over one address family (IPv4 or IPv6) reaches the server's address of the other family only if the server's `EgressAllow` covers it: add, for example, `EgressAllow = 203.0.113.5/32` (`/128` for an IPv6 address). To let clients reach the host's other addresses through the lane, allow them with `EgressAllow`. Such an entry, like any `EgressAllow` range that contains one of the host's addresses (for example the server's LAN `/24`), opens every port on that address, and `EgressDeny` cannot take it back out, because `EgressAllow` is checked first; to keep the address closed, split the range so that it leaves the address out.
+
 If relayed TCP legitimately needs to reach a private target, punch an explicit hole:
 
 ```ini
@@ -91,5 +93,6 @@ numbers are in
 ## Known limitations
 
 - **TCP to private targets needs an explicit `EgressAllow`.** The client cannot see the server's ACL, so lwIP answers the inner SYN locally before the server's egress `connect()` is attempted; an ACL denial surfaces to the app as a later RST rather than an immediate connection refusal.
-- **Client-address pools wider than `/24` can deny intra-VPN TCP between clients.** The client only exempts its own `/24` from the TCP lane; with a wider pool, add an `EgressAllow` covering the pool (the server logs a startup warning for this case).
+- **Client-address pools wider than `/24` can deny intra-VPN TCP between clients.** The client exempts only its own `/24` (and the server address it connected to) from the TCP lane; with a wider pool, add an `EgressAllow` covering the pool (the server logs a startup warning for this case).
 - A handful of IPv6 forms lwIP cannot deliver (v4-mapped, multicast, unspecified source) are routed to the raw lane instead of the TCP lane.
+- **TCP to the server address the client connected to uses the ordinary tunnel path.** It stays out of the TCP lane, so it does not use more than one link at a time, and no `EgressAllow` on the server changes that.

@@ -86,6 +86,12 @@ mqvpn_hybrid_classify(const uint8_t *pkt, size_t len, const mqvpn_hybrid_config_
         if (mqvpn_cidr_match(&pol->client_tunnel_subnet[key->ip_version == 6 ? 1 : 0],
                              key->ip_version, key->dst_ip))
             return MQVPN_LANE_RAW;
+        /* The server address this client dialed stays RAW too, for the same
+         * reason: the server refuses its own addresses on the TCP lane, and
+         * RAW reaches it as with hybrid off (client_server_addr). */
+        if (mqvpn_cidr_match(&pol->client_server_addr[key->ip_version == 6 ? 1 : 0],
+                             key->ip_version, key->dst_ip))
+            return MQVPN_LANE_RAW;
         return MQVPN_LANE_TCP;
     case MQVPN_L4_FRAGMENT:
     case MQVPN_L4_OTHER:

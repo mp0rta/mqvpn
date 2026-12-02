@@ -320,6 +320,10 @@ MQVPN_INTERNAL void mqvpn_client_test_set_slot(mqvpn_client_t *c, int idx, int l
                                                uint64_t xqc_path_id);
 
 /* ── Other client internals the tests call (defined in mqvpn_client.c) ── */
+/* The policy the client classifies TUN packets with, runtime-learned fields
+ * (client_tunnel_subnet, client_server_addr) included. Read-only. */
+MQVPN_INTERNAL const mqvpn_hybrid_config_t *
+mqvpn_client_test_hybrid_policy(const mqvpn_client_t *c);
 MQVPN_INTERNAL mqvpn_path_handle_t
 mqvpn_client_first_active_handle(const mqvpn_client_t *c);
 MQVPN_INTERNAL int mqvpn_client_apply_path_activation_failure(mqvpn_client_t *c,

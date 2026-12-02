@@ -262,6 +262,105 @@ test_classify_tunnel_subnet_tcp_raw(void)
                   "v4 udp dst in tunnel subnet -> dgram unchanged");
 }
 
+/* One learned entry: `want` NULL means unset (family 0), otherwise the
+ * family, /32 or /128 and the exact bytes. */
+static void
+check_dialed_entry(const mqvpn_cidr_entry_t *e, int family, const uint8_t *want,
+                   const char *msg)
+{
+    if (!want) {
+        ASSERT_EQ_INT(e->family, 0, msg);
+        return;
+    }
+    int n = family == 6 ? 16 : 4;
+    ASSERT_EQ_INT(e->family, family, msg);
+    ASSERT_EQ_INT(e->prefix_len, family == 6 ? 128 : 32, msg);
+    ASSERT_EQ_INT(memcmp(e->net, want, (size_t)n), 0, msg);
+}
+
+/* The server address the client dialed (client_server_addr) stays RAW, like
+ * the tunnel subnet: the server refuses its own addresses on the TCP lane,
+ * while RAW reaches it as with hybrid off. Learned per family; a re-learn
+ * to the other family drops the old entry. */
+static void
+test_classify_dialed_server_tcp_raw(void)
+{
+    uint8_t buf[64];
+    mqvpn_flow_key_t k;
+    size_t n = build_v4_tcp(buf, 2222, 80, 0); /* dst 10.0.0.2 */
+    mqvpn_hybrid_config_t pol = make_pol(1, MQVPN_HYBRID_TCP_STREAM);
+    mqvpn_cidr_entry_t *e = pol.client_server_addr;
+    const uint8_t srv4[4] = {10, 0, 0, 2};
+    /* 2001:db8::1: neither 6to4 nor NAT64, so it carries no IPv4 address. */
+    const uint8_t srv6[16] = {0x20, 0x01, 0x0d, 0xb8, [15] = 1};
+
+    mqvpn_dialed_server_learn(4, srv4, e);
+    check_dialed_entry(&e[0], 4, srv4, "dialed v4: v4 entry");
+    check_dialed_entry(&e[1], 6, NULL, "dialed v4: v6 entry unset");
+    ASSERT_EQ_INT(mqvpn_hybrid_classify(buf, n, &pol, &k), MQVPN_LANE_RAW,
+                  "v4 tcp to the dialed server + stream -> raw");
+    pol.tcp_mode = MQVPN_HYBRID_TCP_AUTO;
+    ASSERT_EQ_INT(mqvpn_hybrid_classify(buf, n, &pol, &k), MQVPN_LANE_RAW,
+                  "v4 tcp to the dialed server + auto -> raw");
+    pol.tcp_mode = MQVPN_HYBRID_TCP_STREAM;
+
+    /* Any other address keeps the lane: the client cannot know the server's
+     * other addresses. */
+    buf[19] = 3; /* dst 10.0.0.3 */
+    ASSERT_EQ_INT(mqvpn_hybrid_classify(buf, n, &pol, &k), MQVPN_LANE_TCP,
+                  "v4 tcp to another address -> tcp");
+    buf[19] = 2;
+
+    /* A v4-mapped dialed address is the IPv4 host it names. */
+    const uint8_t mapped[16] = {[10] = 0xff, [11] = 0xff, [12] = 10, [15] = 2};
+    mqvpn_dialed_server_learn(6, mapped, e);
+    check_dialed_entry(&e[0], 4, srv4, "dialed v4-mapped: v4 entry");
+    check_dialed_entry(&e[1], 6, NULL, "dialed v4-mapped: v6 entry unset");
+    ASSERT_EQ_INT(mqvpn_hybrid_classify(buf, n, &pol, &k), MQVPN_LANE_RAW,
+                  "v4-mapped dialed address -> v4 tcp to it raw");
+
+    /* Re-learn as plain IPv6 (a re-resolve to the other family): the v6
+     * address goes RAW and the IPv4 entry is cleared, not refilled. */
+    uint8_t buf6[80];
+    size_t n6 = build_v6(buf6, 6, 4444, 8080);
+    memcpy(buf6 + 24, srv6, 16); /* dst 2001:db8::1 */
+    mqvpn_dialed_server_learn(6, srv6, e);
+    check_dialed_entry(&e[1], 6, srv6, "dialed v6: v6 entry");
+    check_dialed_entry(&e[0], 4, NULL, "dialed v6: v4 entry cleared");
+    ASSERT_EQ_INT(mqvpn_hybrid_classify(buf6, n6, &pol, &k), MQVPN_LANE_RAW,
+                  "v6 tcp to the dialed server -> raw");
+    ASSERT_EQ_INT(mqvpn_hybrid_classify(buf, n, &pol, &k), MQVPN_LANE_TCP,
+                  "v4 entry dropped after the v6 re-learn -> tcp");
+
+    /* A DNS64 answer (NAT64 64:ff9b::/96): apps in the tunnel reach the
+     * server by the IPv4 address inside it, so that stays RAW too, along
+     * with the dialed IPv6 address itself. */
+    const uint8_t nat64[16] = {0x00, 0x64, 0xff, 0x9b, [12] = 10, [15] = 2};
+    mqvpn_dialed_server_learn(6, nat64, e);
+    check_dialed_entry(&e[1], 6, nat64, "dialed NAT64: v6 entry");
+    check_dialed_entry(&e[0], 4, srv4, "dialed NAT64: IPv4 inside it");
+    ASSERT_EQ_INT(mqvpn_hybrid_classify(buf, n, &pol, &k), MQVPN_LANE_RAW,
+                  "v4 tcp to the IPv4 inside a dialed NAT64 address -> raw");
+    buf[19] = 3;
+    ASSERT_EQ_INT(mqvpn_hybrid_classify(buf, n, &pol, &k), MQVPN_LANE_TCP,
+                  "v4 tcp to another address after a NAT64 dial -> tcp");
+    buf[19] = 2;
+
+    /* An unknown family clears both entries, including the IPv4 one the
+     * NAT64 step just filled. */
+    mqvpn_dialed_server_learn(0, NULL, e);
+    check_dialed_entry(&e[0], 4, NULL, "cleared: v4 entry");
+    check_dialed_entry(&e[1], 6, NULL, "cleared: v6 entry");
+    ASSERT_EQ_INT(mqvpn_hybrid_classify(buf, n, &pol, &k), MQVPN_LANE_TCP,
+                  "cleared dialed address -> v4 tcp");
+
+    /* UDP to the dialed address is untouched (DGRAM never meets the ACL). */
+    mqvpn_dialed_server_learn(4, srv4, e);
+    n = build_v4_udp(buf, 1111, 443, 0, 17); /* dst 10.0.0.2 */
+    ASSERT_EQ_INT(mqvpn_hybrid_classify(buf, n, &pol, &k), MQVPN_LANE_DGRAM,
+                  "v4 udp to the dialed server -> dgram unchanged");
+}
+
 /* mqvpn_tunnel_subnet_learn{,_v6}: the ADDRESS_ASSIGN → tunnel-subnet
  * widening rule, pinned at host-unit level (the e2e-only alternative would
  * let a "simplification" that honors the wire /32 verbatim pass ctest while
@@ -784,6 +883,7 @@ main(void)
     test_classify_udp_always_dgram();
     test_classify_v4_tcp_gates();
     test_classify_tunnel_subnet_tcp_raw();
+    test_classify_dialed_server_tcp_raw();
     test_tunnel_subnet_learn();
     test_tunnel_prefix6_effective();
     test_tunnel_subnet_learn_v6();
