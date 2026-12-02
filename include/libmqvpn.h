@@ -1151,7 +1151,11 @@ MQVPN_API int mqvpn_client_get_paths(const mqvpn_client_t *client, mqvpn_path_in
 MQVPN_API int mqvpn_client_get_interest(const mqvpn_client_t *client,
                                         mqvpn_interest_t *out);
 
-/* Set resolved server address (must be called before connect) */
+/* Set resolved server address (must be called before connect). It is also
+ * the address the hybrid classifier keeps on the raw lane (TCP to it never
+ * enters the TCP lane), and calling this again replaces it for both. An
+ * addrlen shorter than a sockaddr_in or longer than a sockaddr_storage
+ * returns MQVPN_ERR_INVALID_ARG and changes nothing. */
 MQVPN_API int mqvpn_client_set_server_addr(mqvpn_client_t *client,
                                            const struct sockaddr *addr,
                                            socklen_t addrlen);

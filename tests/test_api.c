@@ -4558,6 +4558,47 @@ TEST(set_server_addr_learns_dialed_address)
     mqvpn_client_destroy(c);
 }
 
+TEST(set_server_addr_reads_only_what_it_is_given)
+{
+    /* Exact-size heap buffers, so ASan sees any read past addrlen. A length
+     * too short for an IP sockaddr is refused before anything is read or
+     * changed; exact-size IPv4 and IPv6 sockaddrs are accepted and learned. */
+    mqvpn_client_t *c = make_test_client();
+    ASSERT_EQ(c != NULL, 1);
+    const mqvpn_hybrid_config_t *pol = mqvpn_client_test_hybrid_policy(c);
+
+    struct sockaddr_in *s4 = calloc(1, sizeof(*s4));
+    ASSERT_EQ(s4 != NULL, 1);
+    s4->sin_family = AF_INET;
+    ASSERT_EQ(inet_pton(AF_INET, "192.0.2.7", &s4->sin_addr), 1);
+    ASSERT_EQ(mqvpn_client_set_server_addr(c, (struct sockaddr *)s4, sizeof(*s4)),
+              MQVPN_OK);
+    ASSERT_EQ(pol->client_server_addr[0].family, 4);
+
+    uint8_t *one = malloc(1);
+    ASSERT_EQ(one != NULL, 1);
+    one[0] = 0;
+    ASSERT_EQ(mqvpn_client_set_server_addr(c, (struct sockaddr *)one, 1),
+              MQVPN_ERR_INVALID_ARG);
+    ASSERT_EQ(pol->client_server_addr[0].family, 4); /* unchanged */
+    ASSERT_EQ(memcmp(pol->client_server_addr[0].net, &s4->sin_addr, 4), 0);
+    ASSERT_EQ(mqvpn_client_set_server_addr(c, NULL, sizeof(*s4)), MQVPN_ERR_INVALID_ARG);
+
+    struct sockaddr_in6 *s6 = calloc(1, sizeof(*s6));
+    ASSERT_EQ(s6 != NULL, 1);
+    s6->sin6_family = AF_INET6;
+    ASSERT_EQ(inet_pton(AF_INET6, "2001:db8::7", &s6->sin6_addr), 1);
+    ASSERT_EQ(mqvpn_client_set_server_addr(c, (struct sockaddr *)s6, sizeof(*s6)),
+              MQVPN_OK);
+    ASSERT_EQ(pol->client_server_addr[1].family, 6);
+    ASSERT_EQ(pol->client_server_addr[0].family, 0);
+
+    free(one);
+    free(s4);
+    free(s6);
+    mqvpn_client_destroy(c);
+}
+
 TEST(redundant_lane_raw_with_reorder)
 {
     uint16_t ports[] = {4200};
@@ -4879,6 +4920,7 @@ main(void)
     run_dgram_queue_drops_leave_no_reorder_gap();
     run_redundant_lane_raw_with_reorder();
     run_set_server_addr_learns_dialed_address();
+    run_set_server_addr_reads_only_what_it_is_given();
 
     /* Server info tests */
     run_server_get_client_info_null_safety();

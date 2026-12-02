@@ -5066,8 +5066,11 @@ mqvpn_client_set_server_addr(mqvpn_client_t *c, const struct sockaddr *addr,
      * clamping) also avoids memcpy over-reading the caller's real sockaddr
      * object, which is typically far smaller than the bogus length; every
      * legitimate sockaddr fits in sockaddr_storage, so an oversized length
-     * is always a caller bug. Mirrors mqvpn_server_set_transport. */
-    if (addrlen > sizeof(c->server_addr)) return MQVPN_ERR_INVALID_ARG;
+     * is always a caller bug. Mirrors mqvpn_server_set_transport. A length
+     * too short for any IP sockaddr is refused too, before sa_family or any
+     * state is touched: the server address is always IPv4 or IPv6. */
+    if (addrlen > sizeof(c->server_addr) || addrlen < sizeof(struct sockaddr_in))
+        return MQVPN_ERR_INVALID_ARG;
     memcpy(&c->server_addr, addr, addrlen);
     c->server_addrlen = addrlen;
 
@@ -5077,10 +5080,10 @@ mqvpn_client_set_server_addr(mqvpn_client_t *c, const struct sockaddr *addr,
      * that comes through this call keeps it current. */
     const uint8_t *bytes = NULL;
     uint8_t family = 0;
-    if (addr->sa_family == AF_INET && addrlen >= sizeof(struct sockaddr_in)) {
+    if (addrlen >= sizeof(struct sockaddr_in) && addr->sa_family == AF_INET) {
         family = 4;
         bytes = (const uint8_t *)&((const struct sockaddr_in *)addr)->sin_addr;
-    } else if (addr->sa_family == AF_INET6 && addrlen >= sizeof(struct sockaddr_in6)) {
+    } else if (addrlen >= sizeof(struct sockaddr_in6) && addr->sa_family == AF_INET6) {
         family = 6;
         bytes = (const uint8_t *)&((const struct sockaddr_in6 *)addr)->sin6_addr;
     }
