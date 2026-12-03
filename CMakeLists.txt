@@ -1401,6 +1401,17 @@ if(BUILD_TESTING)
     set_target_properties(test_show_link PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/tests)
     add_test(NAME test_show_link COMMAND test_show_link)
 
+    # Every config key reaches the cfg the CLI hands to the platform. The test
+    # includes src/config.c and src/main.c to reach the key table and main.c's
+    # file-local steps, and defines the platform entry points itself.
+    add_executable(test_cli_cfg tests/test_cli_cfg.c src/cli_connect.c)
+    target_link_libraries(test_cli_cfg mqvpn_lib ${XQUIC_LIB} ${SSL_LIB} ${CRYPTO_LIB} dl m stdc++)
+    target_include_directories(test_cli_cfg PRIVATE ${CMAKE_SOURCE_DIR}/src
+        ${CMAKE_SOURCE_DIR}/src/platform/linux ${CMAKE_SOURCE_DIR}/src/platform/posix
+        ${CMAKE_SOURCE_DIR}/include ${XQUIC_INCLUDE_DIR})
+    set_target_properties(test_cli_cfg PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/tests)
+    add_test(NAME test_cli_cfg COMMAND test_cli_cfg)
+
     add_executable(test_cert_decision tests/test_cert_decision.c)
     target_link_libraries(test_cert_decision mqvpn_lib ${XQUIC_LIB} ${SSL_LIB} ${CRYPTO_LIB} dl m stdc++)
     target_include_directories(test_cert_decision PRIVATE ${CMAKE_SOURCE_DIR}/src ${XQUIC_INCLUDE_DIR})

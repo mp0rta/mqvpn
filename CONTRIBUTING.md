@@ -120,7 +120,10 @@ in step 5, ends in the platform code that uses it instead of a setter call.
    `mqvpn_config_apply_reorder()` / `mqvpn_config_apply_hybrid()` copy, so the
    CLI needs no setter for them.
 5. The CLI: the field in `src/vpn_client.h` and/or `src/vpn_server.h`, the copy
-   in `src/main.c` (and a flag there, if the key has one), and the setter call
+   in `build_client_cfg()` and/or `build_server_cfg()` in `src/main.c`
+   (`tests/test_cli_cfg.c` pins it; a key only one side uses goes in its
+   `client_only` or `server_only` list), a flag in `parse_args()` and its
+   override in `merge_settings()` if the key has one, and the setter call
    in `src/platform/client_config_bridge.c` (client; `tests/test_config_bridge.c`
    pins it) and/or `linux_platform_run_server()` (server).
 6. If the mobile apps expose it: Android `MqvpnConfig.kt`, `MqvpnTunnel.kt`,
