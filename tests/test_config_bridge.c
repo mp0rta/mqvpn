@@ -17,6 +17,7 @@
 #include "libmqvpn.h"
 #include "mqvpn_internal.h"
 #include "vpn_client.h"
+#include "mqvpn_config_rules.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -45,11 +46,22 @@ static int g_pass = 0, g_fail = 0;
     } while (0)
 
 /* Every common field set to a distinctive non-default value. */
+/* A zeroed cfg with the values main.c always fills: the bridge refuses a
+ * cfg the library's setters reject, and 0 is not a valid deadline. */
+static void
+cfg_zero(mqvpn_client_cfg_t *cfg)
+{
+    memset(cfg, 0, sizeof(*cfg));
+    cfg->reinj_srtt_factor_pct = MQVPN_REINJ_SRTT_FACTOR_PCT_DEFAULT;
+    cfg->reinj_hard_deadline_ms = MQVPN_REINJ_HARD_DEADLINE_MS_DEFAULT;
+    cfg->reinj_deadline_lower_bound_ms = MQVPN_REINJ_DEADLINE_LOWER_BOUND_MS_DEFAULT;
+}
+
 static void
 test_all_fields_forwarded(void)
 {
     mqvpn_client_cfg_t cfg;
-    memset(&cfg, 0, sizeof(cfg));
+    cfg_zero(&cfg);
     mqvpn_reorder_config_default(&cfg.reorder);
     mqvpn_hybrid_config_default(&cfg.hybrid);
 
@@ -135,7 +147,7 @@ static void
 test_defaults_and_fallbacks(void)
 {
     mqvpn_client_cfg_t cfg;
-    memset(&cfg, 0, sizeof(cfg));
+    cfg_zero(&cfg);
     mqvpn_reorder_config_default(&cfg.reorder);
     mqvpn_hybrid_config_default(&cfg.hybrid);
 
@@ -153,7 +165,8 @@ test_defaults_and_fallbacks(void)
         return;
     }
     uint64_t rrl_default = lc->recv_rate_limit;
-    ASSERT_EQ_INT(mqvpn_platform_apply_client_config(lc, &cfg), MQVPN_OK, "bridge rc");
+    ASSERT_EQ_INT(mqvpn_platform_apply_client_config(lc, &cfg), MQVPN_ERR_INVALID_ARG,
+                  "unknown scheduler: the bridge reports it");
 
     ASSERT_EQ_INT(lc->multipath, 0, "multipath (n_paths=1)");
     ASSERT_EQ_INT(lc->scheduler, MQVPN_SCHED_WLB, "unknown scheduler keeps the default");
@@ -181,7 +194,7 @@ test_pin(void)
 {
     static const char good[] = "I7FvtHlDziB1xdZGyn_LS3mEDKTQoCGvgGp4_4HRzvM";
     mqvpn_client_cfg_t cfg;
-    memset(&cfg, 0, sizeof(cfg));
+    cfg_zero(&cfg);
     cfg.server_addr = "203.0.113.7";
     cfg.server_port = 4433;
     cfg.scheduler = 1;
