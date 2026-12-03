@@ -14,6 +14,7 @@
 
 typedef struct fq_pkt_s {
     struct fq_pkt_s *next;
+    uint64_t queued_us;
     uint32_t flow_hash;
     size_t stamp_off;
     size_t len;
@@ -33,6 +34,7 @@ struct mqvpn_dgram_fq_s {
     fq_bucket_t buckets[DGRAM_FQ_BUCKETS];
     int rr_head, rr_tail; /* round-robin list of active buckets */
     size_t max_bytes;
+    uint64_t max_wait_us;
     size_t quantum;
     size_t bytes;
     size_t packets;
@@ -42,12 +44,13 @@ struct mqvpn_dgram_fq_s {
 };
 
 mqvpn_dgram_fq_t *
-mqvpn_dgram_fq_new(size_t max_bytes, size_t quantum)
+mqvpn_dgram_fq_new(size_t max_bytes, uint64_t max_wait_us, size_t quantum)
 {
     mqvpn_dgram_fq_t *q = calloc(1, sizeof(*q));
     if (!q) return NULL;
     q->rr_head = q->rr_tail = -1;
     q->max_bytes = max_bytes;
+    q->max_wait_us = max_wait_us;
     q->quantum = quantum ? quantum : 1;
     return q;
 }
@@ -138,16 +141,21 @@ bucket_pop(mqvpn_dgram_fq_t *q, fq_bucket_t *b)
     return p;
 }
 
-/* Drop the head packet of the flow holding the most bytes. */
-static void
-drop_from_fattest(mqvpn_dgram_fq_t *q)
+/* The active flow holding the most bytes, -1 when none. */
+static int
+fattest(const mqvpn_dgram_fq_t *q)
 {
-    int fattest = -1;
+    int f = -1;
     for (int i = q->rr_head; i >= 0; i = q->buckets[i].next) {
-        if (fattest < 0 || q->buckets[i].bytes > q->buckets[fattest].bytes) fattest = i;
+        if (f < 0 || q->buckets[i].bytes > q->buckets[f].bytes) f = i;
     }
-    if (fattest < 0) return;
-    fq_pkt_t *p = bucket_pop(q, &q->buckets[fattest]);
+    return f;
+}
+
+static void
+drop_head(mqvpn_dgram_fq_t *q, int i)
+{
+    fq_pkt_t *p = bucket_pop(q, &q->buckets[i]);
     if (p) {
         free(p);
         q->dropped++;
@@ -155,8 +163,9 @@ drop_from_fattest(mqvpn_dgram_fq_t *q)
 }
 
 int
-mqvpn_dgram_fq_enqueue(mqvpn_dgram_fq_t *q, uint32_t flow_key, uint32_t flow_hash,
-                       size_t stamp_off, const uint8_t *frame, size_t len)
+mqvpn_dgram_fq_enqueue(mqvpn_dgram_fq_t *q, uint64_t now_us, uint32_t flow_key,
+                       uint32_t flow_hash, size_t stamp_off, const uint8_t *frame,
+                       size_t len)
 {
     if (!q || !frame || len == 0) return 0;
     fq_pkt_t *p = malloc(sizeof(*p) + len);
@@ -165,6 +174,7 @@ mqvpn_dgram_fq_enqueue(mqvpn_dgram_fq_t *q, uint32_t flow_key, uint32_t flow_has
         return 1;
     }
     p->next = NULL;
+    p->queued_us = now_us;
     p->flow_hash = flow_hash;
     p->stamp_off = stamp_off;
     p->len = len;
@@ -189,8 +199,15 @@ mqvpn_dgram_fq_enqueue(mqvpn_dgram_fq_t *q, uint32_t flow_key, uint32_t flow_has
     }
 
     uint64_t before = q->dropped;
+    if (q->max_wait_us) {
+        /* One packet per packet queued: the largest flow then sends no more
+         * than the paths take, and its queue stops growing. */
+        int f = fattest(q);
+        if (f >= 0 && now_us > q->buckets[f].head->queued_us + q->max_wait_us)
+            drop_head(q, f);
+    }
     while (q->bytes > q->max_bytes && q->packets > 0)
-        drop_from_fattest(q);
+        drop_head(q, fattest(q));
     return (int)(q->dropped - before);
 }
 
