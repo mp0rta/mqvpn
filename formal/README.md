@@ -243,7 +243,7 @@ reference.
 ### Terms used below
 
 - **incarnation**: one life of a slot. It starts when
-  `mqvpn_client_add_path` fills the slot with a new handle (`:3409`) and
+  `mqvpn_client_add_path` fills the slot with a new handle (`:3824`) and
   ends when the next `mqvpn_client_add_path` reuses it. The model counts
   incarnations (`inc`, the slot's handle).
 - **xquic-ACTIVE**: xquic's own state for a path that passed validation,
@@ -252,7 +252,7 @@ reference.
 - **release call**: the platform's call to
   `mqvpn_client_on_platform_path_released`, made after it stopped a dropped
   path's I/O and closed its socket.
-- **finalize**: what `client_finalize_transport` (`:964-981`) does: it
+- **finalize**: what `client_finalize_transport` (`:1033-1050`) does: it
   clears the slot's ops and ctx, collects the transport's statistics and
   calls the optional `ops.release`. A release call finalizes; so does
   `mqvpn_client_destroy`, for a slot not yet released.
@@ -419,16 +419,16 @@ proved without them. Item 9 holds for every event a slot receives after the
 ADD that creates it:
 
 - `path_entry_init` zeroes the stamp (only in `mqvpn_client_add_path`,
-  `:3408`);
+  `:3822`);
 - that ADD is a real transition (CLOSED_FREE → PENDING), stamped with
   `client_now_us()`;
 - no later write zeroes the stamp: the only other write is the same stamp
   on each state change (`set_path_state_with_log`,
-  `path_state_machine.c:343`).
+  `path_state_machine.c:325`).
 
 This assumes the injectable clock (`mqvpn_config_set_clock`) never returns
 0, the same assumption as item 7; the API does not enforce it
-(`client_now_us` returns the clock's value unchecked, `:358`). The CBMC
+(`client_now_us` returns the clock's value unchecked, `:388`). The CBMC
 proof makes the same assumption of its accessor clock: `client_now_us()`
 returns an arbitrary nonzero value in each run. No test reaches the
 first-entry branch of
@@ -443,13 +443,13 @@ Two events are checked with the caller prefix in front, exactly where the
 only caller issues them:
 
 - ADD: `mqvpn_client_add_path()` installs the platform's transport on a
-  CLOSED_FREE slot before ADD (`:3410-3411`). The unit test installs a
+  CLOSED_FREE slot before ADD (`:3825-3826`). The unit test installs a
   canonical transport, CBMC an arbitrary one with a non-NULL `send`. The
   `path_entry_init` before it yields a legal CLOSED_FREE pre-state, one of
   the table's.
 - TRANSPORT_RELEASED: `mqvpn_client_on_platform_path_released()` finalizes
-  a CLOSED_DROPPED slot that still owes a release (`:964-981`,
-  `:3512-3535`).
+  a CLOSED_DROPPED slot that still owes a release (`:1033-1050`,
+  `:3928-3951`).
 
 Every other row is the handler on its own. `CallerPrefix` is emitted per
 row and checked against `oracle_prefix_applies` on every row. The abstract
@@ -477,14 +477,14 @@ over-approximations:
 
 1. A PATH_ABANDON may succeed on the slot's xquic-ACTIVE path, although
    xquic refuses to abandon the only ACTIVE path
-   (`xqc_multipath.c:781-787`). The success stands for a slot among
+   (`xqc_multipath.c:1376-1382`). The success stands for a slot among
    several, with another path active. It is the only way the slot is
    reused on a live connection: requiring the path not to be xquic-ACTIVE
    there makes activation, CREATE_WAIT and DEGRADED unreachable while TLC
    still reports no error, which the vacuity gate catches.
 2. The validation poll chooses its target (ACTIVE or STANDBY) at each poll,
-   where the code takes it from the scheduler, fixed per connection
-   (`:4075-4077`).
+   where the code derives it from the scheduler and the path's backup flag
+   (`client_path_is_backup`, `:2733-2739`, called at `:4670-4672`).
 3. xquic may remove the slot's xquic-ACTIVE path (`EnvXqcRemoveActive`):
    the peer abandons it, or the path idle timeout closes it while another
    path is active. Like the first exception, it stands for a connection on
@@ -516,25 +516,25 @@ Every action of the model's `Next` has a row below.
 
 | Action | Code |
 |--------|------|
-| `ApiConnect` | `mqvpn_client_connect` from IDLE: no reset; `cli_start_connection` refuses a primary that is not attached (`:2811-2818`); the primary bootstrap writes id 0, live, VALIDATING (`:2896-2902`), and xquic creates the initial path ACTIVE (`xqc_path_init`, `xqc_multipath.c:351-353`); `cli_masque_start_tunnel` sets `hold` when `reqSched` (the handshake is folded into the connect: C sets it after the handshake, and the excluded run, where `cli_masque_start_tunnel` fails first, sends no CONNECT-IP request and only closes; `mpReady` cannot precede the handshake) |
-| `EnvMpReady` | `cb_ready_to_create_path` (`:2621-2631`), only on a multipath connection once a path id is available (`xqc_engine.c:785-800`, `xqc_conn.c:5519-5542`); may precede ESTABLISHED; while `hold` is set it only records readiness (`:2628`), and `client_release_path_hold` activates later |
-| `EnvTunnelReady`, `EnvEstablish` | `cli_connect_ip_on_body`, once the address is assigned: the primary, if still VALIDATING, attached and on the bootstrap path (`xqc_path_id == 0`), gets its handshake VALIDATION_OK (`:2190-2204`; a replacement path in the slot waits for the validation poll instead), then TUNNEL_READY (`:2206`), then `client_release_path_hold` clears `hold` (`:2218`; when multipath is ready its `activate_pending_paths` is the next `EnvActivate` step); `mqvpn_client_set_tun_active` → ESTABLISHED (`:3749-3760`) |
-| `EnvConnClose` | `cb_h3_conn_close` (`:1426-1452`): slot untouched, RECONNECTING or CLOSED; xquic destroys its paths without notifying, so in-flight removals are dropped |
-| `EnvReconnect` | `tick_reconnect` (`:4108-4140`) / `mqvpn_client_connect` from RECONNECTING (`:3202-3262`): CONN_RESET to the slot, then start; the reset runs whether or not the start succeeds; success needs an attached primary, failure re-arms the timer. The reset clears `hold` (`client_reset_paths_for_reconnect`, `:1035`); a successful start sets it again when `reqSched` |
-| `ApiDisconnectWhileReconnecting` | `mqvpn_client_disconnect` from RECONNECTING (`:3265-3310`): no connection exists then, so the client just goes CLOSED, which cancels the pending retry (`tick_reconnect` runs only while RECONNECTING, `:4110`). A disconnect of a live connection is one of the closes `EnvConnClose` stands for |
-| `EnvActivate` | `activate_pending_paths` (`:2519-2526`) once multipath is ready on a live connection and `hold` is clear (`:3573`, `:2628`). When xquic has no path id for the slot yet (`-XQC_EMP_NO_AVAIL_PATH_ID`), `client_activate_path` dispatches no event and the slot stays PENDING until the next `cb_ready_to_create_path`, which xquic sends once a path id is usable: a stutter here, and a later `EnvActivate` |
-| `EnvRetryFire`, `EnvValidationPoll`, `EnvStableConfirm` | `tick_path_recovery` (`:4091-4103`), which needs multipath ready and ESTABLISHED: `tick_drive_retry_timer` (`:4002-4020`), `tick_check_all_validations` (`:4284-4329`; validates a VALIDATING slot whose path is xquic-ACTIVE) and `path_fsm_tick_confirm_stable` |
-| `ApiManualReactivate` | `mqvpn_client_reactivate_path` and `reactivate_slot_eligible` (`:3549-3594`) |
-| `ApiDrop`, `ApiRemove` | `mqvpn_client_on_platform_path_dropped` / `mqvpn_client_remove_path` (`:3456-3508`): PATH_ABANDON for a live path when a connection exists; it can fail (`xqc_conn_close_path`, `xqc_multipath.c:751-787`) and the result is ignored. xquic refuses to abandon the only ACTIVE path (`xqc_multipath.c:781-787`). The model departs from the code here (first exception above) |
-| `EnvXqcValidate` | xquic validates the slot's path: a matching PATH_RESPONSE (`xqc_process_path_response_frame`, `xqc_frame.c:2129`) moves a validating path to xquic-ACTIVE (`xqc_path_validate`, `xqc_multipath.c:1442-1448`); not fair (a black-holed path never validates) |
-| `EnvXqcSpontaneousAbandon` | a validation timeout (`xqc_timer_path_idle_timeout`, `xqc_timer.c:179-184`) of a path that is not xquic-ACTIVE; bounded, not fair |
-| `EnvXqcRemoveActive` | xquic removes the slot's xquic-ACTIVE path: a PATH_ABANDON from the peer, or the path idle timeout while another path is active (`xqc_timer_path_idle_timeout`, `xqc_timer.c:160-184`); multipath and `mpReady` only (third exception above); shares the `AbandonCap` bound, not fair |
-| `DeliverRemoval` | `cb_path_removed` → `find_path_by_xqc_id` (`:2815-2832`, `:528-536`), whose lookup matches only a live slot with the same id. This one-slot model does not exercise that guard: every pending removal is the live slot's own (see `RemovalsBelongToCurrentIncarnation`), so the lookup always matches |
-| `EnvPathIdleReap`, `EnvConnIdleTimeout` | an orphan is closed by the path idle timeout only with multipath and when it is not the only xquic-ACTIVE path (`xqc_timer.c:137-161`; the model takes the slot's xquic-ACTIVE path to be the only one); otherwise the connection idles out |
-| `ApiAdd` | `mqvpn_client_add_path` (`:3362-3441`): reuses only a CLOSED_FREE slot; its own activation is skipped while `hold` is set (`:3573`, expressed by `EnvActivate`'s `~hold`) |
-| `PlatformRelease` | the platform's side of the drop contract: after a drop or remove it stops its I/O, closes its socket and makes the release call (`include/libmqvpn.h:884-886`, `include/libmqvpn.h:908-910`); no library code runs until that call arrives (`DeliverRelease`) |
-| `DeliverRelease`, `PlatformDupRelease` | `mqvpn_client_on_platform_path_released` (`:3512-3535`), its guards in order; late and duplicated calls for any handle ever issued |
-| `EnvDestroy` | `mqvpn_client_destroy` (`:3123-3170`): finalizes a slot that still owes a release; nothing happens afterwards |
+| `ApiConnect` | `mqvpn_client_connect` from IDLE: no reset; `cli_start_connection` refuses a primary that is not attached (`:3203-3210`); the primary bootstrap writes id 0, live, VALIDATING (`:3306-3310`), and xquic creates the initial path ACTIVE (`xqc_path_init`, `xqc_multipath.c:748-750`); `cli_masque_start_tunnel` sets `hold` when `reqSched` (the handshake is folded into the connect: C sets it after the handshake, and the excluded run, where `cli_masque_start_tunnel` fails first, sends no CONNECT-IP request and only closes; `mpReady` cannot precede the handshake) |
+| `EnvMpReady` | `cb_ready_to_create_path` (`:2897-2908`), only on a multipath connection once a path id is available (`xqc_engine.c:786-802`, `xqc_conn.c:6152-6175`); may precede ESTABLISHED; while `hold` is set it only records readiness (`:2904`), and `client_release_path_hold` activates later |
+| `EnvTunnelReady`, `EnvEstablish` | `cli_connect_ip_on_body`, once the address is assigned: the primary, if still VALIDATING, attached and on the bootstrap path (`xqc_path_id == 0`), gets its handshake VALIDATION_OK (`:2358-2377`; a replacement path in the slot waits for the validation poll instead), then TUNNEL_READY (`:2379`), then `client_release_path_hold` clears `hold` (`:2391`; when multipath is ready its `activate_pending_paths` is the next `EnvActivate` step); `mqvpn_client_set_tun_active` → ESTABLISHED (`:4028-4039`) |
+| `EnvConnClose` | `cb_h3_conn_close` (`:1533-1562`): slot untouched, RECONNECTING or CLOSED; xquic destroys its paths without notifying, so in-flight removals are dropped |
+| `EnvReconnect` | `tick_reconnect` (`:4703-4735`) / `mqvpn_client_connect` from RECONNECTING (`:3584-3674`): CONN_RESET to the slot, then start; the reset runs whether or not the start succeeds; success needs an attached primary, failure re-arms the timer. The reset clears `hold` (`client_reset_paths_for_reconnect`, `:1109`); a successful start sets it again when `reqSched` |
+| `ApiDisconnectWhileReconnecting` | `mqvpn_client_disconnect` from RECONNECTING (`:3677-3722`): no connection exists then, so the client just goes CLOSED, which cancels the pending retry (`tick_reconnect` runs only while RECONNECTING, `:4705`). A disconnect of a live connection is one of the closes `EnvConnClose` stands for |
+| `EnvActivate` | `activate_pending_paths` (`:2840-2848`) once multipath is ready on a live connection and `hold` is clear (`:3852`, `:2904`). When xquic has no path id for the slot yet (`-XQC_EMP_NO_AVAIL_PATH_ID`), `client_activate_path` dispatches no event and the slot stays PENDING until the next `cb_ready_to_create_path`, which xquic sends once a path id is usable: a stutter here, and a later `EnvActivate` |
+| `EnvRetryFire`, `EnvValidationPoll`, `EnvStableConfirm` | `tick_path_recovery` (`:4686-4698`), which needs multipath ready and ESTABLISHED: `tick_drive_retry_timer` (`:4597-4620`), `tick_check_all_validations` (`:4634-4679`; validates a VALIDATING slot whose path is xquic-ACTIVE) and `path_fsm_tick_confirm_stable` |
+| `ApiManualReactivate` | `mqvpn_client_reactivate_path` and `reactivate_slot_eligible` (`:3965-4010`) |
+| `ApiDrop`, `ApiRemove` | `mqvpn_client_on_platform_path_dropped` / `mqvpn_client_remove_path` (`:3872-3925`): PATH_ABANDON for a live path when a connection exists; it can fail (`xqc_conn_close_path`, `xqc_multipath.c:1346-1382`) and the result is ignored. xquic refuses to abandon the only ACTIVE path (`xqc_multipath.c:1376-1382`). The model departs from the code here (first exception above) |
+| `EnvXqcValidate` | xquic validates the slot's path: a matching PATH_RESPONSE (`xqc_process_path_response_frame`, `xqc_frame.c:2552`) moves a validating path to xquic-ACTIVE (`xqc_path_validate`, `xqc_multipath.c:2184-2190`); not fair (a black-holed path never validates) |
+| `EnvXqcSpontaneousAbandon` | a validation timeout (`xqc_timer_path_idle_timeout`, `xqc_timer.c:205-210`) of a path that is not xquic-ACTIVE; bounded, not fair |
+| `EnvXqcRemoveActive` | xquic removes the slot's xquic-ACTIVE path: a PATH_ABANDON from the peer, or the path idle timeout while another path is active (`xqc_timer_path_idle_timeout`, `xqc_timer.c:168-216`); multipath and `mpReady` only (third exception above); shares the `AbandonCap` bound, not fair |
+| `DeliverRemoval` | `cb_path_removed` → `find_path_by_xqc_id` (`:3092-3109`, `:552-559`), whose lookup matches only a live slot with the same id. This one-slot model does not exercise that guard: every pending removal is the live slot's own (see `RemovalsBelongToCurrentIncarnation`), so the lookup always matches |
+| `EnvPathIdleReap`, `EnvConnIdleTimeout` | an orphan is closed by the path idle timeout only with multipath and when it is not the only xquic-ACTIVE path (`xqc_timer.c:168-181`; the model takes the slot's xquic-ACTIVE path to be the only one); otherwise the connection idles out |
+| `ApiAdd` | `mqvpn_client_add_path` (`:3776-3857`): reuses only a CLOSED_FREE slot; its own activation is skipped while `hold` is set (`:3852`, expressed by `EnvActivate`'s `~hold`) |
+| `PlatformRelease` | the platform's side of the drop contract: after a drop or remove it stops its I/O, closes its socket and makes the release call (`include/libmqvpn.h:1023-1025`, `include/libmqvpn.h:1047-1049`); no library code runs until that call arrives (`DeliverRelease`) |
+| `DeliverRelease`, `PlatformDupRelease` | `mqvpn_client_on_platform_path_released` (`:3928-3951`), its guards in order; late and duplicated calls for any handle ever issued |
+| `EnvDestroy` | `mqvpn_client_destroy` (`:3535-3581`): finalizes a slot that still owes a release; nothing happens afterwards |
 
 ### Properties
 
@@ -542,18 +542,18 @@ The Code column names the code each property is about, function first.
 
 | Property | Kind | Meaning | Code |
 |----------|------|---------|------|
-| `InvPerState` | invariant | `path_invariant_check()` holds in every reachable state | `path_invariant_check` (`path_state_machine.c:140-230`), which `path_on_event` runs after every handler (`path_state_machine.c:454`) |
-| `HoldNotAfterTunnelReady` | invariant | `hold` is set only while connecting, reconnecting or closed, never once the tunnel is ready; so the tick-driven activations (`EnvRetryFire`, `ApiManualReactivate`), which need ESTABLISHED, need no `~hold`. A close leaves `hold` set, hence the weaker form of "only while connecting" | `client_release_path_hold` (`:2218`), `cb_h3_conn_close` leaves it alone |
-| `OpsConsistent` | invariant | while not destroyed, a transport is installed exactly while a release is owed | `mqvpn_client_add_path` installs the transport (`:3410-3411`) and `path_on_add` clears the release flag (`path_state_machine.c:657-658`); `client_finalize_transport` removes it (`:970-973`) and `path_on_transport_released` sets the flag (`path_state_machine.c:693-694`) |
-| `ReleaseAtMostOnce` | invariant | each incarnation's transport is finalized at most once. The release counts here count finalizations (`client_finalize_transport`), which call `ops.release` only when the platform supplied it (it is optional) | `mqvpn_client_on_platform_path_released` refuses a slot already released, then finalizes (`:3525-3533`); `client_finalize_transport` clears the ops before calling out (`:964-981`); `mqvpn_client_destroy` finalizes only a slot not yet released (`:3164-3167`) |
-| `EarlierIncarnationsReleased` | invariant | a slot is reused only after its previous transport was finalized | `mqvpn_client_add_path` reuses only a CLOSED_FREE slot (`:3386-3401`); `maybe_transition_dropped_to_free` enters CLOSED_FREE only once the release happened (`path_state_machine.c:699-707`) |
-| `ReleasedMeansFinalized` | invariant | while not destroyed, the slot's release flag matches the ghost count of finalizations | `mqvpn_client_on_platform_path_released` finalizes, then dispatches TRANSPORT_RELEASED (`:3531-3533`), whose handler `path_on_transport_released` sets the flag (`path_state_machine.c:693-694`); `client_finalize_transport` (`:964-981`) |
-| `NoLeakAtDestroy` | invariant | after destroy, every installed transport was finalized (exactly once) | `mqvpn_client_destroy` finalizes every slot not yet released (`:3164-3167`) |
-| `RemovalsBelongToCurrentIncarnation` | invariant | no removal notification outlives its incarnation | `cb_path_removed` → `find_path_by_xqc_id` (`:2821`, `:528-536`), the id-keyed lookup this protects; `mqvpn_client_add_path` reuses only a CLOSED_FREE slot (`:3386-3401`) |
-| `StaleEventHarmless` | action | a delayed event of an earlier incarnation never changes the slot. API calls are modelled with the current handle only, so what this checks is the handle guard of release delivery: a late release call for an earlier handle changes nothing. The removal channel is closed structurally (`RemovalsBelongToCurrentIncarnation`) | `mqvpn_client_on_platform_path_released`'s guards (`:3516-3518`): `find_path_by_handle` (`:572-579`) finds no slot for an old handle, and a late duplicate on CLOSED_FREE is ignored |
-| `FreeQuiescent` | action | CLOSED_FREE is left only by reuse | `path_on_add` (`path_state_machine.c:648-660`), the only handler that leaves CLOSED_FREE, dispatched only by `mqvpn_client_add_path` (`:3433`) |
-| `DroppedLeadsToFree` | liveness | a dropped slot reaches CLOSED_FREE, unless destroyed or the connection is closed for good | `maybe_transition_dropped_to_free` (`path_state_machine.c:699-707`), re-evaluated on removal (`path_on_xquic_removed`, `path_state_machine.c:557-560`), on release (`path_on_transport_released`, `path_state_machine.c:693-695`) and on reset (`path_on_conn_reset`, `path_state_machine.c:675-677`) |
-| `RetryEscapes` | liveness | CREATE_WAIT / DEGRADED always escape, unless destroyed or the connection is closed for good: to VALIDATING (a retry succeeds), CLOSED_RECOVERABLE (the retry cap or a permanent failure), CLOSED_DROPPED (drop or remove) or PENDING (the reset of a reconnect) | `path_on_retry_timer` (`path_state_machine.c:491-522`) and `apply_failure_with_retry_check` (`path_state_machine.c:387-403`), driven by `tick_drive_retry_timer` (`:4002-4020`) |
+| `InvPerState` | invariant | `path_invariant_check()` holds in every reachable state | `path_invariant_check` (`path_state_machine.c:140-230`), which `path_on_event` runs after every handler (`path_state_machine.c:433`) |
+| `HoldNotAfterTunnelReady` | invariant | `hold` is set only while connecting, reconnecting or closed, never once the tunnel is ready; so the tick-driven activations (`EnvRetryFire`, `ApiManualReactivate`), which need ESTABLISHED, need no `~hold`. A close leaves `hold` set, hence the weaker form of "only while connecting" | `client_release_path_hold` (`:2391`), `cb_h3_conn_close` leaves it alone |
+| `OpsConsistent` | invariant | while not destroyed, a transport is installed exactly while a release is owed | `mqvpn_client_add_path` installs the transport (`:3825-3826`) and `path_on_add` clears the release flag (`path_state_machine.c:636-637`); `client_finalize_transport` removes it (`:1041-1042`) and `path_on_transport_released` sets the flag (`path_state_machine.c:672-673`) |
+| `ReleaseAtMostOnce` | invariant | each incarnation's transport is finalized at most once. The release counts here count finalizations (`client_finalize_transport`), which call `ops.release` only when the platform supplied it (it is optional) | `mqvpn_client_on_platform_path_released` refuses a slot already released, then finalizes (`:3941-3949`); `client_finalize_transport` clears the ops before calling out (`:1033-1050`); `mqvpn_client_destroy` finalizes only a slot not yet released (`:3576-3579`) |
+| `EarlierIncarnationsReleased` | invariant | a slot is reused only after its previous transport was finalized | `mqvpn_client_add_path` reuses only a CLOSED_FREE slot (`:3805-3815`); `maybe_transition_dropped_to_free` enters CLOSED_FREE only once the release happened (`path_state_machine.c:678-686`) |
+| `ReleasedMeansFinalized` | invariant | while not destroyed, the slot's release flag matches the ghost count of finalizations | `mqvpn_client_on_platform_path_released` finalizes, then dispatches TRANSPORT_RELEASED (`:3947-3949`), whose handler `path_on_transport_released` sets the flag (`path_state_machine.c:672-673`); `client_finalize_transport` (`:1033-1050`) |
+| `NoLeakAtDestroy` | invariant | after destroy, every installed transport was finalized (exactly once) | `mqvpn_client_destroy` finalizes every slot not yet released (`:3576-3579`) |
+| `RemovalsBelongToCurrentIncarnation` | invariant | no removal notification outlives its incarnation | `cb_path_removed` → `find_path_by_xqc_id` (`:3098`, `:552-559`), the id-keyed lookup this protects; `mqvpn_client_add_path` reuses only a CLOSED_FREE slot (`:3805-3815`) |
+| `StaleEventHarmless` | action | a delayed event of an earlier incarnation never changes the slot. API calls are modelled with the current handle only, so what this checks is the handle guard of release delivery: a late release call for an earlier handle changes nothing. The removal channel is closed structurally (`RemovalsBelongToCurrentIncarnation`) | `mqvpn_client_on_platform_path_released`'s guards (`:3932-3934`): `find_path_by_handle` (`:563-569`) finds no slot for an old handle, and a late duplicate on CLOSED_FREE is ignored |
+| `FreeQuiescent` | action | CLOSED_FREE is left only by reuse | `path_on_add` (`path_state_machine.c:627-639`), the only handler that leaves CLOSED_FREE, dispatched only by `mqvpn_client_add_path` (`:3849`) |
+| `DroppedLeadsToFree` | liveness | a dropped slot reaches CLOSED_FREE, unless destroyed or the connection is closed for good | `maybe_transition_dropped_to_free` (`path_state_machine.c:678-686`), re-evaluated on removal (`path_on_xquic_removed`, `path_state_machine.c:536-539`), on release (`path_on_transport_released`, `path_state_machine.c:672-674`) and on reset (`path_on_conn_reset`, `path_state_machine.c:654-656`) |
+| `RetryEscapes` | liveness | CREATE_WAIT / DEGRADED always escape, unless destroyed or the connection is closed for good: to VALIDATING (a retry succeeds), CLOSED_RECOVERABLE (the retry cap or a permanent failure), CLOSED_DROPPED (drop or remove) or PENDING (the reset of a reconnect) | `path_on_retry_timer` (`path_state_machine.c:470-501`) and `apply_failure_with_retry_check` (`path_state_machine.c:366-382`), driven by `tick_drive_retry_timer` (`:4597-4620`) |
 
 ### Fairness: the environment assumptions
 
@@ -609,13 +609,13 @@ path to validate (a black-holed path never does).
   the slot (CLOSED_FREE) as the path idle timeout would, if the release
   already happened; otherwise the later release does
   (`maybe_transition_dropped_to_free` needs `transport_released`,
-  `path_state_machine.c:703`). With reconnect off, the connection idle
+  `path_state_machine.c:682`). With reconnect off, the connection idle
   timeout leaves the live binding of finding 2, which `DroppedLeadsToFree`
   exempts.
 - **Spontaneous xquic abandons** are bounded and hit only a path that is not
   xquic-ACTIVE. That follows from xquic, not from the one-slot reading: the
   validation timeout behind them (`xqc_timer_path_idle_timeout`) acts only
-  on a path that is still validating (`xqc_timer.c:179`).
+  on a path that is still validating (`xqc_timer.c:205`).
 - **Multipath readiness.** `multipath_ready` is set once per connection and
   cleared by the reconnect reset, as in the code. `mp` stands for a
   negotiated multipath connection and `mpCredit` for a peer that grants
@@ -750,11 +750,11 @@ state, no command, no callback.
   - the draining window after a disconnect.
 
 The draining window: `mqvpn_client_disconnect` sets the client CLOSED while
-`c->conn` still drains (`:3302-3308`: `xqc_conn_close` only moves the
+`c->conn` still drains (`:3715-3720`: `xqc_conn_close` only moves the
 connection to CLOSING; `cb_h3_conn_close` clears `c->conn` later). On a
 multipath-ready connection, an `add_path` in that window runs
-`activate_pending_paths` (`:3436-3437`), whose `-XQC_CLOSING`
-(`xqc_multipath.c:689-690`) is classified TRANSIENT (`:2479-2481`). The
+`activate_pending_paths` (`:3852-3853`), whose `-XQC_CLOSING`
+(`xqc_multipath.c:1251-1252`) is classified TRANSIENT (`:2753-2758`). The
 new slot goes PENDING → CREATE_WAIT
 with the client CLOSED, and no tick retries it. The model closes a
 connection in one step (`EnvConnClose`); no checked property is affected
@@ -776,7 +776,7 @@ connection in one step (`EnvConnClose`); no checked property is affected
    PATH_ABANDON could not be sent or failed, or it succeeded but the removal
    was still pending when the connection closed: xquic then destroys its
    paths without notifying (`xqc_conn_destroy_paths_list`,
-   `xqc_multipath.c:821-830`). Nothing resets the slot once the connection
+   `xqc_multipath.c:1417-1431`). Nothing resets the slot once the connection
    is gone for good. It holds no transport (the release call still happens)
    and add_path appends rather than reusing it, so this costs a table slot,
    nothing more.
@@ -786,23 +786,23 @@ connection in one step (`EnvConnClose`); no checked property is affected
    domain covers every value below `INT_MAX`; a saturating increment would
    remove the last caveat.
 4. **A new path id is trusted to be nonzero.** `activate_via_xquic_classify`
-   forwards xquic's id unchecked (`:2473-2482`); the guarantee is
-   `xqc_conn_get_available_path_id`'s (`xqc_conn.c:5519-5542`).
+   forwards xquic's id unchecked (`:2772-2782`); the guarantee is
+   `xqc_conn_get_available_path_id`'s (`xqc_conn.c:6152-6175`).
 5. **A Debug build asserts on a close before the TUN is up.** Fixed by
    #416 (`f8810ac1`): the transition table now has TUNNEL_READY →
    RECONNECTING.
 6. **The tunnel-ready dispatch could mark a re-added primary ACTIVE too
    early.** Fixed: `cli_connect_ip_on_body` dispatched VALIDATION_OK to the
-   primary slot whenever it was attached and VALIDATING (`:2190-2204`),
+   primary slot whenever it was attached and VALIDATING (`:2358-2377`),
    without checking that the slot's path was still the bootstrap path
    (`xqc_path_id == 0`). A primary dropped and re-added, and activated on a
    new xquic path, before the CONNECT-IP response could therefore be marked
    ACTIVE while xquic was still validating that path. The re-add reuses the
-   slot when it is the first CLOSED_FREE one (`:3528-3538`); the activation
+   slot when it is the first CLOSED_FREE one (`:3805-3811`); the activation
    comes from the re-add itself or from `cb_ready_to_create_path`
-   (`:3573-3574`, `:2621-2631`). `tick_check_all_validations` (`:4284`)
-   polls only VALIDATING slots (`:4306`), so it stopped watching the path,
-   and a later validation timeout removed it (`cb_path_removed`, `:2815-2832`),
+   (`:3852-3853`, `:2897-2908`). `tick_check_all_validations` (`:4634`)
+   polls only VALIDATING slots (`:4656`), so it stopped watching the path,
+   and a later validation timeout removed it (`cb_path_removed`, `:3092-3109`),
    which moved the slot to DEGRADED (CLOSED_RECOVERABLE at the retry cap).
    In the model, freeing the primary before the response needs the abandon
    of its xquic-ACTIVE bootstrap path to succeed, the first exception

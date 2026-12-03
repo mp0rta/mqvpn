@@ -12,8 +12,9 @@
 \* guards included, with two deliberate exceptions, both
 \* over-approximations: PATH_ABANDON may succeed on the slot's xquic-ACTIVE
 \* path (see DropLike), and the validation poll chooses its target per poll,
-\* where the code fixes it per connection (see EnvValidationPoll). Work the
-\* code does synchronously inside one call is split into separate steps
+\* where the code derives it from the scheduler and the path's backup flag
+\* (see EnvValidationPoll). Work the code does synchronously inside one call
+\* is split into separate steps
 \* here: the activate_pending_paths of add_path (ApiAdd, then EnvActivate)
 \* and of cb_ready_to_create_path (EnvMpReady, then EnvActivate), and the
 \* tick's validation, retry and stable passes (EnvValidationPoll,
@@ -295,9 +296,10 @@ EnvRetryFire ==
                  releaseObligations, pendingRelease, dupCount, reqSched, hold>>
 
 \* tick_check_all_validations (mqvpn_client.c) polls xquic and
-\* validates a slot whose path is xquic-ACTIVE. The code takes the target
-\* from the scheduler, which is fixed per connection (STANDBY under
-\* backup_fec, ACTIVE otherwise); choosing it per poll over-approximates.
+\* validates a slot whose path is xquic-ACTIVE. The code derives the target
+\* from the scheduler and the path's backup flag (client_path_is_backup:
+\* STANDBY for a backup path under failover or backup_fec, ACTIVE
+\* otherwise); choosing it per poll over-approximates.
 EnvValidationPoll ==
   /\ ~destroyed
   /\ Ticking
