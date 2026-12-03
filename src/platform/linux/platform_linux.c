@@ -735,16 +735,16 @@ client_session_stop(platform_ctx_t *ctx)
     /* Receive-side offload summary (counters documented in platform_ctx_t).
      * Emitted on every teardown path — including gro_config=0 — so the bench
      * and e2e can parse one stable line per run regardless of configuration.
-     * (The few pre-init failures that `return` instead of `goto cleanup` —
-     * host resolve, config alloc, client create — emit nothing; every later
-     * failure reaches here and emits zeros. Either way the run carried no
+     * (The failures before the client exists — host resolve, config alloc,
+     * client create — never get here and emit nothing; every later failure
+     * does and emits zeros. Either way the run carried no
      * traffic, so a consumer must treat a missing line and a zero line the
      * same.) Deliberately NOT prefixed "udp-gro: ": that prefix is an
      * enablement marker whose absence is asserted when UdpGro=false. */
     LOG_INF(UDP_RX_LINE_FMT, ctx->gro_receives, ctx->gro_datagrams, ctx->udp_gro);
 
     /* Path fds (and their read events) close only here, after the library
-     * is gone (see the destroy comment at the top of this cleanup): the
+     * is gone (see the destroy comment above): the
      * destroy-time flush sends on them, and the library never closes them
      * itself. */
     platform_paths_close_all(ctx);
