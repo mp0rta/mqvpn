@@ -11,6 +11,7 @@
 #include "flow_sched.h"
 #include "redundant_tx.h"
 #include "mqvpn_sched_names.h"
+#include "mqvpn_config_rules.h"
 #include "user_spec.h"
 #include "cli_connect.h"
 #include "mqvpn_pin.h"
@@ -142,8 +143,7 @@ parse_mtu_arg(const char *opt, const char *str, int *out)
     char *end = NULL;
     errno = 0;
     long lv = strtol(str, &end, 10);
-    if (end == str || !end || *end != '\0' || errno == ERANGE ||
-        (lv != 0 && (lv < MQVPN_MTU_MIN || lv > MQVPN_MTU_MAX))) {
+    if (end == str || !end || *end != '\0' || errno == ERANGE || !mqvpn_mtu_ok(lv)) {
         fprintf(stderr, "error: %s must be 0 or %d..%d\n", opt, MQVPN_MTU_MIN,
                 MQVPN_MTU_MAX);
         return -1;
@@ -354,8 +354,8 @@ main(int argc, char *argv[])
             char *end = NULL;
             errno = 0;
             long v = strtol(optarg, &end, 10);
-            if (end == optarg || *end != '\0' || errno == ERANGE || v < 1 ||
-                v > MQVPN_ADDR_POOL_MAX) {
+            if (end == optarg || *end != '\0' || errno == ERANGE ||
+                !mqvpn_max_clients_ok(v)) {
                 fprintf(stderr, "error: --max-clients must be 1..%d\n",
                         MQVPN_ADDR_POOL_MAX);
                 return 1;
