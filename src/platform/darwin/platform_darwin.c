@@ -546,9 +546,9 @@ client_ctx_reset(platform_ctx_t *ctx)
 /* One tunnel, from cfg to the first tick: everything that lives only while
  * the client is connected or reconnecting. ctx is as client_ctx_reset left
  * it, with an event base, and the caller holds the instance lock. Returns 0
- * when the loop can be dispatched. On -1 the caller runs client_session_stop
- * if ctx->client is set; the failures before the client exists leave nothing
- * behind. */
+ * when the loop can be dispatched. On -1 the caller runs client_session_stop if
+ * ctx->client is set and client_ctx_reset if not: the failures before the client exists
+ * leave nothing open, but they do leave fields set. */
 static int
 client_session_start(platform_ctx_t *ctx, const mqvpn_client_cfg_t *cfg)
 {
@@ -657,7 +657,7 @@ client_session_start(platform_ctx_t *ctx, const mqvpn_client_cfg_t *cfg)
         /* The transport ctx borrows the fd (closed at teardown, after the
          * library is gone) and applies the 7 MiB buffers the library used to
          * set. udp_gso / udp_gro are Linux-only and ignored here; left 0 so
-         * the route monitor's re-add builds an identical ctx-> */
+         * the route monitor's re-add builds an identical ctx. */
         mqvpn_bind_posix_opts_t bopts = {0};
         bopts.struct_size = sizeof(bopts);
         bopts.socket_buf_bytes = 0;
@@ -710,8 +710,11 @@ client_session_start(platform_ctx_t *ctx, const mqvpn_client_cfg_t *cfg)
 }
 
 /* Ends the tunnel client_session_start began (or began and failed after the
- * client was created) and leaves ctx ready for another start. */
-static void
+ * client was created). Returns 0 with ctx ready for another start. Returns
+ * -1, with ctx not reset, when the host could not be put back and a second
+ * start in this process would build on that: a DNS restore that left some service
+ * unreverted keeps its backup and lock for a retry. */
+static int
 client_session_stop(platform_ctx_t *ctx)
 {
     /* Library teardown FIRST, while every callback-owned platform object is
@@ -771,7 +774,9 @@ client_session_stop(platform_ctx_t *ctx)
      * itself. */
     platform_paths_close_all(ctx);
 
+    if (ctx->dns.active) return -1;
     client_ctx_reset(ctx);
+    return 0;
 }
 
 int
@@ -819,7 +824,7 @@ darwin_platform_run_client(const mqvpn_client_cfg_t *cfg)
         else if (rc)
             LOG_ERR("exiting: tunnel setup failed");
     }
-    if (ctx.client) client_session_stop(&ctx);
+    if (ctx.client) (void)client_session_stop(&ctx); /* exiting either way */
 
     event_base_free(ctx.eb);
     return rc;
