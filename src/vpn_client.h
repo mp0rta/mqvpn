@@ -63,8 +63,9 @@ typedef struct mqvpn_client_cfg_s {
  * Linux/Windows/Darwin run loops so a new knob cannot be forwarded on one
  * platform and silently dropped on another (InitMaxPathId was, on Windows).
  * Platform-only knobs (Linux: UdpGso) stay at the call sites.
- * Returns MQVPN_OK, or MQVPN_ERR_INVALID_ARG when cfg->server_pin is
- * malformed; the caller must then not start the client. */
+ * Returns MQVPN_OK, or the error of the first setter the library refused
+ * (a malformed cfg->server_pin, for one), after logging which setting it
+ * was; the caller must then not start the client. */
 int mqvpn_platform_apply_client_config(mqvpn_config_t *lib_cfg,
                                        const mqvpn_client_cfg_t *cfg);
 
