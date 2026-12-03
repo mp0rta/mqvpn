@@ -1,8 +1,8 @@
 name: BoringSSL and xquic (clang Debug)
 description: >-
   Restore or build xquic's BoringSSL and xquic with clang, Debug. Used by
-  ci.yml's sanitizer, hybrid-e2e and hybrid-egress-off jobs, which share
-  these cache entries.
+  ci.yml's sanitizer, sanitizer-e2e-*, hybrid-e2e and hybrid-egress-off jobs,
+  which share these cache entries.
 runs:
   using: composite
   steps:
