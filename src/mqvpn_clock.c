@@ -125,6 +125,22 @@ mqvpn_clock_test_sources(uint64_t (*boot_us)(void), uint64_t (*wall_us)(void))
     OFFSET_RESET(&s_unix_offset_us); /* a new process */
 }
 
+/* Not the clock above: the refill clock of the ICMP rate limiter. */
+int64_t
+mqvpn_clock_mono_ms(void)
+{
+#ifdef _WIN32
+    LARGE_INTEGER freq, cnt;
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&cnt);
+    return (int64_t)(cnt.QuadPart * 1000 / freq.QuadPart);
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+#endif
+}
+
 /*
  * xquic's clock is process-wide: xqc_engine_set_callback() stores
  * monotonic_ts in one global pointer, and the callback gets no context, so

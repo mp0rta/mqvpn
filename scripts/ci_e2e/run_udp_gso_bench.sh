@@ -57,7 +57,7 @@
 #     sampled for the same window as the iperf3 transfer.
 #     No bench sibling in this repo uses pidstat (grepped; all CPU/RSS
 #     sampling in this tree is /proc-based, e.g.
-#     scripts/ci_stress/ci_stress_env.sh:290-312's RSS monitor), so this
+#     scripts/ci_stress/ci_stress_env.sh's RSS monitor, ci_stress_monitor_start), so this
 #     script prefers pidstat when present (verified empirically against the
 #     real /usr/bin/pidstat on a dev box — see comment above
 #     proc_cpu_ticks() below for exactly what was checked) and falls back
@@ -141,8 +141,8 @@
 # UDP_GSO_BENCH_NETEM=1 applies tc netem (delay NETEM_DELAY, rate
 # NETEM_RATE — same profile on both paths, both directions) via
 # bench_env_setup.sh's bench_apply_netem, following the same shape/ordering
-# precedent as run_throughput_floor_test.sh:187-191 and
-# bench_env_setup.sh:254-274's bench_apply_netem itself. A single
+# precedent as run_throughput_floor_test.sh's setup_topology and
+# bench_env_setup.sh's bench_apply_netem itself. A single
 # invocation is either fully shaped or fully unshaped — never mixed, so
 # the printed table stays a single-condition comparison (the unshaped
 # numbers already exist from prior runs). With the link saturated by
@@ -199,7 +199,7 @@ fi
 # scripts use for asymmetric Path A/B scenarios; that is out of scope here.
 NETEM_PROFILE="delay ${NETEM_DELAY} rate ${NETEM_RATE}"
 
-# bench_check_test_deps (benchmarks/bench_env_setup.sh:101-118): verifies
+# bench_check_test_deps (benchmarks/bench_env_setup.sh): verifies
 # $MQVPN exists and resolves it to a realpath (mutates the global $MQVPN —
 # no separate existence check needed here), and verifies each named dep is
 # on PATH.
@@ -328,7 +328,7 @@ log_line "================================================================"
 
 # --- Client launcher with extra-flags support ---
 #
-# bench_start_vpn_client (benchmarks/bench_env_setup.sh:312-340) only takes
+# bench_start_vpn_client (benchmarks/bench_env_setup.sh) only takes
 # a --path list, not arbitrary extra flags, so -C can't go through it. Same
 # shape as run_udp_gso_config_test.sh's start_client (scripts/ci_e2e/
 # run_udp_gso_config_test.sh's start_client): SAME flag set as
@@ -647,13 +647,13 @@ run_one() {
     bench_setup_netns
 
     # Shaped mode: apply tc netem to BOTH path veths, both directions (same
-    # precedent as bench_apply_netem itself — benchmarks/bench_env_setup.sh:
-    # 254-274 — and run_throughput_floor_test.sh:187-191), after
+    # precedent as bench_apply_netem itself — benchmarks/bench_env_setup.sh
+    # — and run_throughput_floor_test.sh's setup_topology), after
     # bench_setup_netns and before the server starts, so the shaping is in
     # place before any packet (including the handshake) crosses the netns.
     # bench_cleanup (called at the top of every run_one, and by the EXIT
     # trap) already runs `tc qdisc del ... root` for every path slot — see
-    # bench_env_setup.sh:404-405 — so no separate per-arm teardown is needed
+    # bench_env_setup.sh — so no separate per-arm teardown is needed
     # here; the qdisc this call adds is torn down by the very next
     # bench_cleanup, same as bench_setup_netns's veths are.
     if [ "$UDP_GSO_BENCH_NETEM" -eq 1 ]; then
@@ -711,7 +711,7 @@ run_one() {
     read -r s_inerr0 s_rberr0 <<< "$(snmp_udp_counters "$NS_SERVER")"
 
     # iperf3 TCP upload (client -> server, no -R): same idiom as
-    # bench_aggregate.sh:68-76 / run_throughput_floor_test.sh's
+    # bench_aggregate.sh's "Single-path measurement" / run_throughput_floor_test.sh's
     # run_iperf3_mbps, minus -R (see header comment for why upload, not
     # download, is the deliberate direction here).
     ip netns exec "$NS_SERVER" iperf3 -s -B "$TUNNEL_SERVER_IP" -1 &>/dev/null &

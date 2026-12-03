@@ -1,0 +1,42 @@
+name: BoringSSL (gcc Release)
+description: >-
+  Restore or build xquic's BoringSSL with gcc, Release, -fPIC, and check that
+  it is optimized. Used by ci.yml's build job and by CodeQL, which share the
+  cache entry. Kept apart from xquic-gcc-release because CodeQL starts
+  tracing between the two, so that BoringSSL stays out of the analysis.
+runs:
+  using: composite
+  steps:
+    - name: Resolve BoringSSL pin
+      id: bssl-pin
+      # BoringSSL is a submodule of the xquic fork; its pin is the single
+      # source of truth, so the cache key derives from it directly.
+      shell: bash
+      run: echo "sha=$(git -C third_party/xquic/third_party/boringssl rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+
+    - name: Cache BoringSSL (gcc fPIC)
+      id: bssl-cache
+      uses: actions/cache@v6
+      with:
+        path: third_party/xquic/third_party/boringssl
+        key: bssl-${{ steps.bssl-pin.outputs.sha }}-linux-gcc-fpic-v2
+
+    - name: Build BoringSSL
+      if: steps.bssl-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        cd third_party/xquic/third_party/boringssl
+        mkdir -p build && cd build
+        # CMAKE_BUILD_TYPE is mandatory: BoringSSL sets no default, so
+        # omitting it builds at -O0 and enables BORINGSSL_DISPATCH_TEST
+        # instrumentation (~21% VPN throughput, ~7x on X25519). The cache
+        # key is bumped with it — the cached path holds the build dir.
+        cmake -DBUILD_SHARED_LIBS=0 -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_C_FLAGS="-fPIC" -DCMAKE_CXX_FLAGS="-fPIC" ..
+        make -j$(nproc) ssl crypto
+
+    # Deliberately not gated on the cache miss: a cache restored from before
+    # the CMAKE_BUILD_TYPE fix is exactly what this is meant to catch.
+    - name: Verify BoringSSL is an optimized build
+      shell: bash
+      run: bash scripts/ci_check_bssl_optimized.sh third_party/xquic/third_party/boringssl/build

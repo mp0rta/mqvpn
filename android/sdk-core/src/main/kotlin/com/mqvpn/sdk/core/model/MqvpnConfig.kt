@@ -75,7 +75,9 @@ data class MqvpnConfig(
      * Discover the path MTU: packets start at a size every path carries and
      * grow while larger probes get through, and go back down if the path
      * gets smaller. The server must enable it too. Android sets the TUN MTU
-     * once, when the tunnel comes up, so it stays at 1280 here: the tunnel
+     * once, when the tunnel comes up, and keeps that value: normally 1280
+     * with this on (less on an IPv4-only tunnel over a path that carries
+     * less), below the roughly 1382 it gets with this off. The tunnel
      * survives a path that gets smaller, but uploads do not use a larger
      * discovered size.
      */

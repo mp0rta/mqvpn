@@ -150,7 +150,7 @@ test_backup_fec_emits_repairs() {
 
     # Trigger graceful close on the client so the server flushes conn stats
     # (svr_log_conn_stats is only called from cb_h3_conn_close or the loss
-    # checkpoint; see mqvpn_server.c:454 / 1032).
+    # checkpoint; see cb_h3_conn_close / cb_dgram_lost in mqvpn_server.c).
     if [[ -n "$_BENCH_CLIENT_PID" ]]; then
         kill -TERM "$_BENCH_CLIENT_PID" 2>/dev/null || true
         # Give xquic time to send CONNECTION_CLOSE and the server to log stats

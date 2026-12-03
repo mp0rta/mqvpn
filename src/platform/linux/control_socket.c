@@ -35,11 +35,13 @@
  *    "gap_reset_count":N,"ack_demote_count":N,"too_late_drop_count":N,
  *    "too_far_ahead_drop_count":N,"duplicate_drop_count":N,"pool_drop_count":N,
  *    "per_flow_limit_drop_count":N,"reset_discard_count":N,"delivered_count":N,
+ *    "window_slide_count":N,
  *    "added_latency_p99_ms":F,"added_latency_max_ms":F,
  *    "added_latency_buffered_p99_ms":F}}
  */
 
 #include "control_socket.h"
+#include "addr_pool.h"
 #include "json_util.h"
 #include "log.h"
 
@@ -287,20 +289,22 @@ ctrl_cmd_get_status(yyjson_val *req, char *resp, size_t resp_len, ctrl_socket_t 
 {
     mqvpn_server_t *server = cs->server;
     (void)req;
-    mqvpn_client_info_t clients[MQVPN_MAX_USERS];
+    /* One entry per session the server can hold; MQVPN_MAX_USERS caps the
+     * configured users, not the connected clients. */
+    mqvpn_client_info_t clients[MQVPN_ADDR_POOL_MAX];
     int n_clients = 0;
-    mqvpn_server_get_client_info(server, clients, MQVPN_MAX_USERS, &n_clients);
+    mqvpn_server_get_client_info(server, clients, MQVPN_ADDR_POOL_MAX, &n_clients);
 
     /* Index-aligned with clients[] above — contract is on
      * mqvpn_server_get_client_reinject() in mqvpn_internal.h. Matched by
      * path_id below anyway, not by array position alone. */
-    mqvpn_internal_client_reinject_t reinj[MQVPN_MAX_USERS];
-    int n_reinj = mqvpn_server_get_client_reinject(server, reinj, MQVPN_MAX_USERS);
+    mqvpn_internal_client_reinject_t reinj[MQVPN_ADDR_POOL_MAX];
+    int n_reinj = mqvpn_server_get_client_reinject(server, reinj, MQVPN_ADDR_POOL_MAX);
     if (n_reinj < 0) n_reinj = 0;
 
     /* Same index alignment, see mqvpn_server_get_client_sched(). */
-    mqvpn_internal_client_sched_t sched[MQVPN_MAX_USERS];
-    int n_sched = mqvpn_server_get_client_sched(server, sched, MQVPN_MAX_USERS);
+    mqvpn_internal_client_sched_t sched[MQVPN_ADDR_POOL_MAX];
+    int n_sched = mqvpn_server_get_client_sched(server, sched, MQVPN_ADDR_POOL_MAX);
     if (n_sched < 0) n_sched = 0;
 
     uint64_t now = 0;
@@ -453,8 +457,8 @@ ctrl_cmd_get_all_fec_stats(yyjson_val *req, char *resp, size_t resp_len,
      * (Prometheus exporter) to a single call. Same XQC_ENABLE_FEC guard
      * as get_fec_stats — we surface "fec not built" so the consumer can
      * stop probing for the rest of the scrape. */
-    mqvpn_internal_fec_entry_t entries[MQVPN_MAX_USERS];
-    int n = mqvpn_server_get_all_fec_stats(server, entries, MQVPN_MAX_USERS);
+    mqvpn_internal_fec_entry_t entries[MQVPN_ADDR_POOL_MAX];
+    int n = mqvpn_server_get_all_fec_stats(server, entries, MQVPN_ADDR_POOL_MAX);
     if (n < 0) return ctrl_error(resp, resp_len, "fec not built");
 
     /* Field name parity with get_status: "n_clients" + "clients[]". A
@@ -527,6 +531,7 @@ ctrl_cmd_get_reorder_stats(yyjson_val *req, char *resp, size_t resp_len,
                                   rs.per_flow_limit_drop_count);
     ok &= yyjson_mut_obj_add_uint(doc, r, "reset_discard_count", rs.reset_discard_count);
     ok &= yyjson_mut_obj_add_uint(doc, r, "delivered_count", rs.delivered_count);
+    ok &= yyjson_mut_obj_add_uint(doc, r, "window_slide_count", rs.window_slide_count);
     ok &= ctrl_add_ms(doc, r, "added_latency_p99_ms",
                       mqvpn_reorder_latency_percentile(&rs, 0.99));
     ok &=
@@ -670,11 +675,13 @@ ctrl_on_read(evutil_socket_t fd, short what, void *arg)
 
     conn->req[conn->req_len] = '\0';
 
-    char resp[CTRL_MAX_RESP_BYTES];
-    int rlen = dispatch(conn->req, resp, sizeof(resp) - 2, conn->cs);
+    /* On the heap: 1 MiB is too much for a stack the user has limited. */
+    const size_t resp_cap = CTRL_MAX_RESP_BYTES;
+    char *resp = malloc(resp_cap);
+    int rlen = resp ? dispatch(conn->req, resp, resp_cap - 2, conn->cs) : 0;
     if (rlen <= 0) {
-        /* dispatch failed to format anything — close silently. */
-    } else if ((size_t)rlen >= sizeof(resp) - 2) {
+        /* no memory, or dispatch failed to format anything — close silently. */
+    } else if ((size_t)rlen >= resp_cap - 2) {
         /* The reply did not fit in resp. Send a small error JSON instead so the
          * client doesn't see a malformed body, and emit a warning. */
         static const char too_large[] =
@@ -682,12 +689,13 @@ ctrl_on_read(evutil_socket_t fd, short what, void *arg)
         (void)write(fd, too_large, sizeof(too_large) - 1);
         LOG_WRN(
             "control: dispatch response truncated (would have been %d bytes, max %zu)",
-            rlen, sizeof(resp) - 2);
+            rlen, resp_cap - 2);
     } else {
         resp[rlen] = '\n';
         resp[rlen + 1] = '\0';
         (void)write(fd, resp, (size_t)rlen + 1);
     }
+    free(resp);
 
     ctrl_conn_close(conn);
 }

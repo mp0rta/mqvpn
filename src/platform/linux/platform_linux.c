@@ -146,7 +146,7 @@ cb_tunnel_config_ready(const mqvpn_tunnel_info_t *info, void *user_ctx)
     } else {
         LOG_INF("manage_routes=off: host routing table left untouched");
     }
-    if (setup_killswitch(p) < 0) {
+    if (killswitch_allow_tun(p) < 0) {
         LOG_ERR("killswitch setup failed, aborting tunnel");
         goto fail;
     }
@@ -191,7 +191,7 @@ cb_tunnel_config_ready(const mqvpn_tunnel_info_t *info, void *user_ctx)
     return;
 
 fail:
-    cleanup_killswitch(p);
+    killswitch_disallow_tun(p);
     if (p->manage_routes) cleanup_routes(p);
     mqvpn_dns_restore(&p->dns);
     if (p->tun.fd >= 0) mqvpn_tun_destroy(&p->tun);
@@ -203,7 +203,7 @@ fail:
      * connection dropping, not a host the client cannot configure. Mark fatal
      * so the event loop exits non-zero once the disconnect below reaches
      * CLOSED, and leave it to the supervisor. Same as the Windows twin
-     * (platform_windows.c:232-238, its rc at :703). */
+     * (platform_windows.c cb_tunnel_config_ready, its rc in win_platform_run_client). */
     p->fatal_error = PLATFORM_FATAL_TUNNEL_SETUP;
     p->shutting_down = 1;
     mqvpn_client_disconnect(p->client);
@@ -244,7 +244,8 @@ cb_state_changed(mqvpn_client_state_t old_state, mqvpn_client_state_t new_state,
             p->paths[i].recover_failures = 0;
         if (p->ev_status) event_del(p->ev_status); /* pause — reused on reconnect */
         if (p->ev_recover) event_del(p->ev_recover);
-        cleanup_killswitch(p);
+        /* The kill switch itself stays: the tunnel is down from here on. */
+        killswitch_disallow_tun(p);
         if (p->manage_routes) cleanup_routes(p);
         mqvpn_dns_restore(&p->dns);
         if (p->tun_up) {
@@ -651,6 +652,14 @@ linux_platform_run_client(const mqvpn_client_cfg_t *cfg)
      * is logged and the VPN carries on without it. */
     mgmt_runtime_start(&mgmt, ctx.eb, cfg);
 
+    /* Up before the first packet to the server and until the process exits:
+     * connecting and reconnecting are when traffic would otherwise leave in
+     * the clear. */
+    if (setup_killswitch(&ctx) < 0) {
+        LOG_ERR("killswitch setup failed, aborting");
+        goto cleanup;
+    }
+
     /* Connect */
     if (mqvpn_client_connect(ctx.client) != MQVPN_OK) {
         LOG_ERR("client connect failed");
@@ -1043,6 +1052,22 @@ platform_egress_fd_unregister(int fd, void *user_ctx)
     slot->fd_ctx = NULL;
 }
 
+/* mqvpn_server_callbacks_t.egress_dst_is_local: one RTM_GETROUTE
+ * (route_check.c), answered inside the send() call, so the event loop never
+ * waits on it. It runs once per connect-tcp request, which is about to
+ * create a socket and connect() anyway. */
+static int
+platform_egress_dst_is_local(const struct sockaddr *dst, socklen_t dst_len,
+                             void *user_ctx)
+{
+    (void)user_ctx;
+    struct sockaddr_storage ss;
+    if (dst_len > sizeof(ss)) return -1;
+    memset(&ss, 0, sizeof(ss));
+    memcpy(&ss, dst, dst_len);
+    return route_dst_is_local(&ss);
+}
+
 static void
 svr_on_signal(evutil_socket_t sig, short what, void *arg)
 {
@@ -1214,6 +1239,7 @@ linux_platform_run_server(const mqvpn_server_cfg_t *cfg)
     cbs.log = svr_cb_log;
     cbs.egress_fd_register = platform_egress_fd_register;
     cbs.egress_fd_unregister = platform_egress_fd_unregister;
+    cbs.egress_dst_is_local = platform_egress_dst_is_local;
 
     /* Create server */
     sp.server = mqvpn_server_new(lib_cfg, &cbs, &sp);

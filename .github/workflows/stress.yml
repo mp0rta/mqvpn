@@ -49,7 +49,8 @@ jobs:
         run: |
           cd third_party/xquic/third_party/boringssl
           mkdir -p build && cd build
-          # No CMAKE_BUILD_TYPE here on purpose — see ci.yml's sanitizer job.
+          # No CMAKE_BUILD_TYPE here on purpose — see
+          # .github/actions/boringssl-xquic-clang-debug.
           CC=clang CXX=clang++ cmake -DBUILD_SHARED_LIBS=0 -DBUILD_TESTING=OFF \
             -DCMAKE_C_FLAGS="-fPIC" -DCMAKE_CXX_FLAGS="-fPIC" ..
           make -j$(nproc) ssl crypto
@@ -58,7 +59,7 @@ jobs:
         id: xquic-cache
         uses: actions/cache@v6
         with:
-          # See ci.yml "Cache xquic (Release)" comment re: xqc_configure.h
+          # See .github/actions/xquic-gcc-release re: xqc_configure.h
           # — committed FEC=OFF default in source tree must travel with build/.
           path: |
             third_party/xquic/build
@@ -93,10 +94,36 @@ jobs:
             third_party/xquic/build/libxquic.so*
           retention-days: 1
 
-  long-running:
+  stress:
+    name: ${{ matrix.job }}
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: ${{ matrix.timeout }}
+    strategy:
+      # One failing test must not cancel the others.
+      fail-fast: false
+      matrix:
+        include:
+          - job: long-running
+            test: Long-running stress test (15min)
+            script: ci_stress_long_running.sh
+            results: stress-long-running
+            timeout: 30
+          - job: reconnect-storm
+            test: Reconnect storm (500 cycles)
+            script: ci_stress_reconnect.sh
+            results: stress-reconnect
+            timeout: 60
+          - job: multi-client
+            test: Multi-client stress (60 clients)
+            script: ci_stress_multi_client.sh
+            results: stress-multi-client
+            timeout: 60
+          - job: failover-storm
+            test: Failover storm (100 cycles)
+            script: ci_stress_failover.sh
+            results: stress-failover
+            timeout: 60
     steps:
       - uses: actions/checkout@v7
       - name: Install runtime deps
@@ -110,105 +137,15 @@ jobs:
           sudo ldconfig
       - name: Make executable
         run: chmod +x build/mqvpn
-      - name: Long-running stress test (15min)
+      - name: ${{ matrix.test }}
         env:
           ASAN_OPTIONS: detect_leaks=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
-        run: sudo -E bash scripts/ci_stress/ci_stress_long_running.sh build/mqvpn
+        run: sudo -E bash scripts/ci_stress/${{ matrix.script }} build/mqvpn
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: stress-long-running
-          path: ci_stress_results/
-          retention-days: 30
-
-  reconnect-storm:
-    needs: build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v7
-      - name: Install runtime deps
-        run: sudo apt-get update && sudo apt-get install -y libevent-dev iptables iproute2 iperf3
-      - uses: actions/download-artifact@v8
-        with:
-          name: stress-build
-      - name: Restore shared libs
-        run: |
-          sudo cp third_party/xquic/build/libxquic.so* /usr/local/lib/ 2>/dev/null || true
-          sudo ldconfig
-      - name: Make executable
-        run: chmod +x build/mqvpn
-      - name: Reconnect storm (500 cycles)
-        env:
-          ASAN_OPTIONS: detect_leaks=1
-          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
-        run: sudo -E bash scripts/ci_stress/ci_stress_reconnect.sh build/mqvpn
-      - name: Upload results
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: stress-reconnect
-          path: ci_stress_results/
-          retention-days: 30
-
-  multi-client:
-    needs: build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v7
-      - name: Install runtime deps
-        run: sudo apt-get update && sudo apt-get install -y libevent-dev iptables iproute2 iperf3
-      - uses: actions/download-artifact@v8
-        with:
-          name: stress-build
-      - name: Restore shared libs
-        run: |
-          sudo cp third_party/xquic/build/libxquic.so* /usr/local/lib/ 2>/dev/null || true
-          sudo ldconfig
-      - name: Make executable
-        run: chmod +x build/mqvpn
-      - name: Multi-client stress (60 clients)
-        env:
-          ASAN_OPTIONS: detect_leaks=1
-          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
-        run: sudo -E bash scripts/ci_stress/ci_stress_multi_client.sh build/mqvpn
-      - name: Upload results
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: stress-multi-client
-          path: ci_stress_results/
-          retention-days: 30
-
-  failover-storm:
-    needs: build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v7
-      - name: Install runtime deps
-        run: sudo apt-get update && sudo apt-get install -y libevent-dev iptables iproute2 iperf3
-      - uses: actions/download-artifact@v8
-        with:
-          name: stress-build
-      - name: Restore shared libs
-        run: |
-          sudo cp third_party/xquic/build/libxquic.so* /usr/local/lib/ 2>/dev/null || true
-          sudo ldconfig
-      - name: Make executable
-        run: chmod +x build/mqvpn
-      - name: Failover storm (100 cycles)
-        env:
-          ASAN_OPTIONS: detect_leaks=1
-          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
-        run: sudo -E bash scripts/ci_stress/ci_stress_failover.sh build/mqvpn
-      - name: Upload results
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: stress-failover
+          name: ${{ matrix.results }}
           path: ci_stress_results/
           retention-days: 30

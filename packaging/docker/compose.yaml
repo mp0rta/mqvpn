@@ -1,0 +1,37 @@
+# mqvpn server in Docker.
+#   Start:            docker compose up -d
+#   Connection link:  docker compose exec mqvpn mqvpn-server-info
+# Set MQVPN_HOST (your public address, for example vpn.example.com:443) so the
+# link carries it; without it, each time the link is shown the address is looked
+# up on the web (nothing is looked up at start).
+# Port and subnets are read on the first start only; later changes need an edit
+# of server.conf in the volume.
+services:
+  mqvpn:
+    image: ghcr.io/mp0rta/mqvpn:latest
+    restart: unless-stopped
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN, NET_BIND_SERVICE]
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    sysctls:
+      - net.ipv4.ip_forward=1
+      - net.ipv6.conf.all.forwarding=1  # delete this line on a host whose kernel has IPv6 turned off
+      - net.ipv4.conf.all.accept_local=1
+    ports:
+      - "${MQVPN_PORT:-443}:${MQVPN_PORT:-443}/udp"
+    volumes:
+      - mqvpn-data:/etc/mqvpn
+    environment:
+      MQVPN_HOST: ${MQVPN_HOST:-}  # taken from the shell or from a .env file next to this compose file
+      MQVPN_PORT: ${MQVPN_PORT:-443}
+      MQVPN_SUBNET: ${MQVPN_SUBNET:-10.0.0.0/24}
+      MQVPN_SUBNET6: ${MQVPN_SUBNET6:-}
+    networks: [default]
+
+volumes:
+  mqvpn-data:
+
+networks:
+  default:
+    # enable_ipv6: true   # lets IPv6 traffic leave through the VPN; do not use on a host with IPv6 turned off

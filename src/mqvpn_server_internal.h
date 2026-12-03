@@ -55,6 +55,11 @@ typedef struct {
 MQVPN_INTERNAL const char *mqvpn_server_test_sched_refusal_reason(int xqc_rc);
 /* Test hook: s->pool.used[off] (0 for an out-of-range offset). */
 MQVPN_INTERNAL int mqvpn_server_test_pool_used(const mqvpn_server_t *s, uint32_t off);
+MQVPN_INTERNAL int64_t mqvpn_server_test_dgram_dropped(const mqvpn_server_t *s,
+                                                       uint32_t off);
+/* Test hook: the reorder sequence pkt would get now, -1 when not stamped. */
+MQVPN_INTERNAL int64_t mqvpn_server_test_reorder_next_seq(mqvpn_server_t *s, uint32_t off,
+                                                          const uint8_t *pkt, size_t len);
 
 /* Whether request-level auth (Bearer PSK) must be checked before granting a
  * MASQUE request. Identical condition for CONNECT-IP and connect-tcp on
@@ -169,6 +174,11 @@ int svr_egress_fd_register_is_set(mqvpn_server_t *s);
  * unregister tears it down and frees the registry slot). No-op if the
  * platform never installed the callback. */
 void svr_egress_fd_unregister(mqvpn_server_t *s, int fd);
+
+/* egress_dst_is_local passthrough for one destination (`addr` in the
+ * mqvpn_cidr_entry_t layout, v4 in [0..3]): the platform's answer (1 local,
+ * 0 not, < 0 cannot tell), or 0 if the platform never installed it. */
+int svr_egress_dst_is_local(mqvpn_server_t *s, uint8_t family, const uint8_t addr[16]);
 
 /* Microseconds on the server's clock — the SAME source mqvpn_server.c uses
  * everywhere else (the library's clock, mqvpn_clock.c: not the wall clock;

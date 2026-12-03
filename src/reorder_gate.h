@@ -6,14 +6,14 @@
 
 /*
  * reorder_gate.h — shared TUN-ingress reorder-TX gating (STAMP/RAW/DROP_MTU)
- * and ICMP Packet-Too-Big rate limiter, shared by mqvpn_client.c and
- * mqvpn_server.c (§5/§9 of the reorder design; RFC 9484-adjacent PTB on the
- * TUN side).
+ * and the rate-limited ICMP Packet-Too-Big it calls for (the bucket lives in
+ * icmp.h), shared by mqvpn_client.c and mqvpn_server.c (§5/§9 of the reorder
+ * design; RFC 9484-adjacent PTB on the TUN side).
  *
  * Header-only (static inline), same pattern as reorder.h: no xquic headers,
  * so it stays unit-testable and link-light. Callers own their own clock
- * (client_now_us()/now_us() for the reorder peek, now_ms_mono() for the PTB
- * bucket) and pass it in — this header has no wall-clock/monotonic-clock
+ * (client_now_us()/now_us() for the reorder peek, mqvpn_clock_mono_ms() for
+ * the PTB bucket) and pass it in — this header has no wall-clock/monotonic-clock
  * dependency of its own, which also means no POSIX/Win32 headers are needed
  * here (unlike reorder.h's platform split, there is nothing to guard).
  *
@@ -24,58 +24,14 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
-#include "icmp.h"       /* mqvpn_icmp_send_v4/_v6, mqvpn_tun_output_fn */
+#include "icmp.h"       /* mqvpn_icmp_send_v4/_v6, mqvpn_ptb_bucket_t */
 #include "reorder_tx.h" /* mqvpn_reorder_tx_peek, MQVPN_REORDER_HDR_LEN */
 
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-/* ─────────────────────── PTB token-bucket rate limiter ─────────────────────
- *
- * Structurally identical implementation formerly duplicated as
- * `ptb_rate_allow()` + `PTB_RATE_LIMIT` + `ptb_tokens`/`ptb_refill_ms` in both
- * mqvpn_client.c and mqvpn_server.c. The refill clock (now_ms, monotonic
- * milliseconds) is injected by the caller, same as reorder.h/reorder_tx.h's
- * now_us injection — this header stays clock-source-free.
- */
-
-#define MQVPN_PTB_RATE_LIMIT 10 /* tokens per 1000ms window */
-
-typedef struct {
-    int tokens;
-    int64_t refill_ms;
-} mqvpn_ptb_bucket_t;
-
-/* Init to a full bucket, mirroring the historical explicit
- * `ptb_tokens = PTB_RATE_LIMIT` at struct-init time (belt-and-suspenders with
- * the calloc'd zero state: a fresh bucket allows immediately either way, but
- * this keeps behavior pinned regardless of how large now_ms is at first
- * use). */
-static inline void
-mqvpn_ptb_bucket_init(mqvpn_ptb_bucket_t *b)
-{
-    b->tokens = MQVPN_PTB_RATE_LIMIT;
-    b->refill_ms = 0;
-}
-
-/* Returns 1 if a PTB may be sent now (and consumes a token), 0 if
- * rate-limited. 1000ms fixed window, refilled to MQVPN_PTB_RATE_LIMIT on
- * expiry. */
-static inline int
-mqvpn_ptb_bucket_allow(mqvpn_ptb_bucket_t *b, int64_t now_ms)
-{
-    if (now_ms - b->refill_ms >= 1000) {
-        b->tokens = MQVPN_PTB_RATE_LIMIT;
-        b->refill_ms = now_ms;
-    }
-    if (b->tokens > 0) {
-        b->tokens--;
-        return 1;
-    }
-    return 0;
-}
 
 /* ───────────────────────── reorder-TX gate decision ────────────────────────
  *
@@ -147,17 +103,57 @@ mqvpn_rgate_decide(mqvpn_reorder_tx_t *reorder_tx, int peer_reorder_supported,
 }
 
 /*
+ * A framed packet leaves the datagram queue (dgram_fq.h): give it its reorder
+ * sequence now, so a packet the queue dropped leaves no gap for the receiver
+ * to wait on. off is where the reorder header was framed, the inner packet
+ * follows it. Verdicts as mqvpn_rgate_decide:
+ *   STAMP: the header is written into the frame, *out is frame.
+ *   RAW (its send_flow is gone and the table is full): *out is the frame
+ *        without the header, made by moving what precedes it. On a refused
+ *        send, mqvpn_rgate_unmove() puts the frame back for the next try.
+ *   DROP_*: the packet no longer fits.
+ * The caller commits the peek once the send was accepted.
+ */
+static inline mqvpn_rgate_verdict_t
+mqvpn_rgate_restamp(mqvpn_reorder_tx_t *reorder_tx, int peer_reorder_supported,
+                    mqvpn_reorder_mode_t reorder_mode, uint8_t *frame, size_t len,
+                    size_t off, uint64_t now_us, uint32_t udp_mss,
+                    mqvpn_reorder_tx_peek_t *peek, uint8_t **out, size_t *out_len)
+{
+    size_t mtu = 0;
+    size_t inner = off + MQVPN_REORDER_HDR_LEN;
+    mqvpn_rgate_verdict_t rv =
+        mqvpn_rgate_decide(reorder_tx, peer_reorder_supported, reorder_mode,
+                           frame + inner, len - inner, now_us, udp_mss, peek, &mtu);
+    *out = frame;
+    *out_len = len;
+    if (rv == MQVPN_RGATE_STAMP) {
+        memcpy(frame + off, peek->hdr, MQVPN_REORDER_HDR_LEN);
+    } else if (rv == MQVPN_RGATE_RAW) {
+        memmove(frame + MQVPN_REORDER_HDR_LEN, frame, off);
+        *out = frame + MQVPN_REORDER_HDR_LEN;
+        *out_len = len - MQVPN_REORDER_HDR_LEN;
+    }
+    return rv;
+}
+
+static inline void
+mqvpn_rgate_unmove(uint8_t *frame, size_t off)
+{
+    memmove(frame, frame + MQVPN_REORDER_HDR_LEN, off);
+}
+
+/*
  * Send a rate-limited ICMP(v6) Packet-Too-Big for a dropped packet, per the
  * PTB gate above. `ip_ver` is 4 or 6. `addr_ok` gates whether the caller's
  * source address is currently usable (client: conn->addr_assigned /
- * conn->addr6_assigned; server: always for v4, pool.has_v6 for v6) — when
- * false, no token is consumed (mirrors the historical
- * `if (addr_ok && ptb_rate_allow(...))` short-circuit). `src_ip` is 4 bytes
+ * conn->addr6_assigned; server: always, its pool has the family) — when
+ * false, no token is consumed. Neither is one for a packet that may draw no
+ * ICMP error (see icmp.h). `src_ip` is 4 bytes
  * for ip_ver==4, 16 bytes for ip_ver==6. On ip_ver==4 an mtu above the
  * 16-bit ICMP field silently clamps to 0xFFFF (v6 carries the full 32-bit
  * value) — same as the historical inline emission. Returns 1 if the ICMP was
- * actually sent (rate limit + addr_ok both passed) so the caller can log
- * identically to before; 0 otherwise.
+ * actually sent, so the caller can log it; 0 otherwise.
  */
 static inline int
 mqvpn_rgate_send_ptb(mqvpn_ptb_bucket_t *bucket, int64_t now_ms, uint8_t ip_ver,
@@ -165,14 +161,14 @@ mqvpn_rgate_send_ptb(mqvpn_ptb_bucket_t *bucket, int64_t now_ms, uint8_t ip_ver,
                      mqvpn_tun_output_fn tun_output, void *user_ctx, const uint8_t *pkt,
                      size_t len)
 {
-    if (!addr_ok || !mqvpn_ptb_bucket_allow(bucket, now_ms)) return 0;
-    if (ip_ver == 4) {
-        mqvpn_icmp_send_v4(tun_output, user_ctx, src_ip, 3, 4,
-                           (mtu > 0xFFFF) ? 0xFFFF : (uint16_t)mtu, pkt, len);
-    } else {
-        mqvpn_icmp_send_v6(tun_output, user_ctx, src_ip, 2, 0, (uint32_t)mtu, pkt, len);
-    }
-    return 1;
+    if (!addr_ok) return 0;
+    mqvpn_icmp_result_t r =
+        ip_ver == 4
+            ? mqvpn_icmp_send_v4(tun_output, user_ctx, bucket, now_ms, src_ip, 3, 4,
+                                 (mtu > 0xFFFF) ? 0xFFFF : (uint16_t)mtu, pkt, len)
+            : mqvpn_icmp_send_v6(tun_output, user_ctx, bucket, now_ms, src_ip, 2, 0,
+                                 (uint32_t)mtu, pkt, len);
+    return r == MQVPN_ICMP_SENT;
 }
 
 #ifdef __cplusplus

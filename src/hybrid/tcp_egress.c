@@ -233,51 +233,116 @@ svr_tcp_egress_acl_decide(uint8_t family, const uint8_t addr[16],
     return 1;
 }
 
-/* server-bound wrapper: resolves the target string and the server's own
- * policy/tunnel-subnet, then defers to the pure decision core above.
- * Family is detected the same way mqvpn_parse_cidr does (classifier.h): a
- * ':' anywhere in the string means IPv6 — a bare IPv4 dotted-quad never
- * contains one, and svr_tcp_egress_parse_path never hands this function a
- * bracketed literal (the client's template has no brackets either), so
- * there's no "[::1]"-style ambiguity to resolve. */
+/* One destination: svr_tcp_egress_acl_decide, then the server's own address
+ * as one more built-in deny that only egress_allow opens. Either way the
+ * tunnel subnet, checked first in acl_decide, stays refused. */
 static int
-svr_tcp_egress_acl_allowed(mqvpn_server_t *server, const char *target_host,
-                           uint16_t target_port)
+svr_tcp_egress_dest_allowed(uint8_t family, const uint8_t addr[16],
+                            const mqvpn_cidr_entry_t *allow, int n_allow,
+                            const mqvpn_cidr_entry_t *deny, int n_deny,
+                            const mqvpn_cidr_entry_t *tunnel, uint8_t is_local)
 {
-    (void)target_port; /* v1: host-only ACL — no port-scoped rules requested;
-                        * don't add scope beyond what's asked. */
-
-    uint8_t addr_bytes[16];
-    memset(addr_bytes, 0, sizeof(addr_bytes));
-    uint8_t family;
-
-    if (strchr(target_host, ':')) {
-        struct in6_addr addr6;
-        if (inet_pton(AF_INET6, target_host, &addr6) != 1)
-            return 0; /* unparseable target — reject closed, not open */
-        memcpy(addr_bytes, addr6.s6_addr, 16);
-        family = 6;
-    } else {
-        struct in_addr addr4;
-        if (inet_pton(AF_INET, target_host, &addr4) != 1)
-            return 0; /* unparseable target — reject closed, not open */
-        memcpy(addr_bytes, &addr4.s_addr, 4); /* s_addr is already network order */
-        family = 4;
+    if (!svr_tcp_egress_acl_decide(family, addr, allow, n_allow, deny, n_deny, tunnel))
+        return 0;
+    if (!is_local) return 1;
+    for (int i = 0; i < n_allow; i++) {
+        if (mqvpn_cidr_match(&allow[i], family, addr)) return 1;
     }
+    return 0;
+}
 
-    const mqvpn_cidr_entry_t *allow = NULL, *deny = NULL;
-    int n_allow = 0, n_deny = 0;
-    mqvpn_cidr_entry_t tunnels[2]; /* [0]=v4, [1]=v6 (family=0 unless has_v6) */
-    svr_get_egress_policy(server, &allow, &n_allow, &deny, &n_deny, tunnels);
-
-    return svr_tcp_egress_acl_decide(family, addr_bytes, allow, n_allow, deny, n_deny,
-                                     &tunnels[family == 6 ? 1 : 0]);
+int
+svr_tcp_egress_acl_decide_target(uint8_t family, const uint8_t addr[16],
+                                 const mqvpn_cidr_entry_t *allow, int n_allow,
+                                 const mqvpn_cidr_entry_t *deny, int n_deny,
+                                 const mqvpn_cidr_entry_t tunnels[2],
+                                 const uint8_t is_local[2])
+{
+    if (!svr_tcp_egress_dest_allowed(family, addr, allow, n_allow, deny, n_deny,
+                                     &tunnels[family == 6 ? 1 : 0], is_local[0]))
+        return 0;
+    uint8_t v4[16];
+    if (family != 6 || !mqvpn_embedded_v4(addr, v4)) return 1;
+    return svr_tcp_egress_dest_allowed(4, v4, allow, n_allow, deny, n_deny, &tunnels[0],
+                                       is_local[1]);
 }
 
 /* svr_log-routed log macros — the only logging path this file has (see
  * the boundary note in mqvpn_server_internal.h). */
 #define TLOG_W(server, ...) svr_log((server), MQVPN_LOG_WARN, __VA_ARGS__)
 #define TLOG_I(server, ...) svr_log((server), MQVPN_LOG_INFO, __VA_ARGS__)
+
+/* server-bound wrapper: resolves the target string, the server's own
+ * policy/tunnel-subnet and the platform's "is this address the server's
+ * own" answers, defers to the pure decision core above, and logs a
+ * refusal. Family is detected the same way mqvpn_parse_cidr does
+ * (classifier.h): a ':' anywhere in the string means IPv6 — a bare IPv4
+ * dotted-quad never contains one, and svr_tcp_egress_parse_path never
+ * hands this function a bracketed literal (the client's template has no
+ * brackets either), so there's no "[::1]"-style ambiguity to resolve.
+ *
+ * The refusal line is INFO, like the other per-flow lines, so the default
+ * log level shows it. It adds no flood a client did not already have: the
+ * "connect() failed synchronously" WARN is also one line per request (a
+ * v6 target on a server without a v6 route). The target is printed from
+ * the parsed bytes, never from the client's text. */
+static int
+svr_tcp_egress_acl_allowed(mqvpn_server_t *server, const char *target_host,
+                           uint16_t target_port, const char *username)
+{
+    uint8_t addr_bytes[16];
+    memset(addr_bytes, 0, sizeof(addr_bytes));
+    uint8_t family;
+    int parsed;
+
+    if (strchr(target_host, ':')) {
+        family = 6;
+        parsed = inet_pton(AF_INET6, target_host, addr_bytes) == 1;
+    } else {
+        family = 4;
+        parsed = inet_pton(AF_INET, target_host, addr_bytes) == 1; /* network order */
+    }
+
+    /* An unparseable target is refused: closed, not open. */
+    char peer[INET6_ADDRSTRLEN + 8] = "an unparseable target";
+    const char *why = "";
+    if (parsed) {
+        const mqvpn_cidr_entry_t *allow = NULL, *deny = NULL;
+        int n_allow = 0, n_deny = 0;
+        mqvpn_cidr_entry_t tunnels[2]; /* [0]=v4, [1]=v6 (family=0 unless has_v6) */
+        svr_get_egress_policy(server, &allow, &n_allow, &deny, &n_deny, tunnels);
+        /* The platform's answer for each destination the target reaches;
+         * "cannot tell" (< 0) counts as local, so it fails closed. */
+        int answer[2] = {0, 0};
+        uint8_t v4[16];
+        answer[0] = svr_egress_dst_is_local(server, family, addr_bytes);
+        if (family == 6 && mqvpn_embedded_v4(addr_bytes, v4))
+            answer[1] = svr_egress_dst_is_local(server, 4, v4);
+        const uint8_t is_local[2] = {answer[0] != 0, answer[1] != 0};
+        if (svr_tcp_egress_acl_decide_target(family, addr_bytes, allow, n_allow, deny,
+                                             n_deny, tunnels, is_local))
+            return 1;
+
+        /* Refused only by the own-address rule: say whether the platform
+         * answered "local" or could not tell. */
+        static const uint8_t not_local[2] = {0, 0};
+        const uint8_t sure_local[2] = {answer[0] > 0, answer[1] > 0};
+        if (svr_tcp_egress_acl_decide_target(family, addr_bytes, allow, n_allow, deny,
+                                             n_deny, tunnels, not_local))
+            why = svr_tcp_egress_acl_decide_target(family, addr_bytes, allow, n_allow,
+                                                   deny, n_deny, tunnels, sure_local)
+                      ? " (could not check whether it is the server's own address)"
+                      : " (server's own address)";
+
+        char ip[INET6_ADDRSTRLEN];
+        inet_ntop(family == 6 ? AF_INET6 : AF_INET, addr_bytes, ip, sizeof(ip));
+        snprintf(peer, sizeof(peer), family == 6 ? "[%s]:%u" : "%s:%u", ip,
+                 (unsigned)target_port);
+    }
+    TLOG_I(server, "connect-tcp: flow to %s (user %s) refused by the egress ACL%s", peer,
+           username, why);
+    return 0;
+}
 
 /* Canned status-only response, generalizing the 403 stub this replaces.
  * Mirrors mqvpn_server.c's svr_masque_send_403/501 (kept separate on
@@ -1190,7 +1255,7 @@ svr_tcp_egress_on_request(mqvpn_server_t *server, void *stream,
         return svr_tcp_egress_respond(h3_request, 400, 1);
     }
 
-    if (!svr_tcp_egress_acl_allowed(server, target_host, target_port)) {
+    if (!svr_tcp_egress_acl_allowed(server, target_host, target_port, username)) {
         return svr_tcp_egress_respond(h3_request, 403, 1);
     }
 

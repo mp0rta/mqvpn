@@ -264,8 +264,12 @@ bool mqvpn_check_scheduler_preconditions(mqvpn_scheduler_t scheduler, int n_path
  * run; mqvpn_xqc_clock_now is the monotonic_ts callback of every engine.
  * mqvpn_clock_test_sources (tests only) replaces the boot clock and wall
  * clock readings, NULL for the real ones, and takes the offset again as a
- * new process would. */
+ * new process would.
+ * mqvpn_clock_mono_ms: the refill clock of the ICMP rate limiter
+ * (reorder_gate.h), CLOCK_MONOTONIC (Windows: QueryPerformanceCounter) in
+ * milliseconds; not mqvpn_clock_us, and the test sources do not replace it. */
 MQVPN_INTERNAL uint64_t mqvpn_clock_us(void);
+MQVPN_INTERNAL int64_t mqvpn_clock_mono_ms(void);
 MQVPN_INTERNAL int mqvpn_xqc_clock_acquire(mqvpn_clock_fn fn, void *ctx);
 MQVPN_INTERNAL void mqvpn_xqc_clock_release(void);
 MQVPN_INTERNAL uint64_t mqvpn_xqc_clock_now(void);
@@ -320,6 +324,10 @@ MQVPN_INTERNAL void mqvpn_client_test_set_slot(mqvpn_client_t *c, int idx, int l
                                                uint64_t xqc_path_id);
 
 /* ── Other client internals the tests call (defined in mqvpn_client.c) ── */
+/* The policy the client classifies TUN packets with, runtime-learned fields
+ * (client_tunnel_subnet, client_server_addr) included. Read-only. */
+MQVPN_INTERNAL const mqvpn_hybrid_config_t *
+mqvpn_client_test_hybrid_policy(const mqvpn_client_t *c);
 MQVPN_INTERNAL mqvpn_path_handle_t
 mqvpn_client_first_active_handle(const mqvpn_client_t *c);
 MQVPN_INTERNAL int mqvpn_client_apply_path_activation_failure(mqvpn_client_t *c,
@@ -386,6 +394,9 @@ MQVPN_INTERNAL int mqvpn_client_test_transport_send(mqvpn_client_t *c,
                                                     const mqvpn_datagram_t *bufs,
                                                     unsigned n);
 MQVPN_INTERNAL int mqvpn_client_test_kill_conn(mqvpn_client_t *c);
+MQVPN_INTERNAL int mqvpn_client_test_set_dgram_fq(mqvpn_client_t *c, int on);
+MQVPN_INTERNAL int mqvpn_client_test_close_tunnel_stream(mqvpn_client_t *c);
+MQVPN_INTERNAL int64_t mqvpn_client_test_dgram_fq_dropped(const mqvpn_client_t *c);
 MQVPN_INTERNAL uint64_t
 mqvpn_client_test_get_reconnect_scheduled_us(const mqvpn_client_t *c);
 
@@ -395,7 +406,7 @@ mqvpn_client_test_get_reconnect_scheduled_us(const mqvpn_client_t *c);
  *
  * mp_state is the raw xquic xqc_conn_stats_t.mp_state — populated by
  * xqc_conn_path_metrics_print() in xqc_multipath.c and documented in
- * xquic.h:1617-1623 as taking values:
+ * xquic.h as taking values:
  *   0  no multipath attempted (create_path_count <= 1)
  *   1  multipath established and validated (>1 paths, >1 validated)
  *   2  multipath attempted but not validated (>1 paths, <=1 validated)

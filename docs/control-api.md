@@ -84,9 +84,9 @@ connection immediately after writing the response.
 - Additional fields (documented per command) are present only when `ok` is
   `true`, unless noted otherwise.
 
-**Overflow guard:** if an internal response would exceed 256 KiB
-(`CTRL_MAX_RESP_BYTES`; worst-case `get_status` with many clients), the
-server instead returns:
+**Overflow guard:** if an internal response would exceed 1 MiB
+(`CTRL_MAX_RESP_BYTES`; the worst-case `get_status`, 254 clients on 8 paths
+each, is about 835 KiB), the server instead returns:
 
 ```json
 {"ok":false,"error":"response too large"}
@@ -241,7 +241,7 @@ datagram counters and uptime.
 | `bytes_tx`   | uint64  | Total bytes written to the TUN interface (server → clients)    |
 | `bytes_rx`   | uint64  | Total bytes read from the TUN interface (clients → server)     |
 | `dgram_sent` | uint64  | QUIC datagrams the server successfully sent (xret == XQC_OK), all sessions |
-| `dgram_recv` | uint64  | QUIC datagrams the server forwarded to the TUN interface, all sessions. Excludes datagrams dropped before forwarding (TTL ≤ 1 → ICMP Time Exceeded, source-IP mismatch, malformed frame). |
+| `dgram_recv` | uint64  | QUIC datagrams the server forwarded to the TUN interface, all sessions. Excludes datagrams dropped before forwarding (TTL ≤ 1, source-IP mismatch, malformed frame). |
 | `dgram_lost` | uint64  | Total QUIC datagrams declared lost, all sessions               |
 | `dgram_acked`| uint64  | Total QUIC datagrams acknowledged, all sessions                |
 | `pkts_lane_tcp`   | uint64 | Hybrid mode: packets actually handed to the TCP lane (lwIP). Server-side: always 0 (the server does not classify TUN-ingress packets). |
@@ -497,9 +497,9 @@ Requires that the server was built with `XQC_ENABLE_FEC`.
 
 - `"fec not built"` — same semantics as `get_fec_stats`. Consumers should
   stop probing FEC for the rest of this scrape.
-- `"response too large"` — only possible if the user count grows beyond what
-  fits in the 256 KiB response limit (`CTRL_MAX_RESP_BYTES`; currently
-  `MQVPN_MAX_USERS=64`, well within budget).
+- `"response too large"` — only possible if the client count grows beyond
+  what fits in the 1 MiB response limit (`CTRL_MAX_RESP_BYTES`; a server
+  holds at most 254 clients, well within budget).
 
 ---
 
@@ -570,6 +570,12 @@ mqvpn follows semantic versioning for the control API:
   by the control socket (`ctrl_socket_create`) instead.
 - `add_user` gained the optional request field `ip` in v0.21.0. Additive;
   requests without it behave as before.
+- `get_status` and `get_all_fec_stats` list every connected client from
+  v0.21.0. Earlier versions listed at most 64 and left the others out, so
+  `n_clients` there could be lower than `get_stats`' `n_clients`. The
+  response limit grew from 256 KiB to 1 MiB with it: a `get_status` reply
+  can now reach about 835 KiB, so a client that reads into a fixed buffer
+  needs one that large.
 - `get_status` client objects gained `vpn_ip` and `vpn_ip6` in v0.21.0 (JSON
   only; the C struct `mqvpn_client_info_t` is unchanged). Additive; existing
   JSON consumers remain unaffected.
@@ -592,6 +598,11 @@ mqvpn follows semantic versioning for the control API:
   should prefer the labels — the numeric values are raw xquic enums and may
   shift if upstream re-orders them.
 - `get_all_fec_stats` was added in v0.5.0 as a bulk variant of `get_fec_stats`.
+- `get_reorder_stats` gained `window_slide_count` in v0.22.0: datagrams that
+  arrived at or beyond the end of a flow's reorder window and moved the
+  window. From the same release `too_far_ahead_drop_count` is always 0 (such
+  datagrams are no longer dropped; the field is kept for existing readers),
+  and `gap_overflow_count` also counts a wait that such an arrival ended.
 
 ---
 

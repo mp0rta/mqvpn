@@ -12,6 +12,7 @@
 #include "mqvpn_internal.h"
 #include "mqvpn_scheduler.h"
 #include "mqvpn_sched_names.h"
+#include "mqvpn_config_rules.h"
 
 #include <string.h>
 
@@ -97,15 +98,17 @@ mqvpn_apply_reinjection(const mqvpn_conn_settings_input_t *in, xqc_conn_settings
         cs->mp_enable_reinjection =
             XQC_REINJ_UNACK_BEFORE_SCHED | XQC_REINJ_UNACK_AFTER_SEND;
         cs->reinj_flexible_deadline_srtt_factor =
-            (in->reinj_srtt_factor_pct > 0 ? in->reinj_srtt_factor_pct : 110) / 100.0;
-        cs->reinj_hard_deadline =
-            (uint64_t)(in->reinj_hard_deadline_ms > 0 ? in->reinj_hard_deadline_ms
-                                                      : 500) *
-            1000;
+            (in->reinj_srtt_factor_pct > 0 ? in->reinj_srtt_factor_pct
+                                           : MQVPN_REINJ_SRTT_FACTOR_PCT_DEFAULT) /
+            100.0;
+        cs->reinj_hard_deadline = (uint64_t)(in->reinj_hard_deadline_ms > 0
+                                                 ? in->reinj_hard_deadline_ms
+                                                 : MQVPN_REINJ_HARD_DEADLINE_MS_DEFAULT) *
+                                  1000;
         cs->reinj_deadline_lower_bound =
             (uint64_t)(in->reinj_deadline_lower_bound_ms > 0
                            ? in->reinj_deadline_lower_bound_ms
-                           : 20) *
+                           : MQVPN_REINJ_DEADLINE_LOWER_BOUND_MS_DEFAULT) *
             1000;
         /* xquic computes max(min(factor*min_srtt, hard), lower) — an
          * unclamped lower > hard would silently dominate the max() and
@@ -189,10 +192,10 @@ mqvpn_build_conn_settings(const mqvpn_conn_settings_input_t *in, xqc_conn_settin
     /* The same for DATAGRAMs (#447): without a cap one inner UDP flow
      * faster than the paths fills xquic's send queue, and every other packet
      * in the tunnel waits ~2.5 s behind it. At the cap xquic refuses the
-     * datagram with -XQC_EAGAIN and mqvpn drops that packet, so the queue
-     * stays short. The client then stops reading the TUN until
-     * dgram_write_notify (half of the cap sent); the server keeps reading
-     * its shared TUN and drops that client's packets meanwhile. */
+     * datagram with -XQC_EAGAIN, so the queue stays short. Both sides then
+     * hold the packet in a per-flow queue (dgram_fq.h) and send it from
+     * dgram_write_notify (half of the cap sent); when that queue is full the
+     * largest flow loses its own packets. */
     out->max_dgram_unsent_packets = MQVPN_DGRAM_UNSENT_PACKETS;
 
     /* Caller-gated, never derived here: see the field comment in

@@ -357,7 +357,7 @@ echo "[hybrid-h2] N=$N_PATHS binary=$MQVPN inner-tcp-port=$INNER_TCP_PORT http-t
 bench_check_test_deps nc curl python3 jq iperf3 ss
 
 # ── Phase INIs. Keys cross-checked against src/config.c cfg_keys[] and the
-#    hand-coded [Hybrid] EgressAllow parser (src/config.c ~line 1063):
+#    hand-coded [Hybrid] EgressAllow parser (handle_kv() in src/config.c):
 cat >"$INI_T1" <<EOF
 [Hybrid]
 Enabled = true

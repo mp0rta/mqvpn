@@ -122,6 +122,11 @@ struct platform_ctx {
     int killswitch_active;
     int killswitch_enabled;
     char ks_comment[64];
+    /* Linux only: the chain holding the ACCEPT rules, whether ip6tables took
+     * its half, and the TUN name currently let through ("" = none). */
+    char ks_chain[32];
+    int ks_v6_active;
+    char ks_tun[IFNAMSIZ];
     char ks_pf_token[24]; /* Darwin pf enable token (pfctl -E); unused on Linux.
                            * Length vs. real token format: verify on macOS. */
 
@@ -232,6 +237,10 @@ int mqvpn_parse_route_get_output(const char *out, char *gateway, size_t gw_len,
 /* route_check.c (linux) / route_mon.c (darwin) */
 int iface_has_route_to_server(const char *ifname, const struct sockaddr_storage *server);
 
+/* route_check.c (linux): 1 if packets to dst are delivered to this host,
+ * 0 if not, -1 if it cannot tell. The server's egress_dst_is_local. */
+int route_dst_is_local(const struct sockaddr_storage *dst);
+
 /* darwin/routing.c — (re)installs ifname's RTF_IFSCOPE host route to the
  * server via that interface's own default gateway (follow-up #F1: without
  * it, a recovered path whose interface flap flushed the unscoped server
@@ -255,6 +264,13 @@ int darwin_pin_socket_to_iface(int fd, const char *ifname, sa_family_t af);
 /* killswitch.c */
 int setup_killswitch(platform_ctx_t *p);
 void cleanup_killswitch(platform_ctx_t *p);
+
+/* linux/killswitch.c — on Linux setup_killswitch() runs once before the
+ * first connect and cleanup_killswitch() once at exit; in between only the
+ * TUN's way through follows the TUN device. No-ops while the kill switch is
+ * off. Declarations are inert on macOS, which does not define them. */
+int killswitch_allow_tun(platform_ctx_t *p);
+void killswitch_disallow_tun(platform_ctx_t *p);
 
 /* darwin/killswitch.c — flushes the pf anchor unconditionally, independent
  * of any platform_ctx_t / killswitch_active state. Darwin-only: called from

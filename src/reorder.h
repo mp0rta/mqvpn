@@ -514,7 +514,7 @@ mqvpn_reorder_config_finalize(mqvpn_reorder_config_t *cfg)
 typedef struct {
     uint64_t delivered_count;
     uint64_t too_late_drop_count;
-    uint64_t too_far_ahead_drop_count;
+    uint64_t too_far_ahead_drop_count; /* always 0: see window_slide_count */
     uint64_t duplicate_drop_count;
     uint64_t per_flow_limit_drop_count;
     uint64_t pool_drop_count;
@@ -522,12 +522,21 @@ typedef struct {
     uint64_t gap_count;         /* §17: wait periods started (arm or restart, §12.2) */
     uint64_t gap_filled_count;  /* §17: periods ended by in-order delivery to the mark */
     uint64_t gap_timeout_count; /* §17: periods ended by timeout skip (§12.1) */
-    uint64_t gap_overflow_count; /* §17: periods ended by overflow_flush (§12.3) */
+    uint64_t gap_overflow_count; /* §17: periods ended by overflow_flush (§12.3)
+                                  * or by a window slide (§13.4) */
     uint64_t gap_demote_count;   /* §17: periods ended by ACK demote flush (§11.6) */
     uint64_t gap_reset_count;    /* §17: periods ended by FLOW_RESET discard (§11.6) */
     uint64_t ack_demote_count;   /* §17: flows demoted to pass-through (§11.6) */
     uint64_t residence_bucket[MQVPN_REORDER_LAT_BUCKETS]; /* added-latency histogram */
     uint64_t residence_max_us;                            /* exact max residence */
+    /* Arrivals at or beyond expected + cap, each of which moved the window
+     * (§13.4). It counts arrivals, not events and not losses: one outage
+     * adds up to cap, and a slide gives up only what was really lost unless
+     * too_late_drop_count rises with it. Steady growth under load means the
+     * window is too small for packet rate x how long a gap is held (raise
+     * CapPackets, and MaxBytesPerFlow with it). Appended last: layout id
+     * changes. */
+    uint64_t window_slide_count;
 } mqvpn_reorder_stats_t;
 
 /* ABI layout fingerprint of mqvpn_reorder_stats_t: folds sizeof + the offsets

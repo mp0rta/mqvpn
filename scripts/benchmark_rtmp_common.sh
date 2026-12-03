@@ -369,7 +369,7 @@ run_publisher() {
         if [ "$SECONDS" -ge "$end" ] && kill -0 "$fpid" 2>/dev/null; then
             # TERM, poll up to 5s, then KILL — ffmpeg blocked in a socket
             # write can ignore TERM; unbounded wait hangs the whole matrix
-            # (same pattern as kill_vpn in benchmark_srt_common.sh:158-176).
+            # (same pattern as kill_vpn in benchmark_srt_common.sh).
             kill "$fpid" 2>/dev/null || true
             local deadline=$((SECONDS + 5))
             while kill -0 "$fpid" 2>/dev/null && [ "$SECONDS" -lt "$deadline" ]; do

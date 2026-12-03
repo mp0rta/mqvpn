@@ -272,6 +272,10 @@ probe_save_tp(const char *d, size_t dl, void *u)
 }
 
 /* Extended CONNECT with the probe's caller-chosen :protocol. */
+/* Key the dispatch probe sends as "authorization: Bearer <key>"; NULL
+ * (the default) sends none, so the server's auth stays open. */
+static const char *g_probe_auth;
+
 static int
 probe_open_request(probe_conn_t *p)
 {
@@ -281,7 +285,8 @@ probe_open_request(probe_conn_t *p)
     if (!req) return -1;
 
     const char *path = p->path ? p->path : "/probe";
-    xqc_http_header_t hdrs[5] = {
+    char bearer[96];
+    xqc_http_header_t hdrs[6] = {
         {.name = {.iov_base = ":method", .iov_len = 7},
          .value = {.iov_base = "CONNECT", .iov_len = 7},
          .flags = 0},
@@ -298,7 +303,15 @@ probe_open_request(probe_conn_t *p)
          .value = {.iov_base = (void *)path, .iov_len = strlen(path)},
          .flags = 0},
     };
-    xqc_http_headers_t headers = {.headers = hdrs, .count = 5, .capacity = 5};
+    xqc_http_headers_t headers = {.headers = hdrs, .count = 5, .capacity = 6};
+    if (g_probe_auth) { /* the server's "authorization: Bearer <key>" */
+        snprintf(bearer, sizeof(bearer), "Bearer %s", g_probe_auth);
+        hdrs[5] =
+            (xqc_http_header_t){.name = {.iov_base = "authorization", .iov_len = 13},
+                                .value = {.iov_base = bearer, .iov_len = strlen(bearer)},
+                                .flags = 0};
+        headers.count = 6;
+    }
 
     /* fin=1: headers-only probe request, no body needed for any of the
      * dispatch branches under test. */
@@ -804,6 +817,77 @@ harness_egress_fd_unregister(int fd, void *user_ctx)
     }
 }
 
+/* Server log capture: harness_start installs capture_log while g_log.on is
+ * set, and the INFO lines it sees land in g_log.buf, one per line. Tests
+ * raise the level with harness_cfg_log_info. */
+static struct {
+    int on;
+    size_t len;
+    char buf[8192];
+} g_log;
+
+static void
+capture_log(mqvpn_log_level_t level, const char *msg, void *user_ctx)
+{
+    (void)user_ctx;
+    size_t n = strlen(msg);
+    if (level != MQVPN_LOG_INFO || g_log.len + n + 2 > sizeof(g_log.buf)) return;
+    memcpy(g_log.buf + g_log.len, msg, n);
+    g_log.len += n;
+    g_log.buf[g_log.len++] = '\n';
+    g_log.buf[g_log.len] = '\0';
+}
+
+/* Fake egress_dst_is_local: a test sets the answer per family before
+ * starting a harness; harness_start installs it only while g_fake_local.on
+ * is set, so every other test keeps the callback NULL. `old_struct_size`
+ * passes a struct_size that ends before the field, as a platform built
+ * against an older header would. `asked` records what each call was given:
+ * the family, the length and the address bytes that length covers. */
+static struct {
+    int on, old_struct_size;
+    int answer4, answer6;
+    int calls;
+    struct {
+        int family;
+        socklen_t len;
+        uint8_t addr[16];
+    } asked[4];
+} g_fake_local;
+
+static int
+fake_egress_dst_is_local(const struct sockaddr *dst, socklen_t dst_len, void *user_ctx)
+{
+    (void)user_ctx;
+    if (g_fake_local.calls < 4) {
+        int i = g_fake_local.calls;
+        g_fake_local.asked[i].family = dst->sa_family;
+        g_fake_local.asked[i].len = dst_len;
+        if (dst->sa_family == AF_INET && dst_len >= sizeof(struct sockaddr_in))
+            memcpy(g_fake_local.asked[i].addr,
+                   &((const struct sockaddr_in *)dst)->sin_addr, 4);
+        else if (dst->sa_family == AF_INET6 && dst_len >= sizeof(struct sockaddr_in6))
+            memcpy(g_fake_local.asked[i].addr,
+                   &((const struct sockaddr_in6 *)dst)->sin6_addr, 16);
+    }
+    g_fake_local.calls++;
+    return dst->sa_family == AF_INET ? g_fake_local.answer4 : g_fake_local.answer6;
+}
+
+/* Asserts the fake's call `i` was asked about `literal` as a whole sockaddr
+ * of its family. */
+static void
+check_asked(int i, const char *literal)
+{
+    uint8_t want[16] = {0};
+    int v6 = strchr(literal, ':') != NULL;
+    ASSERT_EQ(inet_pton(v6 ? AF_INET6 : AF_INET, literal, want), 1);
+    ASSERT_EQ(g_fake_local.asked[i].family, v6 ? AF_INET6 : AF_INET);
+    ASSERT_EQ(g_fake_local.asked[i].len,
+              (socklen_t)(v6 ? sizeof(struct sockaddr_in6) : sizeof(struct sockaddr_in)));
+    ASSERT_EQ(memcmp(g_fake_local.asked[i].addr, want, v6 ? 16 : 4), 0);
+}
+
 /* Everything up to (and including) the QUIC connect. Returns 0 on success;
  * on failure everything partially created is torn down. `cfg_hook`
  * (nullable) runs on the server config after the fixed harness defaults and
@@ -873,6 +957,11 @@ harness_start_opts(harness_t *h, const char *protocol, size_t protocol_len, int 
         svr_cbs.tunnel_config_ready = noop_tunnel_config_ready;
         svr_cbs.egress_fd_register = harness_egress_fd_register;
         svr_cbs.egress_fd_unregister = harness_egress_fd_unregister;
+        if (g_log.on) svr_cbs.log = capture_log;
+        if (g_fake_local.on) svr_cbs.egress_dst_is_local = fake_egress_dst_is_local;
+        if (g_fake_local.old_struct_size)
+            svr_cbs.struct_size =
+                (uint32_t)offsetof(mqvpn_server_callbacks_t, egress_dst_is_local);
 
         h->svr = mqvpn_server_new(svr_cfg, &svr_cbs, h);
         mqvpn_config_free(svr_cfg);
@@ -1457,6 +1546,87 @@ TEST(mqvpn_tcp_v6_tunnel_subnet_denied_gets_403)
     ASSERT_STREQ(status, "403");
 }
 
+TEST(mqvpn_tcp_translated_v4_denied_gets_403)
+{
+    /* Live wiring for the embedded-IPv4 check: NAT64 64:ff9b::7f00:1 and
+     * 6to4 2002:7f00:1:: both embed 127.0.0.1, so the request path must
+     * deny them like the plain IPv4 literal, before any socket exists. */
+    const char *paths[] = {"/.well-known/mqvpn/tcp/64:ff9b::7f00:1/80/",
+                           "/.well-known/mqvpn/tcp/2002:7f00:1::/80/"};
+    for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
+        char status[16] = {0};
+        int rc = run_dispatch_probe_with_path("mqvpn-tcp", 9, paths[i], NULL, status,
+                                              sizeof(status));
+        ASSERT_EQ(rc, 0);
+        ASSERT_STREQ(status, "403");
+    }
+}
+
+static void
+harness_cfg_log_info(mqvpn_config_t *cfg)
+{
+    mqvpn_config_set_log_level(cfg, MQVPN_LOG_INFO);
+}
+
+TEST(mqvpn_tcp_acl_refusal_is_logged)
+{
+    /* An operator must be able to find a refusal: one INFO line per refused
+     * target (the default level shows INFO), the target printed from the
+     * parsed address: the upper-case, dotted-tail spelling below comes out
+     * canonical. A target that is not an IP literal is refused too, and its
+     * text never reaches the log. */
+    const char *paths[] = {"/.well-known/mqvpn/tcp/10.0.0.5/80/",
+                           "/.well-known/mqvpn/tcp/64:FF9B::10.0.5.5/443/",
+                           "/.well-known/mqvpn/tcp/not-an-ip/80/"};
+    const char *lines[] = {
+        "connect-tcp: flow to 10.0.0.5:80 (user (global)) refused by the egress ACL\n",
+        "connect-tcp: flow to [64:ff9b::a00:505]:443 (user (global)) refused by the "
+        "egress ACL\n",
+        "connect-tcp: flow to an unparseable target (user (global)) refused by the "
+        "egress ACL\n"};
+    for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
+        char status[16] = {0};
+        memset(&g_log, 0, sizeof(g_log));
+        g_log.on = 1;
+        int rc = run_dispatch_probe_with_path(
+            "mqvpn-tcp", 9, paths[i], harness_cfg_log_info, status, sizeof(status));
+        g_log.on = 0;
+        ASSERT_EQ(rc, 0);
+        ASSERT_STREQ(status, "403");
+        ASSERT_EQ(strstr(g_log.buf, lines[i]) != NULL, 1);
+    }
+}
+
+static void
+harness_cfg_user_alice_log_info(mqvpn_config_t *cfg)
+{
+    if (mqvpn_config_add_user(cfg, "alice", "alice-test-key") != MQVPN_OK) {
+        printf("FAIL\n    mqvpn_config_add_user rejected valid input\n");
+        exit(1);
+    }
+    mqvpn_config_set_log_level(cfg, MQVPN_LOG_INFO);
+}
+
+TEST(mqvpn_tcp_acl_refusal_names_the_user)
+{
+    /* With auth on, the refusal line names the user the key belongs to. */
+    char status[16] = {0};
+    memset(&g_log, 0, sizeof(g_log));
+    g_log.on = 1;
+    g_probe_auth = "alice-test-key";
+    int rc = run_dispatch_probe_with_path(
+        "mqvpn-tcp", 9, "/.well-known/mqvpn/tcp/10.0.0.5/80/",
+        harness_cfg_user_alice_log_info, status, sizeof(status));
+    g_probe_auth = NULL;
+    g_log.on = 0;
+    ASSERT_EQ(rc, 0);
+    ASSERT_STREQ(status, "403");
+    ASSERT_EQ(strstr(g_log.buf,
+                     "connect-tcp: flow to 10.0.0.5:80 (user alice) refused by the "
+                     "egress ACL\n") != NULL,
+              1);
+}
+
 /* Config hook for hybrid_disabled_gets_501 below: overrides harness_start's
  * default (Enabled=1, see its comment) back to false, matching the real
  * documented default (docs/control-api.md: "[Hybrid] Enabled" is a
@@ -1650,6 +1820,141 @@ TEST(mqvpn_tcp_acl_allow_hole_reaches_real_connect)
 
     harness_stop(&h);
     close(listen_fd);
+}
+
+/* One connect-tcp request with the fake egress_dst_is_local answering
+ * answer4 / answer6; its :status lands in `status`. */
+static void
+probe_with_fake_local(int answer4, int answer6, const char *path,
+                      void (*cfg_hook)(mqvpn_config_t *), char *status, size_t cap)
+{
+    memset(&g_fake_local, 0, sizeof(g_fake_local));
+    g_fake_local.on = 1;
+    g_fake_local.answer4 = answer4;
+    g_fake_local.answer6 = answer6;
+    int rc = run_dispatch_probe_with_path("mqvpn-tcp", 9, path, cfg_hook, status, cap);
+    g_fake_local.on = 0;
+    ASSERT_EQ(rc, 0);
+}
+
+TEST(mqvpn_tcp_own_address_denied_gets_403)
+{
+    /* 192.0.2.1 passes every static rule, so only the platform's "local"
+     * answer can refuse it, before any socket exists. "Cannot tell" (< 0)
+     * refuses it too. */
+    char status[16] = {0};
+    memset(&g_log, 0, sizeof(g_log));
+    g_log.on = 1;
+    probe_with_fake_local(1, 0, "/.well-known/mqvpn/tcp/192.0.2.1/80/",
+                          harness_cfg_log_info, status, sizeof(status));
+    g_log.on = 0;
+    ASSERT_STREQ(status, "403");
+    ASSERT_EQ(g_fake_local.calls, 1);
+    check_asked(0, "192.0.2.1");
+    /* The refusal line names the reason, so an operator can tell it apart. */
+    ASSERT_EQ(strstr(g_log.buf,
+                     "connect-tcp: flow to 192.0.2.1:80 (user (global)) refused by "
+                     "the egress ACL (server's own address)\n") != NULL,
+              1);
+    /* "Cannot tell" refuses too, with its own reason in the log line. */
+    memset(&g_log, 0, sizeof(g_log));
+    g_log.on = 1;
+    probe_with_fake_local(-1, -1, "/.well-known/mqvpn/tcp/192.0.2.1/80/",
+                          harness_cfg_log_info, status, sizeof(status));
+    g_log.on = 0;
+    ASSERT_STREQ(status, "403");
+    ASSERT_EQ(strstr(g_log.buf,
+                     "connect-tcp: flow to 192.0.2.1:80 (user (global)) refused by "
+                     "the egress ACL (could not check whether it is the server's "
+                     "own address)\n") != NULL,
+              1);
+    /* The NAT64 form of 192.0.2.1: its IPv6 address is not local, the IPv4
+     * address inside it is, and both are asked about. */
+    probe_with_fake_local(1, 0, "/.well-known/mqvpn/tcp/64:ff9b::c000:201/80/", NULL,
+                          status, sizeof(status));
+    ASSERT_STREQ(status, "403");
+    ASSERT_EQ(g_fake_local.calls, 2);
+    check_asked(0, "64:ff9b::c000:201");
+    check_asked(1, "192.0.2.1");
+    /* "Cannot tell" for the IPv4 address inside it refuses as well, and the
+     * log says the check failed rather than claiming it is the server's. */
+    memset(&g_log, 0, sizeof(g_log));
+    g_log.on = 1;
+    probe_with_fake_local(-1, 0, "/.well-known/mqvpn/tcp/64:ff9b::c000:201/80/",
+                          harness_cfg_log_info, status, sizeof(status));
+    g_log.on = 0;
+    ASSERT_STREQ(status, "403");
+    ASSERT_EQ(strstr(g_log.buf,
+                     "connect-tcp: flow to [64:ff9b::c000:201]:80 (user (global)) "
+                     "refused by the egress ACL (could not check whether it is "
+                     "the server's own address)\n") != NULL,
+              1);
+}
+
+TEST(mqvpn_tcp_own_address_old_struct_size_ignores_callback)
+{
+    /* A callbacks table whose struct_size ends before egress_dst_is_local
+     * leaves the rule off: the core never calls past the caller's struct. */
+    char status[16] = {0};
+    memset(&g_fake_local, 0, sizeof(g_fake_local));
+    g_fake_local.on = 1;
+    g_fake_local.old_struct_size = 1;
+    g_fake_local.answer4 = 1;
+    int rc = run_dispatch_probe_with_path("mqvpn-tcp", 9,
+                                          "/.well-known/mqvpn/tcp/10.0.0.5/80/", NULL,
+                                          status, sizeof(status));
+    g_fake_local.on = 0;
+    g_fake_local.old_struct_size = 0;
+    ASSERT_EQ(rc, 0);
+    ASSERT_STREQ(status, "403");      /* the RFC 1918 row refuses it */
+    ASSERT_EQ(g_fake_local.calls, 0); /* the callback past struct_size is never called */
+}
+
+TEST(mqvpn_tcp_own_address_allow_hole_reaches_real_connect)
+{
+    /* EgressAllow opens a local destination as it opens the default-deny
+     * rows (the hybrid e2e suites reach listeners on the server's own
+     * loopback this way), and a "not local" answer changes nothing. */
+    int target_port = 0;
+    int listen_fd = open_loopback_listener(&target_port);
+    ASSERT_EQ(listen_fd >= 0, 1);
+    char path[64];
+    snprintf(path, sizeof(path), "/.well-known/mqvpn/tcp/127.0.0.1/%d/", target_port);
+
+    char status[16] = {0};
+    probe_with_fake_local(1, 1, path, harness_cfg_allow_127, status, sizeof(status));
+    ASSERT_STREQ(status, "200");
+    probe_with_fake_local(0, 0, path, harness_cfg_allow_127, status, sizeof(status));
+    ASSERT_STREQ(status, "200");
+    close(listen_fd);
+}
+
+static void
+harness_cfg_allow_127_log_info(mqvpn_config_t *cfg)
+{
+    harness_cfg_allow_127(cfg);
+    mqvpn_config_set_log_level(cfg, MQVPN_LOG_INFO);
+}
+
+TEST(mqvpn_tcp_allowed_flow_logs_no_refusal)
+{
+    /* Only a refusal writes the refusal line: an allowed flow that reaches a
+     * real listener leaves none. */
+    int target_port = 0;
+    int listen_fd = open_loopback_listener(&target_port);
+    ASSERT_EQ(listen_fd >= 0, 1);
+    char path[64];
+    snprintf(path, sizeof(path), "/.well-known/mqvpn/tcp/127.0.0.1/%d/", target_port);
+    char status[16] = {0};
+    memset(&g_log, 0, sizeof(g_log));
+    g_log.on = 1;
+    int rc = run_dispatch_probe_with_path(
+        "mqvpn-tcp", 9, path, harness_cfg_allow_127_log_info, status, sizeof(status));
+    g_log.on = 0;
+    close(listen_fd);
+    ASSERT_EQ(rc, 0);
+    ASSERT_STREQ(status, "200");
+    ASSERT_EQ(strstr(g_log.buf, "refused by the egress ACL") == NULL, 1);
 }
 
 TEST(mqvpn_tcp_connect_timeout_gets_504)
@@ -3720,6 +4025,210 @@ TEST(acl_v6_ungated_prefix0_would_deny_all_regression)
     ASSERT_EQ(allowed, 0); /* demonstrates the bug this gate prevents */
 }
 
+/* ── svr_tcp_egress_acl_decide_target — the whole target, embedded IPv4 included ── */
+
+/* Decides `literal` (v4 or v6 text) as the request path does: tunnels[0] is
+ * `tunnel_v4`, tunnels[1] is NEUTRAL_TUNNEL_V6, and is_local carries the
+ * platform's answers for the target and for the IPv4 address inside it. */
+static int
+decide_target_as(const char *literal, const mqvpn_cidr_entry_t *allow, int n_allow,
+                 const mqvpn_cidr_entry_t *deny, int n_deny,
+                 const mqvpn_cidr_entry_t *tunnel_v4, const uint8_t is_local[2])
+{
+    const mqvpn_cidr_entry_t tunnels[2] = {*tunnel_v4, NEUTRAL_TUNNEL_V6};
+    uint8_t addr[16] = {0};
+    uint8_t family = strchr(literal, ':') ? 6 : 4;
+    if (family == 6)
+        ipv6_addr(literal, addr);
+    else
+        ASSERT_EQ(inet_pton(AF_INET, literal, addr), 1);
+    return svr_tcp_egress_acl_decide_target(family, addr, allow, n_allow, deny, n_deny,
+                                            tunnels, is_local);
+}
+
+static const uint8_t NOT_LOCAL[2] = {0, 0};
+
+static int
+decide_target(const char *literal, const mqvpn_cidr_entry_t *allow, int n_allow,
+              const mqvpn_cidr_entry_t *deny, int n_deny,
+              const mqvpn_cidr_entry_t *tunnel_v4)
+{
+    return decide_target_as(literal, allow, n_allow, deny, n_deny, tunnel_v4, NOT_LOCAL);
+}
+
+TEST(acl_target_translated_v4_meets_default_deny)
+{
+    /* NAT64 well-known prefix: IPv4 in the last 32 bits (RFC 6052 §2.2).
+     * 6to4: IPv4 in bits 16-47 (RFC 3056 §2); 2002:c0a8:101:: is 192.168.1.1
+     * only when read from byte 2, so a wrong offset lets it through. */
+    ASSERT_EQ(decide_target("64:ff9b::7f00:1", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL), 0);
+    ASSERT_EQ(decide_target("64:ff9b::a00:5", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL), 0);
+    ASSERT_EQ(decide_target("2002:7f00:1::", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL), 0);
+    ASSERT_EQ(decide_target("2002:c0a8:101::1", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL), 0);
+    /* Public IPv4 behind either prefix stays reachable. */
+    ASSERT_EQ(decide_target("64:ff9b::808:808", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL), 1);
+    ASSERT_EQ(decide_target("2002:808:808::1", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL), 1);
+}
+
+TEST(acl_target_translated_v4_meets_deny_and_tunnel)
+{
+    /* EgressDeny and the v4 tunnel subnet use TEST-NET-3, outside every
+     * default-deny row, so only the embedded-address check can deny. The
+     * neighbour .8 pins the offset. */
+    mqvpn_cidr_entry_t deny[1] = {{4, 32, {203, 0, 113, 7}}};
+    ASSERT_EQ(decide_target("64:ff9b::cb00:7107", NULL, 0, deny, 1, &NEUTRAL_TUNNEL), 0);
+    ASSERT_EQ(decide_target("2002:cb00:7107::1", NULL, 0, deny, 1, &NEUTRAL_TUNNEL), 0);
+    ASSERT_EQ(decide_target("64:ff9b::cb00:7108", NULL, 0, deny, 1, &NEUTRAL_TUNNEL), 1);
+
+    mqvpn_cidr_entry_t tunnel_v4 = {4, 24, {203, 0, 113}};
+    ASSERT_EQ(decide_target("64:ff9b::cb00:7105", NULL, 0, NULL, 0, &tunnel_v4), 0);
+    ASSERT_EQ(decide_target("2002:cb00:7105::1", NULL, 0, NULL, 0, &tunnel_v4), 0);
+    /* The tunnel subnet is checked before EgressAllow, so no allow reopens it. */
+    mqvpn_cidr_entry_t allow_tunnel[1] = {{4, 24, {203, 0, 113}}};
+    ASSERT_EQ(decide_target("64:ff9b::cb00:7105", allow_tunnel, 1, NULL, 0, &tunnel_v4),
+              0);
+}
+
+TEST(acl_target_allow_and_deny_follow_each_destination)
+{
+    /* EgressAllow for the IPv4 range opens its translated forms too (the
+     * restore path for the compatibility change), and the direct target... */
+    mqvpn_cidr_entry_t allow_v4[1] = {{4, 8, {10}}};
+    ASSERT_EQ(decide_target("64:ff9b::a00:5", allow_v4, 1, NULL, 0, &NEUTRAL_TUNNEL), 1);
+    ASSERT_EQ(decide_target("2002:a00:5::1", allow_v4, 1, NULL, 0, &NEUTRAL_TUNNEL), 1);
+    ASSERT_EQ(decide_target("10.0.0.5", allow_v4, 1, NULL, 0, &NEUTRAL_TUNNEL), 1);
+    /* ...but an allow that covers only the IPv6 form does not open the IPv4
+     * address behind it, as IPV6_V6ONLY does for v4-mapped. */
+    mqvpn_cidr_entry_t allow_all_v6[1] = {{6, 0, {0}}};
+    ASSERT_EQ(decide_target("64:ff9b::7f00:1", allow_all_v6, 1, NULL, 0, &NEUTRAL_TUNNEL),
+              0);
+    mqvpn_cidr_entry_t allow_nat64[1] = {{6, 96, {0x00, 0x64, 0xff, 0x9b}}};
+    ASSERT_EQ(decide_target("64:ff9b::a00:5", allow_nat64, 1, NULL, 0, &NEUTRAL_TUNNEL),
+              0);
+    /* A rule on the IPv6 form still applies to it. */
+    mqvpn_cidr_entry_t deny_nat64[1] = {{6, 96, {0x00, 0x64, 0xff, 0x9b}}};
+    ASSERT_EQ(decide_target("64:ff9b::808:808", NULL, 0, deny_nat64, 1, &NEUTRAL_TUNNEL),
+              0);
+}
+
+TEST(acl_target_ipv6_rules_still_bind_the_translated_form)
+{
+    /* An IPv4 EgressAllow for the embedded address does not override an
+     * IPv6 EgressDeny on the translated form: both destinations must pass. */
+    mqvpn_cidr_entry_t allow_v4[1] = {{4, 24, {10, 0, 5}}};
+    mqvpn_cidr_entry_t deny_nat64[1] = {{6, 96, {0x00, 0x64, 0xff, 0x9b}}};
+    ASSERT_EQ(
+        decide_target("64:ff9b::a00:505", allow_v4, 1, deny_nat64, 1, &NEUTRAL_TUNNEL),
+        0);
+
+    /* A translated target inside the IPv6 tunnel subnet (Subnet6) is refused
+     * like any other address in it, although its IPv4 address passes. */
+    const mqvpn_cidr_entry_t tunnels[2] = {
+        NEUTRAL_TUNNEL, {6, 112, {0x20, 0x02, 0xcb, 0x00, 0x71, 0x05}}};
+    uint8_t addr[16];
+    ipv6_addr("2002:cb00:7105::5", addr);
+    ASSERT_EQ(
+        svr_tcp_egress_acl_decide_target(6, addr, NULL, 0, NULL, 0, tunnels, NOT_LOCAL),
+        0);
+}
+
+TEST(acl_target_teredo_is_plain_ipv6)
+{
+    /* Teredo 2001:0::/32 has no default-deny row: judged as plain IPv6. */
+    ASSERT_EQ(decide_target("2001:0:cb00:7101::1", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL), 1);
+}
+
+TEST(acl_target_ipv4_is_never_read_as_6to4)
+{
+    /* 32.2.192.168 starts with the bytes 0x20 0x02, like 2002::/16. Read as
+     * 6to4 it would yield 192.168.0.0 and be refused; as the IPv4 address it
+     * is, it is public and allowed. */
+    ASSERT_EQ(decide_target("32.2.192.168", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL), 1);
+}
+
+TEST(acl_target_prefix_neighbours_are_plain_ipv6)
+{
+    /* Just outside each translated prefix, with 127.0.0.1 where a too-wide
+     * prefix would read it: plain IPv6, allowed by default. 2003:7f00:1::
+     * falls inside 2002::/16 widened to /15, 2001:7f00:1:: inside /14,
+     * 64:ff9b::1:7f00:1 inside 64:ff9b::/96 widened to /95, and
+     * 64:ff9b:1::7f00:1 inside /47. */
+    ASSERT_EQ(decide_target("2003:7f00:1::", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL), 1);
+    ASSERT_EQ(decide_target("2001:7f00:1::", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL), 1);
+    ASSERT_EQ(decide_target("64:ff9b::1:7f00:1", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL), 1);
+    ASSERT_EQ(decide_target("64:ff9b:1::7f00:1", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL), 1);
+}
+
+TEST(acl_target_other_targets_unchanged)
+{
+    /* Outside every translated prefix the target-level decision is exactly
+     * svr_tcp_egress_acl_decide with the family's tunnel. */
+    ASSERT_EQ(decide_target("2606:4700::1", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL), 1);
+    ASSERT_EQ(decide_target("8.8.8.8", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL), 1);
+    ASSERT_EQ(decide_target("10.0.0.5", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL), 0);
+    ASSERT_EQ(decide_target("198.51.100.5", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL), 0);
+    ASSERT_EQ(decide_target("2001:db8::5", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL), 0);
+    /* v4-mapped: denied by default, and an allow covering it still lets it
+     * through to IPV6_V6ONLY, as before. */
+    mqvpn_cidr_entry_t allow_mapped[1] = {{6, 96, {[10] = 0xff, [11] = 0xff}}};
+    ASSERT_EQ(decide_target("::ffff:127.0.0.1", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL), 0);
+    ASSERT_EQ(
+        decide_target("::ffff:127.0.0.1", allow_mapped, 1, NULL, 0, &NEUTRAL_TUNNEL), 1);
+}
+
+TEST(acl_target_own_address_refused_unless_allowed)
+{
+    static const uint8_t local[2] = {1, 0};
+    /* A public address of the server itself is refused like a default-deny
+     * row (198.18.0.0/15 and 2606:4700::/32 pass every static rule)... */
+    ASSERT_EQ(decide_target_as("198.18.0.1", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL, local),
+              0);
+    ASSERT_EQ(decide_target_as("2606:4700::1", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL, local),
+              0);
+    /* ...and an EgressAllow covering it opens it. */
+    mqvpn_cidr_entry_t allow[2] = {{4, 24, {198, 18, 0}},
+                                   {6, 32, {0x26, 0x06, 0x47, 0x00}}};
+    ASSERT_EQ(decide_target_as("198.18.0.1", allow, 2, NULL, 0, &NEUTRAL_TUNNEL, local),
+              1);
+    ASSERT_EQ(decide_target_as("2606:4700::1", allow, 2, NULL, 0, &NEUTRAL_TUNNEL, local),
+              1);
+    /* The tunnel subnet still comes first: the server's tunnel address
+     * stays refused with an allow. */
+    mqvpn_cidr_entry_t tunnel_v4 = {4, 24, {198, 18, 0}};
+    ASSERT_EQ(decide_target_as("198.18.0.1", allow, 2, NULL, 0, &tunnel_v4, local), 0);
+    /* Loopback: the default-deny row and this rule agree, and one
+     * EgressAllow opens both. */
+    mqvpn_cidr_entry_t allow_lo[1] = {{4, 32, {127, 0, 0, 1}}};
+    ASSERT_EQ(decide_target_as("127.0.0.1", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL, local), 0);
+    ASSERT_EQ(decide_target_as("127.0.0.1", allow_lo, 1, NULL, 0, &NEUTRAL_TUNNEL, local),
+              1);
+}
+
+TEST(acl_target_own_address_inside_translated_v4)
+{
+    static const uint8_t local_v4[2] = {0, 1};
+    /* 64:ff9b::c612:1 and 2002:c612:1:: lead to 198.18.0.1: refused when
+     * that address is the server's own... */
+    ASSERT_EQ(
+        decide_target_as("64:ff9b::c612:1", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL, local_v4),
+        0);
+    ASSERT_EQ(
+        decide_target_as("2002:c612:1::1", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL, local_v4),
+        0);
+    /* ...opened by an IPv4 allow for it, not by an IPv6 one. */
+    mqvpn_cidr_entry_t allow_v4[1] = {{4, 24, {198, 18, 0}}};
+    mqvpn_cidr_entry_t allow_all_v6[1] = {{6, 0, {0}}};
+    ASSERT_EQ(decide_target_as("64:ff9b::c612:1", allow_v4, 1, NULL, 0, &NEUTRAL_TUNNEL,
+                               local_v4),
+              1);
+    ASSERT_EQ(decide_target_as("64:ff9b::c612:1", allow_all_v6, 1, NULL, 0,
+                               &NEUTRAL_TUNNEL, local_v4),
+              0);
+    /* The answer for an embedded address is not read when there is none. */
+    ASSERT_EQ(decide_target_as("198.18.0.1", NULL, 0, NULL, 0, &NEUTRAL_TUNNEL, local_v4),
+              1);
+}
+
 /* ── svr_get_egress_policy — has_v6 gate (Task 6.2) ──
  *
  * Direct unit tests of the real function (not just a stand-in shape passed
@@ -3728,6 +4237,34 @@ TEST(acl_v6_ungated_prefix0_would_deny_all_regression)
  * bind/start/live dispatch needed — this function only reads s->config and
  * s->pool, both fully populated by mqvpn_server_new() alone. Available here
  * because hybrid/tcp_egress.h already pulls in mqvpn_server_internal.h. */
+
+TEST(egress_dst_is_local_null_callback_means_not_local)
+{
+    /* The rule is off without the callback: the passthrough answers "not
+     * local", never "cannot tell" (which would refuse everything EgressAllow
+     * does not cover). With the callback, its answer comes through as is. */
+    for (int with_cb = 0; with_cb < 2; with_cb++) {
+        mqvpn_config_t *cfg = mqvpn_config_new();
+        mqvpn_config_set_listen(cfg, "0.0.0.0", 443);
+        mqvpn_config_set_subnet(cfg, "10.0.0.0/24");
+        mqvpn_config_set_tls_cert(cfg, TEST_CERT_FILE, TEST_KEY_FILE);
+        mqvpn_config_set_log_level(cfg, MQVPN_LOG_ERROR);
+        mqvpn_server_callbacks_t cbs = MQVPN_SERVER_CALLBACKS_INIT;
+        cbs.tun_output = counting_tun_output;
+        cbs.tunnel_config_ready = noop_tunnel_config_ready;
+        if (with_cb) cbs.egress_dst_is_local = fake_egress_dst_is_local;
+        mqvpn_server_t *svr = mqvpn_server_new(cfg, &cbs, NULL);
+        mqvpn_config_free(cfg);
+        ASSERT_EQ(svr != NULL, 1);
+
+        memset(&g_fake_local, 0, sizeof(g_fake_local));
+        g_fake_local.answer4 = -1;
+        const uint8_t addr[16] = {192, 0, 2, 1};
+        ASSERT_EQ(svr_egress_dst_is_local(svr, 4, addr), with_cb ? -1 : 0);
+        ASSERT_EQ(g_fake_local.calls, with_cb);
+        mqvpn_server_destroy(svr);
+    }
+}
 
 TEST(get_egress_policy_v6_tunnel_unset_without_subnet6)
 {
@@ -3905,8 +4442,15 @@ main(void)
     run_mqvpn_tcp_acl_denied_gets_403();
     run_mqvpn_tcp_v6_loopback_denied_gets_403();
     run_mqvpn_tcp_v6_tunnel_subnet_denied_gets_403();
+    run_mqvpn_tcp_translated_v4_denied_gets_403();
+    run_mqvpn_tcp_acl_refusal_is_logged();
+    run_mqvpn_tcp_acl_refusal_names_the_user();
     run_hybrid_disabled_gets_501();
     run_mqvpn_tcp_acl_allow_hole_reaches_real_connect();
+    run_mqvpn_tcp_own_address_denied_gets_403();
+    run_mqvpn_tcp_own_address_old_struct_size_ignores_callback();
+    run_mqvpn_tcp_own_address_allow_hole_reaches_real_connect();
+    run_mqvpn_tcp_allowed_flow_logs_no_refusal();
     run_mqvpn_tcp_connect_timeout_gets_504();
     run_mqvpn_tcp_global_cap_gets_503();
     run_mqvpn_tcp_invalid_hybrid_field_sanitized_acl_survives();
@@ -3958,6 +4502,17 @@ main(void)
     run_acl_v6_allow_beats_deny();
     run_acl_v6_tunnel_unset_allows_public_gua();
     run_acl_v6_ungated_prefix0_would_deny_all_regression();
+    run_acl_target_translated_v4_meets_default_deny();
+    run_acl_target_translated_v4_meets_deny_and_tunnel();
+    run_acl_target_allow_and_deny_follow_each_destination();
+    run_acl_target_ipv6_rules_still_bind_the_translated_form();
+    run_acl_target_teredo_is_plain_ipv6();
+    run_acl_target_ipv4_is_never_read_as_6to4();
+    run_acl_target_prefix_neighbours_are_plain_ipv6();
+    run_acl_target_other_targets_unchanged();
+    run_acl_target_own_address_refused_unless_allowed();
+    run_acl_target_own_address_inside_translated_v4();
+    run_egress_dst_is_local_null_callback_means_not_local();
     run_get_egress_policy_v6_tunnel_unset_without_subnet6();
     run_get_egress_policy_v6_tunnel_set_when_subnet6_configured();
     run_parse_path_accepts_valid();

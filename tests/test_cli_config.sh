@@ -42,6 +42,9 @@ expect_error 'error: --user name exceeds 63 bytes' --mode server --user "$name:k
 expect_error 'error: --user: the IP is not an IPv4 address' \
     --mode server --user alice:key:10.0.0.999
 expect_error "a key cannot contain ':'" --mode server --user alice:key:10.0.0.1/24
+for n in 0 255 -1 abc 64x; do
+    expect_error 'error: --max-clients must be 1..254' --mode server --auth-key test --max-clients "$n"
+done
 
 # Invalid JSON users must explain the failure before startup, in either form.
 for bad in '{"users":"x"}' \

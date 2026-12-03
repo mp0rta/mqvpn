@@ -5,7 +5,7 @@
  * libmqvpn — Multipath QUIC VPN library
  *
  * Public API header (single file).
- * Version: 0.20.0 (callback ABI version 3)
+ * Version: 0.21.0 (callback ABI version 3)
  *
  * Thread safety: All functions must be called from a single thread
  * (the "tick thread"). Debug builds assert this (ASSERT_TICK_THREAD inside the library).
@@ -38,7 +38,7 @@ extern "C" {
 /* ─── Version ─── */
 
 #define MQVPN_VERSION_MAJOR 0
-#define MQVPN_VERSION_MINOR 20
+#define MQVPN_VERSION_MINOR 21
 #define MQVPN_VERSION_PATCH 0
 
 /* ─── ABI ─── */
@@ -641,6 +641,21 @@ typedef struct {
     void (*egress_fd_register)(int fd, int want_read, int want_write, void *fd_ctx,
                                void *user_ctx);
     void (*egress_fd_unregister)(int fd, void *user_ctx);
+
+    /* The server's own addresses, for the connect-tcp egress ACL — appended
+     * under ABI 3 (additive struct_size growth; OPTIONAL). Called once per
+     * connect-tcp request for each destination it reaches: the target, and
+     * the IPv4 address inside a NAT64 64:ff9b::/96 or 6to4 2002::/16 target.
+     * dst is an AF_INET or AF_INET6 sockaddr with port 0. Return 1 if
+     * packets to dst would be delivered to this host, 0 if not, < 0 if that
+     * cannot be told. A local destination is refused like the built-in
+     * private ranges unless EgressAllow covers it, and < 0 counts as local
+     * (fail closed). NULL disables the check: a platform that leaves it NULL
+     * lets clients reach services on the server host through its own
+     * addresses. Runs on the tick thread, so it must answer without waiting;
+     * the Linux platform asks the kernel with one RTM_GETROUTE. */
+    int (*egress_dst_is_local)(const struct sockaddr *dst, socklen_t dst_len,
+                               void *user_ctx);
 } mqvpn_server_callbacks_t;
 
 #define MQVPN_SERVER_CALLBACKS_INIT                      \
@@ -931,6 +946,8 @@ MQVPN_API int mqvpn_config_set_subnet(mqvpn_config_t *cfg, const char *cidr);
 MQVPN_API int mqvpn_config_set_subnet6(mqvpn_config_t *cfg, const char *cidr6);
 MQVPN_API int mqvpn_config_set_tls_cert(mqvpn_config_t *cfg, const char *cert,
                                         const char *key);
+/* max is 1..254, the size of the server's address pool; any other value returns
+ * MQVPN_ERR_INVALID_ARG and changes nothing. */
 MQVPN_API int mqvpn_config_set_max_clients(mqvpn_config_t *cfg, int max);
 
 /* ─── Client API ─── */
@@ -1136,7 +1153,11 @@ MQVPN_API int mqvpn_client_get_paths(const mqvpn_client_t *client, mqvpn_path_in
 MQVPN_API int mqvpn_client_get_interest(const mqvpn_client_t *client,
                                         mqvpn_interest_t *out);
 
-/* Set resolved server address (must be called before connect) */
+/* Set resolved server address (must be called before connect). It is also
+ * the address the hybrid classifier keeps on the raw lane (TCP to it never
+ * enters the TCP lane), and calling this again replaces it for both. An
+ * addrlen shorter than a sockaddr_in or longer than a sockaddr_storage
+ * returns MQVPN_ERR_INVALID_ARG and changes nothing. */
 MQVPN_API int mqvpn_client_set_server_addr(mqvpn_client_t *client,
                                            const struct sockaddr *addr,
                                            socklen_t addrlen);

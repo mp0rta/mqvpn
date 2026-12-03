@@ -41,6 +41,8 @@ data class DemoSettings(
     val backupPaths: Set<String> = setOf(PathType.CELLULAR.name),
     /** Pin of the server's public key from a connection link; "" = none. Never set together with [insecure]. */
     val serverPin: String = "",
+    /** Find the packet size each connection carries; the server must enable it too. */
+    val pmtud: Boolean = false,
 ) {
     enum class SchedulerChoice { DEFAULT, MIN_RTT, WLB, FAILOVER }
 
@@ -106,6 +108,7 @@ data class DemoSettings(
             hybridEnabled = hybridEnabled,
             hybridTcpMode = hybridTcpModeEnum(),
             bluetoothPathEnabled = bluetoothPathEnabled,
+            pmtud = pmtud,
             wifiPathEnabled = pathWifi,
             cellularPathEnabled = pathCellular,
             ethernetPathEnabled = pathEthernet,

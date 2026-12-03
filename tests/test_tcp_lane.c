@@ -274,7 +274,7 @@ cli_tcp_lane_h3_close(void *h3_request)
  * buffered right now" signal.
  *
  * fin is LEVEL-TRIGGERED, like the real xquic (tcp_lane.h H3_RECV contract,
- * xqc_h3_request.c:795-801): once any entry with fin=1 has been delivered,
+ * xqc_h3_request_recv_body()): once any entry with fin=1 has been delivered,
  * an exhausted script returns 0 with *fin=1 instead of AGAIN — every later
  * call re-reports the fin. The downlink drain's stash path DEPENDS on this
  * (it drops the local fin flag when a data+fin chunk gets stashed and
@@ -2359,7 +2359,7 @@ test_downlink_fin_stashed_with_data(void)
      * fails. The drain stashes the chunk and BREAKS BEFORE its fin check —
      * the local fin flag is deliberately discarded, relying on recv's
      * level-triggered re-report (tcp_lane.h H3_RECV contract,
-     * xqc_h3_request.c:795-801) at the resumed drain. This test is what
+     * xqc_h3_request_recv_body()) at the resumed drain. This test is what
      * makes that reliance a pinned regression: an edge-triggered recv (or a
      * future drain refactor that honors only an edge-triggered reading of
      * the contract) loses the FIN here and never reaches tcp_shutdown. */

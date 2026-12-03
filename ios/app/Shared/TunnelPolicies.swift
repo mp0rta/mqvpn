@@ -150,6 +150,26 @@ struct ProtectionSettings: Equatable, ProviderConfigSection {
     }
 }
 
+/// How QUIC packets are sized for the network. `pmtud` finds the size each
+/// path carries (the server must enable it too); off = the core's fixed size.
+struct PacketSizeSettings: Equatable, ProviderConfigSection {
+    var pmtud: Bool = false
+
+    private enum Key {
+        static let pmtud = "pmtud"
+    }
+
+    init(pmtud: Bool = false) { self.pmtud = pmtud }
+
+    init(providerConfiguration dict: [String: Any]?) {
+        self.init(pmtud: readBool(dict, Key.pmtud, false))
+    }
+
+    func merged(into dict: inout [String: Any]) {
+        dict[Key.pmtud] = NSNumber(value: pmtud)
+    }
+}
+
 /// Which transports a session may use, and which of them are backups
 /// (SplitSettings.usesBackupPaths). All-off is a configuration error the
 /// provider refuses to start with; it is never silently widened. A new

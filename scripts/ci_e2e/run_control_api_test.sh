@@ -81,7 +81,7 @@ bench_check_deps
 # Probe whether the mqvpn binary supports the backup_fec scheduler. Two cases
 # get caught:
 #   (1) FEC-disabled current build → main.c emits "requires rebuild ..." at
-#       --scheduler parse (see src/main.c:356-363).
+#       --scheduler parse (see main() in src/main.c).
 #   (2) Pre-backup_fec ancient build → --help has only "minrtt|wlb" and the
 #       parser rejects backup_fec with a generic "must be 'minrtt' or 'wlb'".
 # The cleanest discriminator is the --help text: backup_fec is mentioned
@@ -291,8 +291,8 @@ relaunch_server_in_ns() {
 # --- Client launcher with a custom auth-key ---
 #
 # bench_start_vpn_client always uses $_BENCH_PSK; we need to authenticate as
-# alice / dave / etc. with their per-user keys. Mirrors the helper at
-# bench_env_setup.sh:162 but takes the auth-key as the first argument.
+# alice / dave / etc. with their per-user keys. Mirrors the helper
+# bench_start_vpn_client in bench_env_setup.sh but takes the auth-key as the first argument.
 #
 # Tracks PID in $_BENCH_CLIENT_PID so bench_cleanup still works.
 start_client_with_auth_key() {
@@ -309,7 +309,7 @@ start_client_with_auth_key() {
 
     # NOTE: --server uses IP_A_SERVER_ADDR (the physical Path-A listen IP, 10.100.0.1),
     # NOT TUNNEL_SERVER_IP (which is the VPN VIP — that doesn't exist until the tunnel
-    # is up). bench_start_vpn_client also uses IP_A_SERVER_ADDR (bench_env_setup.sh:176).
+    # is up). bench_start_vpn_client also uses IP_A_SERVER_ADDR (bench_env_setup.sh).
     # shellcheck disable=SC2086
     ip netns exec "$NS_CLIENT" "$MQVPN" --mode client \
         --server "${IP_A_SERVER_ADDR}:${VPN_LISTEN_PORT}" \
@@ -581,7 +581,7 @@ if c.get("user") != "alice":
 paths = c.get("paths") or []
 if not paths:
     print("paths empty"); sys.exit(1)
-# pkt_sent is per-path (control_socket.c:169); sum across paths.
+# pkt_sent is per-path (ctrl_cmd_get_status() in control_socket.c); sum across paths.
 total_pkt_sent = sum(p.get("pkt_sent", 0) for p in paths)
 if total_pkt_sent <= 0:
     print(f"total pkt_sent across paths = {total_pkt_sent}"); sys.exit(1)
@@ -750,7 +750,7 @@ test_phase_c_lifecycle() {
     # server-side authoritative signal:
     #   (a) inner ping fails (tunnel never came up)
     #   (b) get_status still shows zero clients (nobody slipped through auth)
-    #   (c) server log records "authentication failed" (mqvpn_server.c:801) —
+    #   (c) server log records "authentication failed" (svr_connect_ip_on_request() in mqvpn_server.c) —
     #       this is the load-bearing assertion that the server rejected the
     #       request specifically because the credential was revoked.
     local reconnect_log="${LOG_DIR}/phase_c_reconnect.log"
@@ -771,7 +771,7 @@ test_phase_c_lifecycle() {
     fi
 
     # (c) Server log must contain "authentication failed" emitted from
-    # mqvpn_server.c:801 ("authentication failed: invalid or missing PSK").
+    # svr_connect_ip_on_request() in mqvpn_server.c ("authentication failed: invalid or missing PSK").
     # `$server_log` was set at the top of this phase function.
     if ! grep -q 'authentication failed' "$server_log" 2>/dev/null; then
         echo "  reconnect: server log lacks 'authentication failed' message"
@@ -812,7 +812,7 @@ test_phase_d_security() {
     fi
     # NS_SERVER's veth IP on Path A is the well-known IP_A_SERVER_ADDR (10.100.0.1).
     # NB: the device on the server side is VETH_A1, not VETH_A0 — VETH_A0 is moved
-    # to NS_CLIENT at bench_env_setup.sh:79. Use the IP directly to avoid lookups.
+    # to NS_CLIENT in bench_env_setup.sh's bench_setup_netns_n. Use the IP directly to avoid lookups.
     local server_veth_ip="$IP_A_SERVER_ADDR"
     if ! expect_refused "$NS_CLIENT" "$server_veth_ip" "$CTRL_PORT"; then
         echo "  D1 NS_CLIENT $server_veth_ip:$CTRL_PORT should be refused"; return 1
@@ -1082,7 +1082,7 @@ c = clients[0]
 paths = c.get("paths") or []
 if not paths:
     print("paths empty"); sys.exit(1)
-# pkt_sent is per-path (control_socket.c:169); sum across paths.
+# pkt_sent is per-path (ctrl_cmd_get_status() in control_socket.c); sum across paths.
 total_pkt_sent = sum(p.get("pkt_sent", 0) for p in paths)
 if total_pkt_sent <= 0:
     print(f"total pkt_sent across paths = {total_pkt_sent}"); sys.exit(1)

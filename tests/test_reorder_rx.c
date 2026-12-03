@@ -100,8 +100,8 @@ test_ring_empty_when_slots_null(void)
 static void
 test_ring_offbyone(void)
 {
-    /* §13.4 / §24.9: with cap=C, seq==expected+C rejected (>=cap),
-     * seq==expected+C-1 accepted. The far-ahead test is a pure cap check that
+    /* §13.4 / §24.9: with cap=C, seq==expected+C is beyond the window (>=cap),
+     * seq==expected+C-1 inside it. The far-ahead test is a pure cap check that
      * must work even before slots are allocated (§24.9 line 1131). */
     uint32_t C = 16;
     struct ring r;
@@ -393,33 +393,180 @@ test_rx_late_drop(void)
     mqvpn_reorder_rx_free(rx);
 }
 
+/* Feed one 100-byte-payload packet of the test flow; `tag` is what the
+ * recorder sees. */
 static void
-test_rx_far_ahead_drop(void)
+feed(mqvpn_reorder_rx_t *rx, uint64_t seq, uint16_t tag, uint64_t now_us)
 {
-    /* seq - expected >= cap dropped (too_far_ahead). */
+    uint8_t buf[256];
+    size_t n = build_reorder_dgram(buf, 0, seq, tag, 5000, 443, 100);
+    mqvpn_reorder_rx_on_packet(rx, buf, n, now_us);
+}
+
+static void
+test_rx_far_ahead_slides_window(void)
+{
+    /* seq - expected >= cap: the window slides so the arrival is its last slot
+     * (§13.4); the arrival is buffered, not dropped. */
     recorder_t rec = {0};
     mqvpn_reorder_config_t c = rx_cfg();
     c.cap_packets_per_flow = 16;
     mqvpn_reorder_rx_t *rx = mqvpn_reorder_rx_new(&c, 0x1, mock_deliver, &rec);
-    uint8_t buf[256];
 
-    /* cold-start seq 0 → expected=1 */
-    size_t n = build_reorder_dgram(buf, 0, 0, 1, 5000, 443, 100);
-    mqvpn_reorder_rx_on_packet(rx, buf, n, 1);
+    feed(rx, 0, 1, 1); /* cold-start seq 0 → expected=1 */
     mqvpn_reorder_flow_t *f = only_flow(rx);
 
-    /* seq 17: 17 - 1 = 16 >= cap 16 → far-ahead drop. */
-    n = build_reorder_dgram(buf, 0, 17, 2, 5000, 443, 100);
-    mqvpn_reorder_rx_on_packet(rx, buf, n, 2);
-    ASSERT_EQ_INT(rec.n, 1, "far-ahead not delivered");
-    ASSERT_EQ_INT(f->stats.too_far_ahead_drop_count, 1, "too_far_ahead counted");
-    ASSERT_TRUE(ring_empty(&f->buffer), "not buffered");
-    ASSERT_TRUE(invariant_holds(rx), "invariant after far-ahead drop");
-
-    /* boundary: seq 16: 16 - 1 = 15 = cap-1 → buffered (accepted). */
-    n = build_reorder_dgram(buf, 0, 16, 3, 5000, 443, 100);
-    mqvpn_reorder_rx_on_packet(rx, buf, n, 3);
+    /* boundary: seq 16: 16 - 1 = 15 = cap-1 → in the window, no slide. */
+    feed(rx, 16, 2, 2);
     ASSERT_TRUE(ring_contains(&f->buffer, 16), "cap-1 boundary buffered");
+    ASSERT_EQ_INT((int)f->expected, 1, "in-window arrival leaves the window alone");
+
+    /* seq 40: 40 - 1 = 39 >= cap 16 → origin 25. Seq 16 is below it: delivered,
+     * its gap given up, and that ends the period as an overflow. */
+    feed(rx, 40, 3, 3);
+    ASSERT_EQ_INT(rec.n, 2, "buffered packet below the new origin delivered");
+    ASSERT_EQ_INT(rec.tags[1], 2, "it is seq 16");
+    ASSERT_EQ_INT((int)f->expected, 25, "window origin = seq - cap + 1");
+    ASSERT_TRUE(ring_contains(&f->buffer, 40), "far-ahead arrival buffered");
+    ASSERT_EQ_INT(f->stats.too_far_ahead_drop_count, 0, "nothing dropped as far-ahead");
+    ASSERT_EQ_INT(f->stats.window_slide_count, 1, "the slide is counted");
+    ASSERT_EQ_INT(f->stats.gap_overflow_count, 1, "the slide ended the period");
+    ASSERT_TRUE(f->gap_timer_active, "a new period waits for the arrival's gap");
+    ASSERT_TRUE(invariant_holds(rx), "invariant after a slide");
+
+    /* A packet still in flight behind the arrival keeps its place. */
+    feed(rx, 30, 4, 4);
+    ASSERT_TRUE(ring_contains(&f->buffer, 30),
+                "straggler inside the new window buffered");
+
+    /* The wait runs out: both come out in order. */
+    mqvpn_reorder_rx_tick(rx, 4 + (uint64_t)c.max_wait_ms * 1000 + 1000);
+    ASSERT_EQ_INT(rec.n, 4, "timeout delivers the window");
+    ASSERT_EQ_INT(rec.tags[2], 4, "seq 30 first");
+    ASSERT_EQ_INT(rec.tags[3], 3, "seq 40 second");
+    ASSERT_TRUE(invariant_holds(rx), "invariant after the timeout");
+    mqvpn_reorder_rx_free(rx);
+}
+
+static void
+test_rx_far_ahead_slide_drains_to_arrival(void)
+{
+    /* The run that starts at the new origin drains; when it reaches the
+     * arrival, the arrival is in order and goes out at once. Also cap 1,
+     * where the origin IS the arrival. */
+    recorder_t rec = {0};
+    mqvpn_reorder_config_t c = rx_cfg();
+    c.cap_packets_per_flow = 4;
+    mqvpn_reorder_rx_t *rx = mqvpn_reorder_rx_new(&c, 0x1, mock_deliver, &rec);
+
+    feed(rx, 0, 1, 1); /* expected=1, window [1,5) */
+    feed(rx, 2, 2, 2);
+    feed(rx, 3, 3, 3);
+    feed(rx, 4, 4, 4);
+    mqvpn_reorder_flow_t *f = only_flow(rx);
+    feed(rx, 5, 5, 5); /* 5 - 1 = 4 >= cap → origin 2 → 2,3,4 drain → 5 in order */
+    ASSERT_EQ_INT(rec.n, 5, "run and arrival delivered");
+    for (int i = 0; i < 5; i++) {
+        ASSERT_EQ_INT(rec.tags[i], i + 1, "ascending order");
+    }
+    ASSERT_EQ_INT((int)f->expected, 6, "expected past the arrival");
+    ASSERT_TRUE(ring_empty(&f->buffer) && !f->gap_timer_active, "nothing left waiting");
+    ASSERT_TRUE(invariant_holds(rx), "invariant after drain-to-arrival");
+    mqvpn_reorder_rx_free(rx);
+
+    recorder_t rec1 = {0};
+    c.cap_packets_per_flow = 1;
+    rx = mqvpn_reorder_rx_new(&c, 0x1, mock_deliver, &rec1);
+    feed(rx, 0, 1, 1);
+    feed(rx, 9, 2, 2); /* cap 1: every gap is beyond the window */
+    ASSERT_EQ_INT(rec1.n, 2, "cap 1: far-ahead arrival delivered at once");
+    ASSERT_EQ_INT((int)only_flow(rx)->expected, 10, "cap 1: expected follows");
+    mqvpn_reorder_rx_free(rx);
+}
+
+static void
+test_rx_burst_loss_does_not_stall(void)
+{
+    /* A whole window (or more) lost in a row with nothing buffered: no timeout
+     * or flush can move the window, so every later arrival used to be dropped
+     * until idle eviction reset the flow (30 s by default). */
+    recorder_t rec = {0};
+    mqvpn_reorder_config_t c = rx_cfg();
+    c.cap_packets_per_flow = 16;
+    mqvpn_reorder_rx_t *rx = mqvpn_reorder_rx_new(&c, 0x1, mock_deliver, &rec);
+
+    uint64_t now = 1000;
+    for (uint64_t seq = 0; seq < 10; seq++) {
+        feed(rx, seq, (uint16_t)seq, now += 100);
+    }
+    /* seqs 10..59 lost; the flow goes on, one packet per 100 us, ticked. */
+    for (uint64_t seq = 60; seq < 60 + 1000; seq++) {
+        feed(rx, seq, (uint16_t)seq, now += 100);
+        mqvpn_reorder_rx_tick(rx, now);
+    }
+    mqvpn_reorder_rx_tick(rx, now + (uint64_t)c.max_wait_ms * 2000);
+    mqvpn_reorder_flow_t *f = only_flow(rx);
+    ASSERT_EQ_INT((int)f->stats.delivered_count, 1010, "every arrival delivered");
+    ASSERT_TRUE(f->stats.window_slide_count > 0, "the burst shows as window slides");
+    ASSERT_EQ_INT((int)f->expected, 1060, "window caught up with the sender");
+    ASSERT_TRUE(invariant_holds(rx), "invariant after the burst");
+    mqvpn_reorder_rx_free(rx);
+}
+
+static void
+test_rx_slide_takes_the_mark_before_the_arrival(void)
+{
+    /* As after an overflow flush, the next period's mark is taken before the
+     * arrival is inserted: the gap the arrival opens waits its own period.
+     * cap 4, expected 1, buffered {2, 4}, then 6 slides the window to [3,7). */
+    recorder_t rec = {0};
+    mqvpn_reorder_config_t c = rx_cfg();
+    c.cap_packets_per_flow = 4;
+    mqvpn_reorder_rx_t *rx = mqvpn_reorder_rx_new(&c, 0x1, mock_deliver, &rec);
+    uint64_t w = (uint64_t)c.max_wait_ms * 1000;
+
+    feed(rx, 0, 1, 1);
+    feed(rx, 2, 2, 2);
+    feed(rx, 4, 3, 3);
+    feed(rx, 6, 4, 1000); /* slide: seq 2 out, new period armed at t=1000 */
+    ASSERT_EQ_INT(rec.n, 2, "slide delivers seq 2");
+
+    mqvpn_reorder_rx_tick(rx, 1000 + w + 500);
+    ASSERT_EQ_INT(rec.n, 3, "first wait releases seq 4 only");
+    ASSERT_EQ_INT(rec.tags[2], 3, "it is seq 4");
+    mqvpn_reorder_rx_tick(rx, 1000 + 2 * w + 1000);
+    ASSERT_EQ_INT(rec.n, 4, "the arrival's own gap waits one more period");
+    ASSERT_TRUE(invariant_holds(rx), "invariant after both periods");
+    mqvpn_reorder_rx_free(rx);
+}
+
+static void
+test_rx_slide_without_delivery_is_not_progress(void)
+{
+    /* A byte limit below one packet: nothing can be buffered, so after a
+     * burst loss every arrival slides the window and is then refused. That
+     * must not count as progress, or the flow never idles out and never
+     * cold-starts again. */
+    recorder_t rec = {0};
+    mqvpn_reorder_config_t c = rx_cfg();
+    c.cap_packets_per_flow = 16;
+    c.max_buffer_bytes_per_flow = 64; /* a test packet is 136 bytes */
+    c.ingress_idle_timeout_sec = 1;
+    mqvpn_reorder_rx_t *rx = mqvpn_reorder_rx_new(&c, 0x1, mock_deliver, &rec);
+
+    uint64_t now = 1000;
+    for (uint64_t seq = 0; seq < 10; seq++) {
+        feed(rx, seq, (uint16_t)seq, now += 1000);
+    }
+    /* seqs 10..99 lost; 3 s of traffic at one packet per ms, ticked. */
+    for (uint64_t seq = 100; seq < 3100; seq++) {
+        feed(rx, seq, (uint16_t)seq, now += 1000);
+        mqvpn_reorder_rx_tick(rx, now);
+    }
+    mqvpn_reorder_stats_t st;
+    mqvpn_reorder_rx_get_stats(rx, &st);
+    ASSERT_TRUE(st.delivered_count > 1000,
+                "flow idles out and delivers again despite the slides");
     mqvpn_reorder_rx_free(rx);
 }
 
@@ -485,7 +632,8 @@ static void
 test_rx_lazy_cap_check_before_slots(void)
 {
     /* §24.9 line 1131: seq-expected >= cap check works when slots==NULL (ring
-     * never grown). Use a far-ahead first-after-coldstart so slots stay NULL. */
+     * never grown): a far-ahead first-after-coldstart slides the window with
+     * nothing to deliver and is then buffered. */
     recorder_t rec = {0};
     mqvpn_reorder_config_t c = rx_cfg();
     c.cap_packets_per_flow = 8;
@@ -498,12 +646,13 @@ test_rx_lazy_cap_check_before_slots(void)
     mqvpn_reorder_flow_t *f = only_flow(rx);
     ASSERT_TRUE(f->buffer.slots == NULL, "slots still NULL after cold start");
 
-    /* seq 100: 100-1 = 99 >= cap 8 → far-ahead drop, no crash, slots stay NULL. */
+    /* seq 100: 100-1 = 99 >= cap 8 → window slides to [93,101), no crash. */
     n = build_reorder_dgram(buf, 0, 100, 2, 5000, 443, 100);
     mqvpn_reorder_rx_on_packet(rx, buf, n, 2);
-    ASSERT_EQ_INT(rec.n, 1, "far-ahead with NULL slots not delivered");
-    ASSERT_EQ_INT(f->stats.too_far_ahead_drop_count, 1, "far-ahead counted (NULL slots)");
-    ASSERT_TRUE(f->buffer.slots == NULL, "slots remain NULL (never allocated)");
+    ASSERT_EQ_INT(rec.n, 1, "far-ahead with NULL slots waits for its gap");
+    ASSERT_EQ_INT((int)f->expected, 93, "window slid with NULL slots");
+    ASSERT_TRUE(ring_contains(&f->buffer, 100), "far-ahead arrival buffered");
+    ASSERT_TRUE(invariant_holds(rx), "invariant after a slide from NULL slots");
     mqvpn_reorder_rx_free(rx);
 }
 
@@ -560,6 +709,34 @@ test_rx_timeout_skip_advances(void)
     ASSERT_TRUE(!f->gap_timer_active, "timer stopped (buffer drained)");
     ASSERT_TRUE(invariant_holds(rx), "invariant after timeout");
     ASSERT_TRUE(accounting_holds_33(f), "accounting after timeout");
+    mqvpn_reorder_rx_free(rx);
+}
+
+static void
+test_rx_next_deadline_tracks_armed_gap(void)
+{
+    /* get_interest wakes for the gap deadline: none before a flow exists or
+     * after the buffer drains, the armed deadline in between. */
+    recorder_t rec = {0};
+    mqvpn_reorder_config_t c = rx_cfg();
+    c.max_wait_ms = 30;
+    mqvpn_reorder_rx_t *rx = mqvpn_reorder_rx_new(&c, 0x1, mock_deliver, &rec);
+    uint8_t buf[256];
+    ASSERT_TRUE(mqvpn_reorder_rx_next_deadline_us(rx) == UINT64_MAX, "no flow: none");
+    ASSERT_TRUE(mqvpn_reorder_rx_next_deadline_us(NULL) == UINT64_MAX, "NULL: none");
+
+    size_t n = build_reorder_dgram(buf, 0, 0, 1, 5000, 443, 100);
+    mqvpn_reorder_rx_on_packet(rx, buf, n, 1000);
+    mqvpn_reorder_rx_tick(rx, 1500); /* first sweep: nothing armed */
+    ASSERT_TRUE(mqvpn_reorder_rx_next_deadline_us(rx) == UINT64_MAX, "in order: none");
+
+    n = build_reorder_dgram(buf, 0, 2, 3, 5000, 443, 100);
+    mqvpn_reorder_rx_on_packet(rx, buf, n, 2000);
+    ASSERT_TRUE(mqvpn_reorder_rx_next_deadline_us(rx) == 2000 + 30000, "armed deadline");
+
+    mqvpn_reorder_rx_tick(rx, 2000 + 30000); /* timeout drains the buffer */
+    ASSERT_EQ_INT(rec.n, 2, "timeout delivered the buffered packet");
+    ASSERT_TRUE(mqvpn_reorder_rx_next_deadline_us(rx) == UINT64_MAX, "drained: none");
     mqvpn_reorder_rx_free(rx);
 }
 
@@ -1373,34 +1550,33 @@ static void
 test_rx_anomalous_drop_not_demote(void)
 {
     /* §24.9 line 1122: the classify-window-FINAL packet being an anomalous drop
-     * (here too_far_ahead) must NOT demote; a late drop in that slot DOES count.
+     * (here a duplicate) must NOT demote; a late drop in that slot DOES count.
      * Two sub-cases. */
 
-    /* sub-case A: final packet is too_far_ahead → not counted → window not closed
+    /* sub-case A: final packet is a duplicate → not counted → window not closed
      * → no demote. */
     {
         recorder_t rec = {0};
         mqvpn_reorder_config_t c =
             rx_cfg_demote(3, 3); /* allow all large; demote-friendly */
-        c.cap_packets_per_flow = 8;
         mqvpn_reorder_rx_t *rx = mqvpn_reorder_rx_new(&c, 0x1, mock_deliver, &rec);
         uint8_t buf[256];
 
-        /* two small in-order (classify_seen=2). */
+        /* one small in-order, one small buffered (classify_seen=2). */
         size_t n = build_reorder_dgram(buf, 0, 0, 1, 5000, 443, 50);
         mqvpn_reorder_rx_on_packet(rx, buf, n, 1);
-        n = build_reorder_dgram(buf, 0, 1, 2, 5000, 443, 50);
+        n = build_reorder_dgram(buf, 0, 3, 2, 5000, 443, 50);
         mqvpn_reorder_rx_on_packet(rx, buf, n, 2);
         mqvpn_reorder_flow_t *f = only_flow(rx);
         ASSERT_EQ_INT(f->classify_seen, 2, "two real packets counted");
 
-        /* third packet is far-ahead (seq 100, cap 8) → anomalous drop, NOT
+        /* third packet repeats the buffered seq 3 → anomalous drop, NOT
          * counted, NOT demote, classify_seen stays 2. */
-        n = build_reorder_dgram(buf, 0, 100, 3, 5000, 443, 50);
+        n = build_reorder_dgram(buf, 0, 3, 3, 5000, 443, 50);
         mqvpn_reorder_rx_on_packet(rx, buf, n, 3);
         ASSERT_EQ_INT(f->classify_seen, 2, "anomalous drop not counted toward classify");
         ASSERT_TRUE(!f->pass_through, "anomalous final packet did NOT demote");
-        ASSERT_EQ_INT(f->stats.too_far_ahead_drop_count, 1, "far-ahead drop recorded");
+        ASSERT_EQ_INT(f->stats.duplicate_drop_count, 1, "duplicate drop recorded");
         mqvpn_reorder_rx_free(rx);
     }
 
@@ -1908,19 +2084,26 @@ test_rx_stats_snapshot(void)
     }
     size_t n = build_reorder_dgram(buf, 0, 0, 99, 5000, 443, 50); /* late */
     mqvpn_reorder_rx_on_packet(rx, buf, n, 1000005);
+    /* far beyond the window (cap 1024): one slide; it waits for its gap. */
+    n = build_reorder_dgram(buf, 0, 5000, 98, 5000, 443, 50);
+    mqvpn_reorder_rx_on_packet(rx, buf, n, 1000006);
 
     mqvpn_reorder_stats_t live;
     mqvpn_reorder_rx_get_stats(rx, &live);
     ASSERT_EQ_INT(live.delivered_count, 3, "3 delivered (live)");
     ASSERT_EQ_INT(live.too_late_drop_count, 1, "1 late drop (live)");
+    ASSERT_EQ_INT(live.window_slide_count, 1, "1 window slide (live)");
 
-    /* evict the flow via idle tick; stats must survive in the snapshot. */
+    /* the far-ahead packet's wait runs out, then the flow idles out; stats
+     * must survive in the snapshot. */
+    mqvpn_reorder_rx_tick(rx, 1000000 + 1000000ULL);
     mqvpn_reorder_rx_tick(rx, 1000000 + 40000000ULL);
     ASSERT_TRUE(only_flow(rx) == NULL, "flow evicted");
     mqvpn_reorder_stats_t after;
     mqvpn_reorder_rx_get_stats(rx, &after);
-    ASSERT_EQ_INT(after.delivered_count, 3, "delivered survives eviction");
+    ASSERT_EQ_INT(after.delivered_count, 4, "delivered survives eviction");
     ASSERT_EQ_INT(after.too_late_drop_count, 1, "late drop survives eviction");
+    ASSERT_EQ_INT(after.window_slide_count, 1, "window slide survives eviction");
 
     /* NULL-safety. */
     mqvpn_reorder_rx_get_stats(NULL, &after);
@@ -2241,7 +2424,11 @@ main(void)
     test_rx_cold_start_first_observed();
     test_rx_buffer_then_fill();
     test_rx_late_drop();
-    test_rx_far_ahead_drop();
+    test_rx_far_ahead_slides_window();
+    test_rx_far_ahead_slide_drains_to_arrival();
+    test_rx_burst_loss_does_not_stall();
+    test_rx_slide_takes_the_mark_before_the_arrival();
+    test_rx_slide_without_delivery_is_not_progress();
     test_rx_duplicate_drop();
     test_rx_invariant_timer_iff_nonempty();
     test_rx_lazy_cap_check_before_slots();
@@ -2303,6 +2490,8 @@ main(void)
     test_latency_percentile_from_buckets();
     test_latency_overflow_boundary_and_max();
     test_stats_accumulate_carries_residence();
+
+    test_rx_next_deadline_tracks_armed_gap();
 
     fprintf(stderr, "test_reorder_rx: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;

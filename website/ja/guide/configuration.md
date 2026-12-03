@@ -183,7 +183,7 @@ sudo mqvpn --config /etc/mqvpn/server.json
 | `TunName` | TUN デバイス名 | `mqvpn0` |
 | `DNS` | DNS サーバー（カンマ区切り） | — |
 | `LogLevel` | ログレベル（`debug`、`info`、`warn`、`error`） | `info` |
-| `KillSwitch` | VPN 外への通信を遮断（クライアントのみ）。特定のネットワークアダプタに bind するアプリケーションがトンネルを迂回するのも防ぐ | `false` |
+| `KillSwitch` | VPN 外への通信を遮断（クライアントのみ）。特定のネットワークアダプタに bind するアプリケーションがトンネルを迂回するのも防ぐ。Linux では最初の接続の前からクライアントの終了まで遮断が続くため、接続の確立中・再接続中も通信は外に出ない。トンネルが IPv4 のみの場合も IPv6 を遮断する。遮断するのはこのコンピューター自身が送信する通信だけで、他の機器のために中継する通信は対象外のため、ルーターでの使用は想定していない。クライアントの実行中は、LAN からの SSH など、同じネットワークからの接続にも応答しなくなる。別のプログラムがファイアウォールを書き換えると（ファイアウォールの再読み込みなど）、次にクライアントが接続または再接続するまで遮断は外れる。Linux のクライアントは `iptables` と `ip6tables` の両方を必要とし、遮断を設定できない場合は起動しない（カーネルが IPv6 に対応していないシステムでは `ip6tables` は不要） | `false` |
 | `Reconnect` | 自動再接続を有効化（クライアントのみ） | `true` |
 | `ReconnectInterval` | 再接続の間隔（秒） | `5` |
 | `ManageRoutes` | ホストのルーティングテーブルを管理する（VPN ルートとサーバー pin ルート）。自前でルーティングを管理する場合は `false`（または `--no-manage-routes`）を指定。経路の設定だけでは、ソケットを特定のアダプタに bind するアプリケーションは止められない — 下の注記を参照 | `true` |
@@ -210,7 +210,7 @@ sudo mqvpn --config /etc/mqvpn/server.json
 |------|------|-----------|
 | `Key` | 事前共有鍵（base64、`mqvpn --genkey` で生成） | `User` 未設定時は必須 |
 | `User` | ユーザー個別の PSK（`NAME:KEY` または `NAME:KEY:IP` 形式、複数指定可）。IP を付けるとそのユーザーの VPN アドレスが固定されます。 | — |
-| `MaxClients` | 最大同時接続クライアント数（サーバーのみ） | `64` |
+| `MaxClients` | 最大同時接続クライアント数（サーバーのみ）。`1`〜`254` を指定します。それ以外の値は警告を出してデフォルト値を使います。`Subnet` による上限もあり、/24 で割り当てられるクライアントのアドレスは 253 個です。 | `64` |
 
 JSON ではクライアント・サーバーとも `auth_key` を使います（上の例のとおり）。
 
@@ -255,7 +255,7 @@ JSON ではクライアント・サーバーとも `auth_key` を使います（
 |------|------|-----------|
 | `Enabled` | マスタースイッチ（`true` / `false`） | `false` |
 | `MaxWaitMs` | 欠落データグラムをスキップするまで、ギャップを保持する時間（ms） | `30` |
-| `CapPackets` | フローあたりの最大バッファデータグラム数（2 のべき乗） | `1024` |
+| `CapPackets` | フローあたりの最大バッファデータグラム数（2 のべき乗）。フローの毎秒のパケット数に、欠けたデータグラムを待つ時間（最大で `MaxWaitMs` の 2 倍）を掛けた数より大きくする必要がある。毎秒 10,000 パケットで `MaxWaitMs = 60` なら 1,200 より大きい値が要るので、2048 にする。`MaxBytesPerFlow` もその個数を保持できる大きさが要る。デフォルトでは最大サイズのデータグラムを約 1,100 個しか保持できないので、`CapPackets` と一緒に増やす。どちらかが小さすぎると受信側が待ちを早く打ち切り、遅れて届いたデータグラムが失われる。`get_reorder_stats` では、その損失の数が `too_late_drop_count` に、ウィンドウより先に届いたデータグラムの数が `window_slide_count` に、バッファが満杯で打ち切った待ちの数が `gap_overflow_count` に出る。回線の瞬断のあとに `window_slide_count` が増えるのは正常で、負荷中に `too_late_drop_count` と一緒に増え続ける場合はバッファが小さすぎる | `1024` |
 | `MaxBytesPerFlow` | フローあたりの最大バッファバイト数 | `1572864` |
 | `ClassifyWindow` | フローの方向を判定するために観測するデータグラム数（`0` で ACK 方向のデモートを無効化） | `64` |
 | `AckDemoteMaxLarge` | この値以下の大パケット数であればフローを ACK 方向と判定する | `3` |
@@ -357,12 +357,12 @@ reorder は**デフォルトで無効**であり、有効な範囲の中での�
 | キー | 説明 | 対象 | デフォルト |
 |------|------|------|-----------|
 | `Enabled` | マスタースイッチ | client + server | `false` |
-| `Tcp` | フロー単位の TCP レーンポリシー: `stream`（常に使用）、`raw`（不使用 — hybrid 無効時とバイト同一）、`auto`（SYN 時点でアクティブパスが 2 本以上なら TCP レーン。判定はフローの生存期間中固定） | client | `auto` |
+| `Tcp` | フロー単位の TCP レーンポリシー: `stream`（トンネルのサブネット宛、接続先のサーバアドレス宛、[既知の制限](./hybrid-mode#既知の制限)に挙げた一部の IPv6 形式を除くすべての TCP フロー）、`raw`（不使用 — hybrid 無効時とバイト同一）、`auto`（SYN 時点でアクティブパスが 2 本以上なら TCP レーン。判定はフローの生存期間中固定） | client | `auto` |
 | `TcpMaxFlows` | 同時 TCP レーンフロー数の上限。**client と server で実装も失敗時の挙動も異なる** — 詳細はこの表の直下の **`TcpMaxFlows`の注意点** を参照 | client + server | `256` |
 | `TcpIdleTimeoutSec` | TCP レーンフローのアイドル破棄タイムアウト。`0` で無効化 | client + server | `300` |
 | `TcpConnectTimeoutSec` | サーバの egress `connect()` タイムアウト。超過時クライアントは HTTP `504` を受け取ります | server | `10` |
 | `TcpMaxGlobalFlows` | 全セッション合計の egress TCP フロー数のサーバ全体上限 | server | `4096` |
-| `EgressAllow` | プライベートレンジ向けデフォルト拒否 egress ACL を通す CIDR（繰り返し可、最大 32） | server | — |
+| `EgressAllow` | デフォルト拒否 egress ACL（プライベートレンジとサーバのホスト自身のアドレス）を通す CIDR（繰り返し可、最大 32） | server | — |
 | `EgressDeny` | 追加で拒否する CIDR。`EgressAllow` の後に評価されます（繰り返し可、最大 32） | server | — |
 
 #### `TcpMaxFlows`の注意点
@@ -395,8 +395,10 @@ reorder は**デフォルトで無効**であり、有効な範囲の中での�
 JSON では `"hybrid"` オブジェクトに snake_case キーで指定します（`enabled`, `tcp`, `tcp_max_flows`, `tcp_idle_timeout_sec`, `tcp_connect_timeout_sec`, `tcp_max_global_flows`, `egress_allow`, `egress_deny`）。
 
 > egress ACL は `EgressAllow`/`EgressDeny` を何も設定しなくても RFC1918・
-> ループバック・リンクローカル宛をデフォルト拒否します。侵害されたクライアントが
-> サーバを内部ネットワークへの踏み台に使うことへの安全側デフォルトです。
+> ループバック・リンクローカル宛（NAT64 の `64:ff9b::/96` や 6to4 の `2002::/16` のアドレスで書かれた場合も含む。それ以外の NAT64 プレフィックスは認識しない）と、
+> サーバのホスト自身に設定されているアドレス宛をデフォルト拒否します。侵害された
+> クライアントがサーバを内部ネットワークへの踏み台に使うことへの安全側デフォルトです。
+> 詳しくは[ハイブリッドモード → サーバ側 egress ACL](./hybrid-mode#サーバ側-egress-acl)を参照してください。
 
 ### `[Advanced]`
 
@@ -497,7 +499,7 @@ PathMTU                    1500 bytes
 
 マルチパスでは各パスを探索し、接続は最も小さいパスのサイズを使います。後から追加されたパスは開始サイズから始まるため、そのパスの探索が済むまで接続は開始サイズに戻ります。検証中のパスは数に入らないため、通らないパスがあっても接続のサイズは下がりません。
 
-PMTUD は Linux・macOS・Windows のクライアントと Linux のサーバーで動作します。Android SDK では `MqvpnConfig` に `pmtud = true`（上限には `pathMtu`）を設定します。Android は TUN MTU をトンネル確立時にしか設定できないため、1280 のままです。経路が小さくなってもトンネルは動作し続けますが、アップロードは探索した大きなサイズを使いません。
+PMTUD は Linux・macOS・Windows のクライアントと Linux のサーバーで動作します。Android と iOS のアプリでは、設定 → Advanced の **Adjust packet size automatically** をオンにします。Android SDK では `MqvpnConfig` に `pmtud = true`（上限には `pathMtu`）を設定します。Android と iOS は TUN MTU をトンネル確立時にだけ設定し、接続中はその値のままです。PMTUD がオンのときは探索を始めるサイズに対応する値で、通常は 1280、IPv4 のみのトンネルで経路がそれより小さいときはさらに小さくなります。PMTUD がオフのときの約 1382 より小さい値です。この 2 つでの効果は、経路が小さくなっても通信が切れないことだけです。アップロードは探索した大きなサイズを使いません。探索したサイズに合わせて TUN MTU を更新する対応は、Android・iOS とも今後のリリースで行う予定です。
 
 ### mqvpn トンネル内で別のトンネルを使う場合
 

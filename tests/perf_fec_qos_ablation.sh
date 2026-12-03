@@ -72,7 +72,7 @@ run_one_cell() {
         -days 365 -nodes -subj "/CN=mqvpn-bench" 2>/dev/null
 
     # Start server inside the server netns.
-    # Flags deliberately mirror bench_start_vpn_server (bench_env_setup.sh L143-151).
+    # Flags deliberately mirror bench_start_vpn_server (bench_env_setup.sh).
     ip netns exec "$NS_SERVER" "$MQVPN" \
         --mode server \
         --listen "0.0.0.0:${VPN_LISTEN_PORT}" \

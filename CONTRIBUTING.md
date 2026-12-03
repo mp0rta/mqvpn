@@ -112,11 +112,18 @@ in step 5, ends in the platform code that uses it instead of a setter call.
 4. The library: a `mqvpn_config_set_*()` setter that checks the value
    (`include/libmqvpn.h`, `src/mqvpn_config.c`), the field and its default in
    `struct mqvpn_config_s` (`src/mqvpn_internal.h`) and `mqvpn_config_new()`.
-   `[Reorder]` and `[Hybrid]` keys are fields of the structs that
+   Write the range check as a predicate and the default as a constant in
+   `src/mqvpn_config_rules.h`. Use them in the setter, `mqvpn_config_new()`,
+   the descriptor table row, `mqvpn_config_defaults()` and any CLI flag. Add
+   the key's boundary values and its default to
+   `tests/test_config_parity.c`. `[Reorder]` and `[Hybrid]` keys are fields of the structs that
    `mqvpn_config_apply_reorder()` / `mqvpn_config_apply_hybrid()` copy, so the
    CLI needs no setter for them.
 5. The CLI: the field in `src/vpn_client.h` and/or `src/vpn_server.h`, the copy
-   in `src/main.c` (and a flag there, if the key has one), and the setter call
+   in `build_client_cfg()` and/or `build_server_cfg()` in `src/main.c`
+   (`tests/test_cli_cfg.c` pins it; a key only one side uses goes in its
+   `client_only` or `server_only` list), a flag in `parse_args()` and its
+   override in `merge_settings()` if the key has one, and the setter call
    in `src/platform/client_config_bridge.c` (client; `tests/test_config_bridge.c`
    pins it) and/or `linux_platform_run_server()` (server).
 6. If the mobile apps expose it: Android `MqvpnConfig.kt`, `MqvpnTunnel.kt`,

@@ -813,15 +813,6 @@ ev_count(char kind)
     return n;
 }
 
-/* Index of the nth (0-based) event of `kind`, -1 when absent. */
-static int
-ev_index(char kind, int nth)
-{
-    for (int i = 0; i < g_ev_n; i++)
-        if (g_ev[i].kind == kind && nth-- == 0) return i;
-    return -1;
-}
-
 static void
 mock_on_client_connected(const mqvpn_tunnel_info_t *info, uint32_t session_id,
                          void *user_ctx)
@@ -935,12 +926,36 @@ static mqvpn_reorder_mode_t g_lb_server_reorder = MQVPN_REORDER_OFF;
 static int g_lb_server_path_mtu = 0;
 static int g_lb_server_v6 = 0;
 
+/* "sent ICMP..." debug lines the server logged (with tweak_svr_log_debug). */
+static int g_svr_icmp_sent_logs = 0;
+
 static void
 lb_server_log(mqvpn_log_level_t level, const char *msg, void *user_ctx)
 {
     (void)level;
     (void)user_ctx;
     if (msg && strcmp(msg, "H3 connection closed") == 0) ev_add('X', 0);
+    if (msg && strncmp(msg, "sent ICMP", 9) == 0) g_svr_icmp_sent_logs++;
+}
+
+static void
+tweak_svr_log_debug(mqvpn_config_t *cfg)
+{
+    mqvpn_config_set_log_level(cfg, MQVPN_LOG_DEBUG);
+}
+
+/* Valid header checksum for a 20-byte IPv4 header. */
+static void
+ipv4_set_csum(uint8_t *p)
+{
+    uint32_t sum = 0;
+    p[10] = p[11] = 0;
+    for (int i = 0; i < 20; i += 2)
+        sum += (uint32_t)p[i] << 8 | p[i + 1];
+    while (sum >> 16)
+        sum = (sum & 0xFFFF) + (sum >> 16);
+    p[10] = (uint8_t)(~sum >> 8);
+    p[11] = (uint8_t)~sum;
 }
 
 /* Sockets, server, client (with every client mock registered, tunnel_closed
@@ -1738,6 +1753,154 @@ TEST(client_path_mtu_v6_minimum)
     g_lb_server_reorder = MQVPN_REORDER_OFF;
 }
 
+/* ---- Reorder gap deadline reaches get_interest ---- */
+
+static void
+tweak_reorder_wait_30(mqvpn_config_t *cfg)
+{
+    ASSERT_EQ(mqvpn_config_set_reorder_enabled(cfg, MQVPN_REORDER_ON), MQVPN_OK);
+    ASSERT_EQ(mqvpn_config_set_reorder_wait(cfg, 30), MQVPN_OK);
+}
+
+static double
+gap_now_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec * 1e3 + (double)ts.tv_nsec / 1e6;
+}
+
+/* Run both ends the way a platform loop does: each side ticks only when its
+ * own socket is readable or its own next_timer_ms has expired. (The shared
+ * loopback_pump_until ticks at least every 50 ms, which would hide a deadline
+ * that get_interest does not report.) Stops early once *watch reaches target. */
+static void
+gap_run_honest_loop(loopback_t *lb, double dur_ms, const int *watch, int target)
+{
+    double start = gap_now_ms(), due_s = start, due_c = start;
+    for (;;) {
+        double now = gap_now_ms();
+        if (now - start >= dur_ms || (watch && *watch >= target)) return;
+        double next = due_s < due_c ? due_s : due_c;
+        double left = dur_ms - (now - start);
+        int to = next > now ? (int)(next - now) + 1 : 0;
+        if (to > left) to = (int)left + 1;
+        struct pollfd pf[2] = {
+            {.fd = lb->svr_fd, .events = POLLIN},
+            {.fd = lb->cli_fd, .events = POLLIN},
+        };
+        poll(pf, 2, to);
+        now = gap_now_ms();
+        mqvpn_interest_t in = {0};
+        if ((pf[0].revents & POLLIN) || now >= due_s) {
+            mqvpn_bind_posix_server_drain(lb->svr_tctx, lb->svr, 64);
+            mqvpn_server_tick(lb->svr);
+            mqvpn_server_get_interest(lb->svr, &in);
+            due_s = gap_now_ms() + in.next_timer_ms;
+        }
+        if ((pf[1].revents & POLLIN) || now >= due_c) {
+            mqvpn_bind_posix_path_drain(lb->cli_tctx, lb->cli, lb->path_h, 64);
+            mqvpn_client_tick(lb->cli);
+            mqvpn_client_get_interest(lb->cli, &in);
+            due_c = gap_now_ms() + in.next_timer_ms;
+        }
+    }
+}
+
+static void
+gap_discard_pending(int fd)
+{
+    uint8_t b[4096];
+    while (recv(fd, b, sizeof(b), MSG_DONTWAIT) > 0) {}
+}
+
+/* to_server != 0: client -> server (the server's receiver reorders). One
+ * tunnel datagram is lost, one more arrives, then the flow goes silent: the
+ * buffered datagram must come out at the gap timeout, not at the next
+ * unrelated wake. */
+static void
+gap_deadline_run(int to_server)
+{
+    loopback_t lb;
+    g_lb_server_tweak = tweak_reorder_wait_30;
+    loopback_setup(&lb, tweak_reorder_wait_30);
+    loopback_pump_until(&lb, done_established, 10000);
+    ASSERT_EQ(g_cli_tunnel_ready_called, 1);
+    ASSERT_EQ(mqvpn_client_set_tun_active(lb.cli, 1, -1), MQVPN_OK);
+
+    /* An inner IPv4/UDP packet, 5000 -> 443, between the client's tunnel
+     * address and an outside host. */
+    uint8_t pkt[200] = {0};
+    const uint8_t far[4] = {8, 8, 8, 8};
+    const uint8_t *cip = (const uint8_t *)g_cli_tunnel_info.assigned_ip;
+    pkt[0] = 0x45;
+    pkt[3] = (uint8_t)sizeof(pkt);
+    pkt[8] = 64;
+    pkt[9] = 17;
+    memcpy(pkt + 12, to_server ? cip : far, 4);
+    memcpy(pkt + 16, to_server ? far : cip, 4);
+    pkt[20] = 0x13;
+    pkt[21] = 0x88;
+    pkt[22] = 0x01;
+    pkt[23] = 0xbb;
+    pkt[25] = (uint8_t)(sizeof(pkt) - 20);
+
+    const int *delivered = to_server ? &g_tun_output_called : &g_cli_tun_output_called;
+    int rx_fd = to_server ? lb.svr_fd : lb.cli_fd;
+#define GAP_SEND()                                                                     \
+    do {                                                                               \
+        if (to_server) {                                                               \
+            ASSERT_EQ(mqvpn_client_on_tun_packet(lb.cli, pkt, sizeof(pkt)), MQVPN_OK); \
+            mqvpn_client_tick(lb.cli);                                                 \
+        } else {                                                                       \
+            ASSERT_EQ(mqvpn_server_on_tun_packet(lb.svr, pkt, sizeof(pkt)), MQVPN_OK); \
+            mqvpn_server_tick(lb.svr);                                                 \
+        }                                                                              \
+    } while (0)
+
+    /* Establish the reorder flow, then let both ends go quiet. */
+    int base = *delivered;
+    for (int i = 0; i < 10; i++) {
+        GAP_SEND();
+        gap_run_honest_loop(&lb, 5, NULL, 0);
+    }
+    gap_run_honest_loop(&lb, 300, NULL, 0);
+    ASSERT_EQ(*delivered - base, 10);
+
+    base = *delivered;
+    gap_discard_pending(rx_fd);
+    GAP_SEND();
+    gap_discard_pending(rx_fd); /* this datagram is lost on the wire */
+    GAP_SEND();
+#undef GAP_SEND
+
+    /* 30 ms wait; without the deadline in get_interest neither side wakes for
+     * seconds. 2 s leaves room for slow sanitizer runners. */
+    gap_run_honest_loop(&lb, 2000, delivered, base + 1);
+    ASSERT_EQ(*delivered - base, 1);
+
+    mqvpn_reorder_stats_t rs;
+    memset(&rs, 0, sizeof(rs));
+    if (to_server)
+        ASSERT_EQ(mqvpn_server_get_reorder_stats(lb.svr, &rs), MQVPN_OK);
+    else
+        ASSERT_EQ(mqvpn_client_get_reorder_stats(lb.cli, &rs), MQVPN_OK);
+    ASSERT_EQ(rs.gap_timeout_count, 1);
+
+    loopback_teardown(&lb);
+    g_lb_server_tweak = NULL;
+}
+
+TEST(server_get_interest_wakes_for_reorder_gap_deadline)
+{
+    gap_deadline_run(1);
+}
+
+TEST(client_get_interest_wakes_for_reorder_gap_deadline)
+{
+    gap_deadline_run(0);
+}
+
 TEST(server_reorder_mtu_only_when_negotiated)
 {
     int cli_off, svr_off, cli, svr;
@@ -1768,7 +1931,9 @@ TEST(server_session_quic_loopback)
     loopback_t lb;
     memset(&g_vrec, 0, sizeof(g_vrec));
     g_vrec.ret = -1;
+    g_lb_server_tweak = tweak_svr_log_debug; /* Phase 2b counts "sent ICMP" logs */
     loopback_setup(&lb, tweak_insecure_with_rejecting_verifier);
+    g_lb_server_tweak = NULL;
 
     /* Phase 1: QUIC handshake + MASQUE tunnel setup (10 s ceiling for slow CI
      * runners). */
@@ -1847,12 +2012,34 @@ TEST(server_session_quic_loopback)
     ttl1_pkt[14] = 8;
     ttl1_pkt[15] = 8;
     memcpy(ttl1_pkt + 16, g_cli_tunnel_info.assigned_ip, 4);
+    ipv4_set_csum(ttl1_pkt);
 
     int tun_baseline = g_tun_output_called;
     int cli_baseline = g_cli_tun_output_called;
+    g_svr_icmp_sent_logs = 0;
     ASSERT_EQ(mqvpn_server_on_tun_packet(svr, ttl1_pkt, sizeof(ttl1_pkt)), MQVPN_OK);
     /* ICMP Time Exceeded should be sent via tun_output (not to client) */
     ASSERT_EQ(g_tun_output_called, tun_baseline + 1);
+    ASSERT_EQ(g_svr_icmp_sent_logs, 1);
+
+    /* An ICMP error (Dest Unreachable) with TTL 1 may draw no ICMP error: none
+     * sent or logged, and no token taken, so the 9 the first Time Exceeded
+     * left in the server's rate limiter all go to the next 9 that may. Never
+     * more requests than tokens: the counts hold however the run is paused. */
+    uint8_t err_pkt[48];
+    memset(err_pkt, 0, sizeof(err_pkt));
+    memcpy(err_pkt, ttl1_pkt, 20);
+    err_pkt[3] = sizeof(err_pkt);
+    err_pkt[9] = 1;  /* ICMP */
+    err_pkt[20] = 3; /* Destination Unreachable */
+    ipv4_set_csum(err_pkt);
+    for (int i = 0; i < 20; i++)
+        ASSERT_EQ(mqvpn_server_on_tun_packet(svr, err_pkt, sizeof(err_pkt)), MQVPN_OK);
+    ASSERT_EQ(g_tun_output_called, tun_baseline + 1);
+    for (int i = 0; i < 9; i++)
+        ASSERT_EQ(mqvpn_server_on_tun_packet(svr, ttl1_pkt, sizeof(ttl1_pkt)), MQVPN_OK);
+    ASSERT_EQ(g_tun_output_called, tun_baseline + 10);
+    ASSERT_EQ(g_svr_icmp_sent_logs, 10);
     /* Client should NOT receive the expired packet */
     for (int i = 0; i < 30; i++) {
         drain_and_tick(svr, svr_tctx, cli, cli_tctx, path_h);
@@ -1882,6 +2069,237 @@ TEST(server_session_quic_loopback)
     ASSERT_EQ(g_last_disconnected_session_id, g_last_session_id);
 
     loopback_teardown(&lb);
+}
+
+static void
+tweak_subnet_25(mqvpn_config_t *cfg)
+{
+    ASSERT_EQ(mqvpn_config_set_subnet(cfg, "10.0.0.0/25"), MQVPN_OK);
+}
+
+static int
+done_cli_got_60_bytes(loopback_t *lb)
+{
+    (void)lb;
+    return g_cli_tun_output_len == 60;
+}
+
+/* 1500-byte UDP datagram src -> dst with a valid header: over every tunnel's
+ * size, so it draws a Packet Too Big / Fragmentation Needed. */
+static void
+oversize_v4(uint8_t *p, const uint8_t *src, const uint8_t *dst)
+{
+    memset(p, 0, 1500);
+    p[0] = 0x45;
+    p[2] = 1500 >> 8;
+    p[3] = 1500 & 0xFF;
+    p[6] = 0x40; /* DF */
+    p[8] = 64;
+    p[9] = 17;
+    memcpy(p + 12, src, 4);
+    memcpy(p + 16, dst, 4);
+    ipv4_set_csum(p);
+}
+
+/* A /25 pool (broadcast 10.0.0.127) with IPv6, client connected, TUN up. */
+static void
+icmp_fixture(loopback_t *lb)
+{
+    g_lb_server_tweak = tweak_subnet_25;
+    g_lb_server_v6 = 1;
+    loopback_setup(lb, NULL);
+    g_lb_server_tweak = NULL;
+    g_lb_server_v6 = 0;
+    loopback_pump_until(lb, done_established, 10000);
+    ASSERT_EQ(g_cli_tunnel_ready_called, 1);
+    ASSERT_EQ(g_cli_tunnel_info.has_v6, 1);
+    ASSERT_EQ(mqvpn_client_set_tun_active(lb->cli, 1, -1), MQVPN_OK);
+}
+
+/* 20 IPv4 and 20 IPv6 packets the server forwards to the client with TTL /
+ * hop limit 1, then an ordinary 60-byte packet that marks the end. Returns
+ * the Time Exceeded the client sent, and in *took_ms how long it all took. */
+static int
+client_time_exceeded_flood(loopback_t *lb, double *took_ms)
+{
+    uint8_t p4[40] = {0x45};
+    p4[3] = sizeof(p4);
+    p4[8] = 2;
+    p4[9] = 17;
+    memcpy(p4 + 12, (const uint8_t[]){8, 8, 8, 8}, 4);
+    memcpy(p4 + 16, g_cli_tunnel_info.assigned_ip, 4);
+    ipv4_set_csum(p4);
+    uint8_t p6[48] = {0x60};
+    p6[5] = 8;
+    p6[6] = 17;
+    p6[7] = 2;
+    ASSERT_EQ(inet_pton(AF_INET6, "2001:db8::1", p6 + 8), 1);
+    memcpy(p6 + 24, g_cli_tunnel_info.assigned_ip6, 16);
+    uint8_t end[60] = {0x45};
+    end[3] = sizeof(end);
+    end[8] = 64;
+    end[9] = 17;
+    memcpy(end + 12, (const uint8_t[]){8, 8, 8, 8}, 4);
+    memcpy(end + 16, g_cli_tunnel_info.assigned_ip, 4);
+    ipv4_set_csum(end);
+
+    double t0 = gap_now_ms();
+    int base = g_cli_tun_output_called;
+    for (int i = 0; i < 20; i++) {
+        ASSERT_EQ(mqvpn_server_on_tun_packet(lb->svr, p4, sizeof(p4)), MQVPN_OK);
+        ASSERT_EQ(mqvpn_server_on_tun_packet(lb->svr, p6, sizeof(p6)), MQVPN_OK);
+    }
+    ASSERT_EQ(mqvpn_server_on_tun_packet(lb->svr, end, sizeof(end)), MQVPN_OK);
+    loopback_pump_until(lb, done_cli_got_60_bytes, 10000);
+    ASSERT_EQ(g_cli_tun_output_len, 60);
+    *took_ms = gap_now_ms() - t0;
+    return g_cli_tun_output_called - base - 1;
+}
+
+/* The server sends no Dest Unreachable for its pool's broadcast address
+ * (RFC 1812 4.3.2.7). Each end rate-limits its Time Exceeded and Dest
+ * Unreachable (RFC 4443 2.4 (f)) apart from its Packet Too Big, so a flood of
+ * the first leaves every Packet Too Big standing. A bucket is never asked for
+ * more than it holds where an exact count is checked, except the client's
+ * flood, which is counted on an attempt that ends inside one refill window. */
+TEST(server_client_icmp_pool_broadcast_and_rate_limit)
+{
+    loopback_t lb;
+    icmp_fixture(&lb);
+
+    uint8_t p4[40] = {0x45};
+    p4[3] = sizeof(p4);
+    p4[8] = 64;
+    p4[9] = 17;
+    memcpy(p4 + 12, (const uint8_t[]){8, 8, 8, 8}, 4);
+    memcpy(p4 + 16, (const uint8_t[]){10, 0, 0, 127}, 4);
+    ipv4_set_csum(p4);
+    int base = g_tun_output_called;
+    ASSERT_EQ(mqvpn_server_on_tun_packet(lb.svr, p4, sizeof(p4)), MQVPN_OK);
+    ASSERT_EQ(g_tun_output_called, base);
+    p4[19] = 100; /* an unused address of the pool does get one */
+    ipv4_set_csum(p4);
+    ASSERT_EQ(mqvpn_server_on_tun_packet(lb.svr, p4, sizeof(p4)), MQVPN_OK);
+    ASSERT_EQ(g_tun_output_called, base + 1);
+
+    /* Server: 9 more Dest Unreachable use the rest of their bucket; 10 Packet
+     * Too Big to the client right after all go out. */
+    for (int i = 0; i < 9; i++)
+        ASSERT_EQ(mqvpn_server_on_tun_packet(lb.svr, p4, sizeof(p4)), MQVPN_OK);
+    ASSERT_EQ(g_tun_output_called, base + 10);
+    uint8_t big[1500];
+    oversize_v4(big, (const uint8_t[]){8, 8, 8, 8}, g_cli_tunnel_info.assigned_ip);
+    for (int i = 0; i < 10; i++)
+        ASSERT_EQ(mqvpn_server_on_tun_packet(lb.svr, big, sizeof(big)), MQVPN_OK);
+    ASSERT_EQ(g_tun_output_called, base + 20);
+
+    /* Client: of 40 Time Exceeded, both families draw on one bucket of 10
+     * (MQVPN_PTB_RATE_LIMIT) a second. The count is exact only if no refill
+     * fell inside the flood, so an attempt that took 900 ms or more (a paused
+     * or loaded run) is repeated on a fresh fixture. */
+    double took_ms[5];
+    int time_exceeded = -1, attempt;
+    for (attempt = 0; attempt < 5 && time_exceeded < 0; attempt++) {
+        if (attempt > 0) {
+            loopback_teardown(&lb);
+            icmp_fixture(&lb);
+        }
+        int n = client_time_exceeded_flood(&lb, &took_ms[attempt]);
+        if (took_ms[attempt] < 900) time_exceeded = n;
+    }
+    if (time_exceeded >= 0 && attempt > 1)
+        printf("(%d slow attempt%s repeated) ", attempt - 1, attempt > 2 ? "s" : "");
+    if (time_exceeded < 0) {
+        printf("FAIL\n    %s:%d: no attempt ended inside one refill window "
+               "(%.0f, %.0f, %.0f, %.0f, %.0f ms)\n",
+               __FILE__, __LINE__, took_ms[0], took_ms[1], took_ms[2], took_ms[3],
+               took_ms[4]);
+        exit(1);
+    }
+    ASSERT_EQ(time_exceeded, 10);
+
+    /* Client: 10 oversize packets from the client's TUN right after all get
+     * their Packet Too Big. */
+    oversize_v4(big, g_cli_tunnel_info.assigned_ip, (const uint8_t[]){8, 8, 8, 8});
+    int cli_base = g_cli_tun_output_called;
+    for (int i = 0; i < 10; i++)
+        ASSERT_EQ(mqvpn_client_on_tun_packet(lb.cli, big, sizeof(big)), MQVPN_OK);
+    ASSERT_EQ(g_cli_tun_output_called, cli_base + 10);
+
+    loopback_teardown(&lb);
+}
+
+/* A packet arriving on the server's TUN that draws an ICMP error: kind 0
+ * expires (TTL / hop limit 1, to the client), kind 1 goes to an unused pool
+ * address (Dest Unreachable), kind 2 is oversize (Packet Too Big, to the
+ * client). Returns its length. */
+static size_t
+svr_icmp_trigger(uint8_t *p, int v6, int kind)
+{
+    size_t len = kind == 2 ? 1500 : v6 ? 48 : 40;
+    memset(p, 0, len);
+    if (!v6) {
+        p[0] = 0x45;
+        p[2] = (uint8_t)(len >> 8);
+        p[3] = (uint8_t)len;
+        p[8] = kind == 0 ? 1 : 64;
+        p[9] = 17;
+        memcpy(p + 12, (const uint8_t[]){8, 8, 8, 8}, 4);
+        if (kind == 1)
+            memcpy(p + 16, (const uint8_t[]){10, 0, 0, 100}, 4);
+        else
+            memcpy(p + 16, g_cli_tunnel_info.assigned_ip, 4);
+        ipv4_set_csum(p);
+    } else {
+        p[0] = 0x60;
+        p[4] = (uint8_t)((len - 40) >> 8);
+        p[5] = (uint8_t)(len - 40);
+        p[6] = 17;
+        p[7] = kind == 0 ? 1 : 64;
+        ASSERT_EQ(inet_pton(AF_INET6, "2001:db8::1", p + 8), 1);
+        if (kind == 1)
+            ASSERT_EQ(inet_pton(AF_INET6, "fd00::64", p + 24), 1);
+        else
+            memcpy(p + 24, g_cli_tunnel_info.assigned_ip6, 16);
+    }
+    return len;
+}
+
+/* Each kind of server ICMP error has its own bucket, in both families: with
+ * the Time Exceeded / Dest Unreachable bucket emptied all 10 Packet Too Big go
+ * out, and the other way round. A fresh session each time and exactly 10
+ * requests to the untouched bucket, so the counts hold whatever the clock. */
+TEST(server_icmp_bucket_per_kind)
+{
+    static uint8_t p[1500];
+    for (int v6 = 0; v6 <= 1; v6++) {
+        for (int ptb_first = 0; ptb_first <= 1; ptb_first++) {
+            loopback_t lb;
+            g_lb_server_v6 = 1;
+            loopback_setup(&lb, NULL);
+            g_lb_server_v6 = 0;
+            loopback_pump_until(&lb, done_established, 10000);
+            ASSERT_EQ(g_cli_tunnel_info.has_v6, 1);
+
+            /* empty one bucket: 20 Time Exceeded / Dest Unreachable, or 10
+             * Packet Too Big */
+            int base = g_tun_output_called;
+            for (int i = 0; i < (ptb_first ? 10 : 20); i++)
+                ASSERT_EQ(mqvpn_server_on_tun_packet(
+                              lb.svr, p, svr_icmp_trigger(p, v6, ptb_first ? 2 : i % 2)),
+                          MQVPN_OK);
+            ASSERT_EQ(g_tun_output_called >= base + 10, 1);
+
+            /* the other kind still sends its full 10 */
+            base = g_tun_output_called;
+            for (int i = 0; i < 10; i++)
+                ASSERT_EQ(mqvpn_server_on_tun_packet(
+                              lb.svr, p, svr_icmp_trigger(p, v6, ptb_first ? i % 2 : 2)),
+                          MQVPN_OK);
+            ASSERT_EQ(g_tun_output_called, base + 10);
+            loopback_teardown(&lb);
+        }
+    }
 }
 
 /* A client's bytes_tx in get_client_info (get_status) counts what the server
@@ -2494,6 +2912,9 @@ TEST(client_reconnect_clears_backpressure)
     loopback_pump_until(&lb, done_established, 10000);
     ASSERT_EQ(g_cli_tunnel_ready_called, 1);
     mqvpn_client_set_tun_active(lb.cli, 1, -1);
+    /* Without the datagram queue, which takes what xquic refuses (tested in
+     * client_reconnect_drops_dgram_queue). */
+    ASSERT_EQ(mqvpn_client_test_set_dgram_fq(lb.cli, 0), 0);
 
     /* No pump: nothing leaves xquic's send queue, so it fills. */
     uint8_t pkt[1000];
@@ -2527,6 +2948,165 @@ TEST(client_reconnect_clears_backpressure)
     loopback_pump_until(&lb, done_server_tun_output, 5000);
     ASSERT_EQ(g_tun_output_called, g_tun_output_want);
 
+    loopback_teardown(&lb);
+}
+
+/* With the datagram queue the client keeps reading the TUN when xquic's send
+ * queue is full: the queue takes the packets and drops from the largest flow
+ * once full. A connection that dies then must not hand its queued packets to
+ * the next one: the new connection starts with an empty queue and its uplink
+ * works. */
+TEST(client_reconnect_drops_dgram_queue)
+{
+    loopback_t lb;
+    loopback_setup(&lb, tweak_reconnect_hourly);
+    loopback_pump_until(&lb, done_established, 10000);
+    ASSERT_EQ(g_cli_tunnel_ready_called, 1);
+    mqvpn_client_set_tun_active(lb.cli, 1, -1);
+
+    /* No pump: xquic's send queue fills, then the datagram queue. */
+    uint8_t pkt[1000];
+    uplink_pkt(pkt);
+    for (int k = 0; k < 2000; k++)
+        ASSERT_EQ(mqvpn_client_on_tun_packet(lb.cli, pkt, sizeof(pkt)), MQVPN_OK);
+    ASSERT_EQ(mqvpn_client_test_dgram_fq_dropped(lb.cli) > 0, 1);
+    mqvpn_interest_t in;
+    ASSERT_EQ(mqvpn_client_get_interest(lb.cli, &in), MQVPN_OK);
+    ASSERT_EQ(in.tun_readable, 1);
+
+    ASSERT_EQ(mqvpn_client_test_kill_conn(lb.cli), 0);
+    loopback_pump_until(&lb, done_client_reconnecting, 5000);
+    ASSERT_EQ(mqvpn_client_get_state(lb.cli), MQVPN_STATE_RECONNECTING);
+    mqvpn_client_set_tun_active(lb.cli, 0, -1);
+
+    ASSERT_EQ(mqvpn_client_connect(lb.cli), MQVPN_OK);
+    loopback_pump_until(&lb, done_second_tunnel, 10000);
+    ASSERT_EQ(g_cli_tunnel_ready_called, 2);
+    mqvpn_client_set_tun_active(lb.cli, 1, -1);
+    ASSERT_EQ(mqvpn_client_test_dgram_fq_dropped(lb.cli), 0);
+
+    uplink_pkt(pkt);
+    g_tun_output_want = g_tun_output_called + 1;
+    ASSERT_EQ(mqvpn_client_on_tun_packet(lb.cli, pkt, sizeof(pkt)), MQVPN_OK);
+    loopback_pump_until(&lb, done_server_tun_output, 5000);
+    ASSERT_EQ(g_tun_output_called, g_tun_output_want);
+
+    loopback_teardown(&lb);
+}
+
+/* The packets the server's datagram queue drops count in the session's
+ * dropped figure, as the ones xquic refused did before the queue. */
+TEST(server_dgram_queue_drops_counted)
+{
+    loopback_t lb;
+    loopback_setup(&lb, NULL);
+    loopback_pump_until(&lb, done_established, 10000);
+    ASSERT_EQ(g_cli_tunnel_ready_called, 1);
+    uint32_t off = g_cli_tunnel_info.assigned_ip[3]; /* pool 10.0.0.0/24 */
+    ASSERT_EQ(mqvpn_server_test_dgram_dropped(lb.svr, off), 0);
+
+    /* No pump: xquic's send queue fills, then the datagram queue. */
+    uint8_t pkt[1000];
+    uplink_pkt(pkt);
+    memcpy(pkt + 16, pkt + 12, 4);
+    memset(pkt + 12, 8, 4);
+    for (int k = 0; k < 2000; k++)
+        ASSERT_EQ(mqvpn_server_on_tun_packet(lb.svr, pkt, sizeof(pkt)), MQVPN_OK);
+    int64_t dropped = mqvpn_server_test_dgram_dropped(lb.svr, off);
+    /* 2000 sent, at most 256 in xquic and 262 (256 KiB) in the queue */
+    ASSERT_EQ(dropped >= 2000 - 256 - 262 && dropped < 2000, 1);
+
+    loopback_teardown(&lb);
+}
+
+/* UDP 5000 -> 443 from outside to the client's tunnel address. */
+static void
+downlink_udp_pkt(uint8_t pkt[1000])
+{
+    uplink_pkt(pkt);
+    memcpy(pkt + 16, pkt + 12, 4);
+    memset(pkt + 12, 8, 4);
+    pkt[20] = 0x13;
+    pkt[21] = 0x88;
+    pkt[22] = 0x01;
+    pkt[23] = 0xbb;
+    pkt[24] = 980 >> 8;
+    pkt[25] = 980 & 0xff;
+}
+
+/* A send of the server's queue drain can run the connection logic (UdpGso
+ * off: the send is not deferred), which ends the session when the client has
+ * closed its CONNECT-IP stream. The drain must not touch the queue the
+ * release freed (ASan), nor the reorder state it took before the send. */
+static void
+tweak_no_gso(mqvpn_config_t *cfg)
+{
+    ASSERT_EQ(mqvpn_config_set_udp_gso(cfg, 0), MQVPN_OK);
+    ASSERT_EQ(mqvpn_config_set_reorder_enabled(cfg, MQVPN_REORDER_ON), MQVPN_OK);
+}
+
+TEST(server_tunnel_stream_closed_while_queued)
+{
+    for (int round = 0; round < 8; round++) {
+        loopback_t lb;
+        g_lb_server_tweak = tweak_no_gso;
+        loopback_setup(&lb, tweak_reorder_on);
+        g_lb_server_tweak = NULL;
+        loopback_pump_until(&lb, done_established, 10000);
+        ASSERT_EQ(g_cli_tunnel_ready_called, 1);
+
+        uint8_t pkt[1000];
+        downlink_udp_pkt(pkt);
+        ASSERT_EQ(mqvpn_client_test_close_tunnel_stream(lb.cli), 0);
+        /* xquic ends the stream from a timer, 3 PTOs after its last packet.
+         * Once that packet is out, let the timer come due while packets are
+         * queued and xquic, after some ACKs, has room again: the next engine
+         * run is then in a send of the queue's drain. */
+        for (int k = 0; k < 100 && !g_client_disconnected_called; k++) {
+            mqvpn_bind_posix_server_drain(lb.svr_tctx, lb.svr, 64);
+            struct timespec ts = {.tv_nsec = 200000000};
+            if (k >= 20) nanosleep(&ts, NULL);
+            for (int n = 0; n < 600 && !g_client_disconnected_called; n++)
+                mqvpn_server_on_tun_packet(lb.svr, pkt, sizeof(pkt));
+            if (!g_client_disconnected_called) mqvpn_server_tick(lb.svr);
+            mqvpn_bind_posix_path_drain(lb.cli_tctx, lb.cli, lb.path_h, 64);
+            mqvpn_client_tick(lb.cli);
+        }
+        ASSERT_EQ(g_client_disconnected_called, 1);
+        loopback_teardown(&lb);
+    }
+}
+
+/* The server takes the reorder sequence when a packet leaves the queue: the
+ * ones the full queue dropped use none, so the next one is always the number
+ * of packets sent. */
+TEST(server_queue_drops_leave_no_reorder_gap)
+{
+    loopback_t lb;
+    g_lb_server_tweak = tweak_reorder_on;
+    loopback_setup(&lb, tweak_reorder_on);
+    g_lb_server_tweak = NULL;
+    loopback_pump_until(&lb, done_established, 10000);
+    ASSERT_EQ(g_cli_tunnel_ready_called, 1);
+    uint32_t off = g_cli_tunnel_info.assigned_ip[3]; /* pool 10.0.0.0/24 */
+
+    uint8_t pkt[1000];
+    downlink_udp_pkt(pkt);
+    for (int k = 0; k < 2000; k++)
+        ASSERT_EQ(mqvpn_server_on_tun_packet(lb.svr, pkt, sizeof(pkt)), MQVPN_OK);
+    int64_t dropped = mqvpn_server_test_dgram_dropped(lb.svr, off);
+    ASSERT_EQ(dropped > 0, 1);
+    mqvpn_stats_t st = {.struct_size = sizeof(st)};
+    ASSERT_EQ(mqvpn_server_get_stats(lb.svr, &st), MQVPN_OK);
+    ASSERT_EQ((int64_t)st.dgram_sent < 2000 - dropped, 1); /* some wait */
+    ASSERT_EQ(mqvpn_server_test_reorder_next_seq(lb.svr, off, pkt, sizeof(pkt)),
+              (int64_t)st.dgram_sent);
+
+    loopback_pump_until(&lb, done_never, 500); /* all sent */
+    ASSERT_EQ(mqvpn_server_get_stats(lb.svr, &st), MQVPN_OK);
+    ASSERT_EQ((int64_t)st.dgram_sent, 2000 - dropped);
+    ASSERT_EQ(mqvpn_server_test_reorder_next_seq(lb.svr, off, pkt, sizeof(pkt)),
+              (int64_t)st.dgram_sent);
     loopback_teardown(&lb);
 }
 
@@ -2710,9 +3290,9 @@ TEST(server_max_clients_config)
     mqvpn_config_set_max_clients(cfg, 1);
     ASSERT_EQ(cfg->max_clients, 1);
 
-    /* Setter stores value as-is (no clamp) */
-    mqvpn_config_set_max_clients(cfg, 0);
-    ASSERT_EQ(cfg->max_clients, 0);
+    /* Out of range is refused and the value is kept */
+    ASSERT_EQ(mqvpn_config_set_max_clients(cfg, 0), MQVPN_ERR_INVALID_ARG);
+    ASSERT_EQ(cfg->max_clients, 1);
 
     mqvpn_config_free(cfg);
 }
@@ -3114,9 +3694,6 @@ TEST(runtime_reserve_change_two_sessions)
     ASSERT_EQ(mqvpn_server_test_pool_used(lb.svr, 2), 0);
     ASSERT_EQ(mqvpn_server_test_pool_used(lb.svr, 50), 0);
 
-    /* Both handshakes at once: the old sessions' teardown runs on xquic's
-     * real-time close timer (about 75 ms on loopback), and two handshakes in a
-     * row lose that race on a slow (MSan) build. */
     fx_cli_t new_alice, new_bob;
     fx_cli_t *fresh[] = {&new_alice, &new_bob};
     fx_cli_start(&lb, &new_alice, "ka");
@@ -3135,9 +3712,8 @@ TEST(runtime_reserve_change_two_sessions)
     ev_want_t x2 = {'X', 2};
     fx_pump(&lb, all, 4, done_ev, &x2, 8000);
     ASSERT_EQ(ev_count('X'), 2);
-    /* Both replacements (C #3, #4) precede both late teardowns; no D after them. */
-    int lastc = ev_index('C', 3);
-    ASSERT_EQ(lastc < ev_index('X', 0), 1);
+    /* The old sessions' teardown runs on xquic's real-time close timer, so it
+     * may land before or after the replacements: either way no D follows. */
     ASSERT_EQ(ev_count('D'), 2);
     ASSERT_EQ(g_ev_n, 8);
     ASSERT_EQ(mqvpn_server_get_n_clients(lb.svr), 2);
@@ -3267,10 +3843,14 @@ main(void)
 
     /* QUIC loopback integration test (test_server_session per impl_plan) */
     run_server_session_quic_loopback();
+    run_server_client_icmp_pool_broadcast_and_rate_limit();
+    run_server_icmp_bucket_per_kind();
     run_server_client_info_bytes_tx_is_sent_bytes();
     run_server_path_mtu_negotiated();
     run_client_path_mtu_v6_minimum();
     run_server_reorder_mtu_only_when_negotiated();
+    run_server_get_interest_wakes_for_reorder_gap_deadline();
+    run_client_get_interest_wakes_for_reorder_gap_deadline();
     run_client_verifier_accepts_presented_chain();
     run_client_verifier_is_the_hostname_judge();
     run_client_verifier_reject_signals_tls_once();
@@ -3286,6 +3866,10 @@ main(void)
     run_server_reconnect_manual_failure_rearm();
     run_client_conn_lost_in_tunnel_ready_reconnects();
     run_client_reconnect_clears_backpressure();
+    run_client_reconnect_drops_dgram_queue();
+    run_server_dgram_queue_drops_counted();
+    run_server_tunnel_stream_closed_while_queued();
+    run_server_queue_drops_leave_no_reorder_gap();
 
     run_server_status_lists_live_paths_after_path_churn();
 

@@ -10,6 +10,8 @@
  * are hand-written in both parsers.
  */
 #include "config.h"
+#include "mqvpn_config_rules.h"
+#include "mqvpn_sched_names.h"
 #include "json_util.h"
 #include "user_spec.h"
 #include "libmqvpn.h"
@@ -447,7 +449,7 @@ typedef struct {
     size_t offset;            /* offsetof(mqvpn_file_config_t, field)    */
     size_t size;              /* CFGK_STR / CFGK_STR_FIT: sizeof(field)  */
     unsigned long long max;   /* CFGK_U32/U16/U64: inclusive upper bound */
-    int (*int_ok)(int v);     /* CFGK_INT: NULL = accept any parsed      */
+    int (*int_ok)(long v);    /* CFGK_INT: NULL = accept any parsed      */
     int has_invalid_fallback; /* CFGK_INT: write fallback when invalid   */
     int invalid_fallback;
     void (*post_set)(mqvpn_file_config_t *cfg); /* side effect, NULL = none */
@@ -463,31 +465,6 @@ _Static_assert(sizeof(((mqvpn_file_config_t *)0)->listen) <= 280 &&
 _Static_assert(sizeof(mqvpn_reorder_mode_t) == sizeof(int) && MQVPN_REORDER_OFF == 0 &&
                    MQVPN_REORDER_ON == 1,
                "[Reorder] Enabled is a CFGK_BOOL row stored through an int");
-
-/* int_ok gates */
-static int
-cfgk_int_positive(int v)
-{
-    return v > 0;
-}
-
-static int
-cfgk_int_mtu(int v)
-{
-    return v == 0 || (v >= MQVPN_MTU_MIN && v <= MQVPN_MTU_MAX);
-}
-
-static int
-cfgk_int_reinj_factor_pct(int v)
-{
-    return v >= 100 && v <= 1000;
-}
-
-static int
-cfgk_int_reinj_deadline_ms(int v)
-{
-    return v >= 1 && v <= 60000;
-}
 
 /* post_set hooks */
 static void
@@ -591,10 +568,11 @@ static const cfg_key_desc_t cfg_keys[] = {
     CFG_BOOL(SEC_INTERFACE, "KillSwitch", "kill_switch", kill_switch),
     CFG_BOOL(SEC_INTERFACE, "ManageRoutes", "manage_routes", manage_routes),
     CFG_BOOL(SEC_INTERFACE, "Reconnect", "reconnect", reconnect),
+    /* int_ok gates are the library's range predicates (mqvpn_config_rules.h) */
     CFG_INT(SEC_INTERFACE, "ReconnectInterval", "reconnect_interval", reconnect_interval,
-            cfgk_int_positive),
-    CFG_INT(SEC_INTERFACE, "MTU", "mtu", tun_mtu, cfgk_int_mtu),
-    CFG_INT(SEC_INTERFACE, "PathMTU", "path_mtu", path_mtu, cfgk_int_mtu),
+            mqvpn_reconnect_interval_ok),
+    CFG_INT(SEC_INTERFACE, "MTU", "mtu", tun_mtu, mqvpn_mtu_ok),
+    CFG_INT(SEC_INTERFACE, "PathMTU", "path_mtu", path_mtu, mqvpn_mtu_ok),
     CFG_BOOL(SEC_INTERFACE, "PMTUD", "pmtud", pmtud),
     /* [Server] */
     CFG_STR(SEC_SERVER, "Address", "server_addr", server_addr),
@@ -609,7 +587,8 @@ static const cfg_key_desc_t cfg_keys[] = {
     CFG_STR(SEC_AUTH, NULL, "auth_key", auth_key),
     CFG_STR_POST(SEC_AUTH, NULL, "server_auth_key", server_auth_key,
                  cfgk_post_warn_server_auth_key),
-    CFG_INT_FB(SEC_AUTH, "MaxClients", "max_clients", max_clients, cfgk_int_positive, 64),
+    CFG_INT_FB(SEC_AUTH, "MaxClients", "max_clients", max_clients, mqvpn_max_clients_ok,
+               MQVPN_MAX_CLIENTS_DEFAULT),
     /* [Control] */
     CFG_STR(SEC_CONTROL, "Listen", "control_listen", control_listen),
     /* [ClientManagement] — client-side management IPC (off by default) */
@@ -627,12 +606,14 @@ static const cfg_key_desc_t cfg_keys[] = {
              request_server_scheduler),
     CFG_STR(SEC_MULTIPATH, "Reinjection", "reinjection", reinjection),
     CFG_INT_FB(SEC_MULTIPATH, "ReinjectionSrttFactorPct", "reinjection_srtt_factor_pct",
-               reinjection_srtt_factor_pct, cfgk_int_reinj_factor_pct, 110),
+               reinjection_srtt_factor_pct, mqvpn_reinj_srtt_factor_pct_ok,
+               MQVPN_REINJ_SRTT_FACTOR_PCT_DEFAULT),
     CFG_INT_FB(SEC_MULTIPATH, "ReinjectionHardDeadlineMs", "reinjection_hard_deadline_ms",
-               reinjection_hard_deadline_ms, cfgk_int_reinj_deadline_ms, 500),
+               reinjection_hard_deadline_ms, mqvpn_reinj_deadline_ms_ok,
+               MQVPN_REINJ_HARD_DEADLINE_MS_DEFAULT),
     CFG_INT_FB(SEC_MULTIPATH, "ReinjectionDeadlineLowerBoundMs",
                "reinjection_deadline_lower_bound_ms", reinjection_deadline_lower_bound_ms,
-               cfgk_int_reinj_deadline_ms, 20),
+               mqvpn_reinj_deadline_ms_ok, MQVPN_REINJ_DEADLINE_LOWER_BOUND_MS_DEFAULT),
     CFG_BOOL(SEC_MULTIPATH, "Redundant", "redundant", redundant),
     CFG_STR(SEC_MULTIPATH, "CC", "cc", cc),
     CFG_U64(SEC_MULTIPATH, "InitMaxPathId", "init_max_path_id", init_max_path_id,
@@ -1399,23 +1380,27 @@ mqvpn_config_defaults(mqvpn_file_config_t *cfg)
     snprintf(cfg->subnet, sizeof(cfg->subnet), "10.0.0.0/24");
     snprintf(cfg->cert_file, sizeof(cfg->cert_file), "server.crt");
     snprintf(cfg->key_file, sizeof(cfg->key_file), "server.key");
-    snprintf(cfg->scheduler, sizeof(cfg->scheduler), "wlb");
-    snprintf(cfg->cc, sizeof(cfg->cc), "bbr2");
-    snprintf(cfg->reinjection, sizeof(cfg->reinjection), "off");
+    /* the library's defaults (mqvpn_config_rules.h), as names */
+    snprintf(cfg->scheduler, sizeof(cfg->scheduler), "%s",
+             mqvpn_sched_to_name(MQVPN_SCHEDULER_DEFAULT));
+    snprintf(cfg->cc, sizeof(cfg->cc), "%s", mqvpn_cc_to_name(MQVPN_CC_DEFAULT));
+    snprintf(cfg->reinjection, sizeof(cfg->reinjection), "%s",
+             mqvpn_reinj_to_name(MQVPN_REINJECTION_DEFAULT));
     cfg->client_mgmt_socket_mode = 0660;
-    cfg->reinjection_srtt_factor_pct = 110;
-    cfg->reinjection_hard_deadline_ms = 500;
-    cfg->reinjection_deadline_lower_bound_ms = 20;
-    cfg->max_clients = 64;
-    cfg->reconnect = 1;
-    cfg->reconnect_interval = 5;
+    cfg->reinjection_srtt_factor_pct = MQVPN_REINJ_SRTT_FACTOR_PCT_DEFAULT;
+    cfg->reinjection_hard_deadline_ms = MQVPN_REINJ_HARD_DEADLINE_MS_DEFAULT;
+    cfg->reinjection_deadline_lower_bound_ms =
+        MQVPN_REINJ_DEADLINE_LOWER_BOUND_MS_DEFAULT;
+    cfg->max_clients = MQVPN_MAX_CLIENTS_DEFAULT;
+    cfg->reconnect = MQVPN_RECONNECT_DEFAULT;
+    cfg->reconnect_interval = MQVPN_RECONNECT_INTERVAL_SEC_DEFAULT;
     cfg->manage_routes = 1;
-    cfg->udp_gso = 1;
+    cfg->udp_gso = MQVPN_UDP_GSO_DEFAULT;
     cfg->udp_gro = 1;
     cfg->tun_offload = 1;
     cfg->tun_gro = 1;
-    cfg->bbr2_fast_convergence = 1;
-    cfg->bbr2_rttvar_compensation = 1;
+    cfg->bbr2_fast_convergence = MQVPN_BBR2_FAST_CONVERGENCE_DEFAULT;
+    cfg->bbr2_rttvar_compensation = MQVPN_BBR2_RTTVAR_COMPENSATION_DEFAULT;
     mqvpn_reorder_config_default(&cfg->reorder); /* §16: reorder defaults (mode OFF) */
     mqvpn_hybrid_config_default(&cfg->hybrid);   /* H1: hybrid defaults (disabled) */
 }

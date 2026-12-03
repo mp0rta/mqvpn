@@ -183,7 +183,7 @@ run_one_scheduler() {
 
     # Server emits MP NEW_CID per UNUSED path_id (G-P10). The server-side
     # emission log in xqc_write_mp_new_conn_id_frame_to_packet
-    # (xqc_packet_out.c:1799) format is:
+    # (xqc_packet_out.c) format is:
     #   |path_id:N|cid:<cid>|sr_token:<token>|seq_num:M
     # path_id=0 is always issued (pre-G-P10 behaviour); G-P10 adds path_id>=1.
     # Note: the client-side receipt log "|new_conn_id|<cid>|sr_token:..."

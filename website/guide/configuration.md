@@ -196,7 +196,7 @@ sudo mqvpn --config /etc/mqvpn/server.json
 | `TunName` | TUN device name | `mqvpn0` |
 | `DNS` | DNS servers (comma-separated) | — |
 | `LogLevel` | Log level (`debug`, `info`, `warn`, `error`) | `info` |
-| `KillSwitch` | Block traffic outside the VPN tunnel (client only). Also stops applications that bind to a specific network adapter from bypassing the tunnel. | `false` |
+| `KillSwitch` | Block traffic outside the VPN tunnel (client only). Also stops applications that bind to a specific network adapter from bypassing the tunnel. On Linux the block starts before the first connection and lasts until the client exits, so it also holds while the client is connecting or reconnecting, and it covers IPv6 even when the tunnel carries only IPv4. It blocks only this computer's own outgoing traffic, not traffic it passes on for other devices, so it is not meant for a router. For as long as the client runs, the computer also stops answering connections from its own network, such as SSH from the LAN. If another program rewrites the firewall (for example a firewall reload), the block is gone until the client next connects or reconnects. The Linux client needs both `iptables` and `ip6tables` and does not start if it cannot set up the block (`ip6tables` is not needed on a system whose kernel has no IPv6 support). | `false` |
 | `Reconnect` | Enable automatic reconnection (client only) | `true` |
 | `ReconnectInterval` | Seconds between reconnection attempts | `5` |
 | `ManageRoutes` | Manage the host routing table (VPN routes and server pin route). Set to `false` (or pass `--no-manage-routes`) to handle routing yourself. Routing alone does not stop applications that bind their sockets to a specific adapter — see the note below. | `true` |
@@ -223,7 +223,7 @@ sudo mqvpn --config /etc/mqvpn/server.json
 |-----|-------------|---------|
 | `Key` | Pre-shared key (base64, generate with `mqvpn --genkey`) | Required unless `User` is set |
 | `User` | Per-user PSK in `NAME:KEY` or `NAME:KEY:IP` format (repeatable). IP gives the user a fixed VPN address. | — |
-| `MaxClients` | Maximum concurrent clients (server only) | `64` |
+| `MaxClients` | Maximum concurrent clients (server only), from `1` to `254`. Another value gives a warning and the default is used. `Subnet` also limits it: a /24 has addresses for 253 clients. | `64` |
 
 In JSON, use `auth_key` on both client and server (as in the examples above).
 
@@ -268,7 +268,7 @@ A flow-aware reorder buffer for inner UDP traffic. It targets a single inner con
 |-----|-------------|---------|
 | `Enabled` | Master switch (`true` / `false`) | `false` |
 | `MaxWaitMs` | How long to hold a gap before skipping the missing datagram (ms) | `30` |
-| `CapPackets` | Max buffered datagrams per flow (power of two) | `1024` |
+| `CapPackets` | Max buffered datagrams per flow (power of two). It must cover the flow's packets per second multiplied by how long a missing datagram is waited for (up to twice `MaxWaitMs`): 10,000 packets per second with `MaxWaitMs = 60` needs more than 1,200, so 2048. `MaxBytesPerFlow` must hold that many datagrams too: the default holds about 1,100 full-size ones, so raise it together with `CapPackets`. When either is too small, the receiver gives up waiting early and datagrams that arrive late are lost. In `get_reorder_stats`, `too_late_drop_count` counts those losses; `window_slide_count` counts datagrams that arrived beyond the window and `gap_overflow_count` counts waits ended by a full buffer. A jump in `window_slide_count` after a link outage is normal; steady growth under load together with `too_late_drop_count` means the buffer is too small | `1024` |
 | `MaxBytesPerFlow` | Max buffered bytes per flow | `1572864` |
 | `ClassifyWindow` | Datagrams observed to classify a flow's direction (`0` disables ACK-direction demotion) | `64` |
 | `AckDemoteMaxLarge` | Large-packet count at or below which a flow is judged ACK-direction | `3` |
@@ -370,12 +370,12 @@ Terminates inner TCP locally and relays it over an HTTP/3 request stream so a si
 | Key | Description | Applies to | Default |
 |-----|-------------|------------|---------|
 | `Enabled` | Master switch | client + server | `false` |
-| `Tcp` | Per-flow TCP lane policy: `stream` (always), `raw` (never — byte-identical to hybrid disabled), or `auto` (TCP lane once ≥2 paths are active at SYN time; latched for the flow's lifetime) | client | `auto` |
+| `Tcp` | Per-flow TCP lane policy: `stream` (every TCP flow except those to the tunnel subnet, to the server address the client connected to, and a few IPv6 forms listed under [known limitations](./hybrid-mode#known-limitations)), `raw` (never — byte-identical to hybrid disabled), or `auto` (TCP lane once ≥2 paths are active at SYN time; latched for the flow's lifetime) | client | `auto` |
 | `TcpMaxFlows` | Concurrent TCP-lane flow cap. **The client and the server enforce it on different machinery and fail differently** — see **Notes on `TcpMaxFlows`** right below this table | client + server | `256` |
 | `TcpIdleTimeoutSec` | Idle-eviction timeout for TCP-lane flows; `0` disables idle eviction | client + server | `300` |
 | `TcpConnectTimeoutSec` | Timeout for the server's egress `connect()`; on expiry the client gets HTTP `504` | server | `10` |
 | `TcpMaxGlobalFlows` | Whole-server cap on concurrent egress TCP flows across all sessions | server | `4096` |
-| `EgressAllow` | CIDR allowed through the default-deny egress ACL for private ranges (repeatable, up to 32) | server | — |
+| `EgressAllow` | CIDR allowed through the default-deny egress ACL (private ranges and the server host's own addresses) (repeatable, up to 32) | server | — |
 | `EgressDeny` | Additional CIDR to block, evaluated after `EgressAllow` (repeatable, up to 32) | server | — |
 
 #### Notes on `TcpMaxFlows`
@@ -412,9 +412,13 @@ counting — TIME_WAIT, LAST_ACK and CLOSING outlive the flow itself.
 
 In JSON, the section is a `"hybrid"` object with snake_case keys (`enabled`, `tcp`, `tcp_max_flows`, `tcp_idle_timeout_sec`, `tcp_connect_timeout_sec`, `tcp_max_global_flows`, `egress_allow`, `egress_deny`).
 
-> The egress ACL default-denies RFC1918, loopback, and link-local targets even
-> with no `EgressAllow`/`EgressDeny` configured — a safety default against a
-> compromised client using the server as an internal-network pivot.
+> The egress ACL default-denies RFC1918, loopback, and link-local targets
+> (also when written as NAT64 `64:ff9b::/96` or 6to4 `2002::/16` addresses;
+> other NAT64 prefixes are not recognised) and the addresses configured
+> on the server host itself, even with no `EgressAllow`/`EgressDeny`
+> configured — a safety default against a compromised client using the server
+> as an internal-network pivot. Details are in
+> [Hybrid Mode → Server-side egress ACL](./hybrid-mode#server-side-egress-acl).
 
 ### `[Advanced]`
 
@@ -515,7 +519,7 @@ The client's TUN MTU follows the discovered size, down as well as up. The server
 
 With multipath, every path is probed, and the connection uses the size of the smallest one. A path that is added later starts from the start size, so the connection goes back down to it until the new path is probed. A path that is still being validated does not count, so one that never gets through does not hold the connection back.
 
-PMTUD works on Linux, macOS and Windows clients and on Linux servers. In the Android SDK, set `pmtud = true` (and `pathMtu` for the upper limit) in `MqvpnConfig`. Android sets the TUN MTU only when the tunnel comes up, so there it stays at 1280: PMTUD still keeps the tunnel working when the path gets smaller, but uploads do not use a larger discovered size.
+PMTUD works on Linux, macOS and Windows clients and on Linux servers. In the Android and iOS apps, turn on **Adjust packet size automatically** under Settings → Advanced; in the Android SDK, set `pmtud = true` (and `pathMtu` for the upper limit) in `MqvpnConfig`. Android and iOS set the TUN MTU only when the tunnel comes up and keep that value for the whole connection. With PMTUD on, it is the MTU of the size packets start at: normally 1280, or less on an IPv4-only tunnel over a path that carries less. That is below the roughly 1382 they get with PMTUD off. On those two the only effect is that the tunnel keeps working when the path gets smaller: uploads do not use a larger discovered size. Updating the TUN MTU to the discovered size on Android and iOS is planned for a later release.
 
 ### Running other tunnels inside mqvpn
 

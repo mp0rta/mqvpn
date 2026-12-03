@@ -29,8 +29,7 @@ mqvpn_platform_apply_client_config(mqvpn_config_t *lib_cfg, const mqvpn_client_c
     mqvpn_config_set_insecure(lib_cfg, cfg->insecure);
     int pin_rc = mqvpn_config_set_server_pin(lib_cfg, cfg->server_pin);
     mqvpn_config_set_multipath(lib_cfg, cfg->n_paths > 1 ? 1 : 0);
-    mqvpn_config_set_reconnect(lib_cfg, cfg->reconnect,
-                               cfg->reconnect_interval > 0 ? cfg->reconnect_interval : 5);
+    mqvpn_config_set_reconnect(lib_cfg, cfg->reconnect, cfg->reconnect_interval);
     mqvpn_config_set_killswitch_hint(lib_cfg, cfg->kill_switch);
 
     mqvpn_config_set_log_level(lib_cfg, (mqvpn_log_level_t)cfg->log_level);

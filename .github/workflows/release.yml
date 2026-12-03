@@ -14,7 +14,7 @@ on:
 # so the same risk is not there. Keep new actions in this workflow pinned;
 # dependabot updates the SHAs and keeps the comment in step.
 
-# Read-only by default; publish-release declares the write scopes it needs.
+# Read-only by default; publish-release and publish-image declare the write scopes they need.
 # The build jobs run third-party code (Gradle plugins, native build scripts)
 # while actions/checkout keeps the job credential on disk, so they must not
 # hold a token that could create or edit a release and thereby sidestep the
@@ -848,6 +848,161 @@ jobs:
   android-repro:
     if: startsWith(github.ref, 'refs/tags/v')
     uses: ./.github/workflows/android-repro.yml
+
+  build-image:
+    # Builds the server image from the debs build-release produced and runs
+    # the container test against it. Holds no write token; the tested image
+    # travels to publish-image as a tarball so exactly it gets published.
+    needs: build-release
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-22.04     }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Download the debs
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: release-${{ matrix.arch }}
+          path: debs
+
+      - name: Build the image
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          REVISION: ${{ github.sha }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          VERSION=dev
+          if [ "$REF_TYPE" = "tag" ]; then
+            VERSION="${REF_NAME#v}"
+          fi
+          # --provenance=false: the release attests the pushed manifest itself;
+          # BuildKit's own attestation would turn each image into an index and
+          # break the two-platform check in publish-image.
+          docker build -f packaging/docker/Dockerfile \
+            --build-context debs=debs \
+            --build-arg VERSION="$VERSION" \
+            --build-arg REVISION="$REVISION" \
+            --provenance=false \
+            -t "mqvpn:$ARCH" packaging/docker
+
+      - name: Test the image
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: scripts/ci_e2e/run_docker_image_test.sh "mqvpn:$ARCH"
+
+      - name: Save the image
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: docker save "mqvpn:$ARCH" -o "image-$ARCH.tar"
+
+      - name: Check the saved image is a single manifest
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          idx=$(tar -xOf "image-$ARCH.tar" index.json)
+          types=$(jq -r '[.manifests[].mediaType] | join(",")' <<< "$idx")
+          count=$(jq '.manifests | length' <<< "$idx")
+          case "$types" in
+            application/vnd.oci.image.manifest.v1+json|application/vnd.docker.distribution.manifest.v2+json) ;;
+            *) echo "::error::saved image has $count top-level entries with mediaType(s) '$types', expected one image manifest"; exit 1 ;;
+          esac
+
+      - name: Upload the image
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: image-${{ matrix.arch }}
+          path: image-${{ matrix.arch }}.tar
+
+  publish-image:
+    # Pushes the images build-image tested (docker load, no rebuild) and
+    # joins them into one multi-arch manifest. Write scopes live on this job
+    # only, after publish-release has passed the reproducibility gate.
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-image, publish-release]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      IMAGE: ghcr.io/mp0rta/mqvpn
+    steps:
+      - name: Download the images
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          pattern: image-*
+          path: images
+          merge-multiple: true
+
+      - name: Log in to ghcr.io
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+          GHCR_USER: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+
+      - name: Push the per-architecture images
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          VERSION="${REF_NAME#v}"
+          for arch in amd64 arm64; do
+            docker load -i "images/image-$arch.tar"
+            docker tag "mqvpn:$arch" "$IMAGE:$VERSION-$arch"
+            docker push "$IMAGE:$VERSION-$arch"
+            digest=$(docker buildx imagetools inspect "$IMAGE:$VERSION-$arch" \
+                       --format '{{json .Manifest}}' | jq -r .digest)
+            case "$digest" in
+              sha256:*) ;;
+              *) echo "::error::no digest for $arch image, got '$digest'"; exit 1 ;;
+            esac
+            echo "$arch=$digest" >> "$GITHUB_ENV"
+          done
+
+      - name: Create the multi-arch manifest
+        id: manifest
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          VERSION="${REF_NAME#v}"
+          tags=(-t "$IMAGE:$VERSION")
+          # Same rule as PRERELEASE_FLAG in publish-release: a '-' marks a
+          # pre-release, which must not move the floating tags.
+          if [[ "$REF_NAME" != *-* ]]; then
+            tags+=(-t "$IMAGE:${VERSION%.*}" -t "$IMAGE:latest")
+          fi
+          docker buildx imagetools create "${tags[@]}" \
+            "$IMAGE@$amd64" "$IMAGE@$arm64"
+          manifest=$(docker buildx imagetools inspect "$IMAGE:$VERSION" \
+                       --format '{{json .Manifest}}')
+          digest=$(jq -r .digest <<< "$manifest")
+          platforms=$(jq -r '[.manifests[].platform | "\(.os)/\(.architecture)"] | sort | join(",")' <<< "$manifest")
+          if [ "$platforms" != "linux/amd64,linux/arm64" ]; then
+            echo "::error::manifest platforms are '$platforms', expected linux/amd64,linux/arm64"
+            exit 1
+          fi
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Attest the image
+        # Verify with: gh attestation verify oci://ghcr.io/mp0rta/mqvpn:<tag> --owner mp0rta
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-name: ghcr.io/mp0rta/mqvpn
+          subject-digest: ${{ steps.manifest.outputs.digest }}
+          push-to-registry: true
 
   publish-release:
     if: startsWith(github.ref, 'refs/tags/v')
