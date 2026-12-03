@@ -219,12 +219,44 @@ test_pin(void)
     mqvpn_config_free(lc);
 }
 
+/* Every checked setter: one value the library refuses must come back as an
+ * error, so a setter dropped from the bridge's checks fails here. */
+static void
+test_each_refusal_reported(void)
+{
+    for (int i = 0;; i++) {
+        mqvpn_client_cfg_t cfg;
+        cfg_zero(&cfg);
+        cfg.server_addr = "203.0.113.7";
+        cfg.server_port = 4433;
+        cfg.scheduler = 1;
+        const char *what;
+        switch (i) {
+        case 0: what = "cc", cfg.cc = 99; break;
+        case 1: what = "reinjection", cfg.reinjection = 99; break;
+        case 2: what = "reinj deadline", cfg.reinj_hard_deadline_ms = 0; break;
+        case 3: what = "init_max_path_id", cfg.init_max_path_id = 100000; break;
+        case 4: what = "tun_mtu", cfg.tun_mtu = 100; break;
+        case 5: what = "path_mtu", cfg.path_mtu = 100; break;
+        case 6: what = "recv_rate_limit", cfg.recv_rate_limit = UINT64_MAX; break;
+        case 7:
+            what = "redundant ports", cfg.redundant = 1, cfg.n_redundant_ports = 1;
+            break;
+        default: return;
+        }
+        mqvpn_config_t *lc = mqvpn_config_new();
+        ASSERT_EQ_INT(mqvpn_platform_apply_client_config(lc, &cfg) != MQVPN_OK, 1, what);
+        mqvpn_config_free(lc);
+    }
+}
+
 int
 main(void)
 {
     test_all_fields_forwarded();
     test_defaults_and_fallbacks();
     test_pin();
+    test_each_refusal_reported();
     printf("test_config_bridge: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }
