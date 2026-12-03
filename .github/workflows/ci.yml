@@ -36,10 +36,11 @@ jobs:
 
   build:
     # Cache key conventions for BoringSSL / xquic / libevent-msan in this
-    # workflow: keys carry a trailing `-vN`. Bump that suffix in *every*
-    # affected job whenever you change CMake flags, configure commands, or
-    # compiler versions for the cached artifact — otherwise stale build
-    # outputs from a different configuration will be silently restored.
+    # workflow and in .github/actions/: keys carry a trailing `-vN`. Bump
+    # that suffix in *every* affected job whenever you change CMake flags,
+    # configure commands, or compiler versions for the cached artifact —
+    # otherwise stale build outputs from a different configuration will be
+    # silently restored.
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -57,66 +58,11 @@ jobs:
           # The build dependencies are in packaging/build-deps.control.
           sudo apt-get -y satisfy "$(sed -n 's/^Build-Depends: *//p' packaging/build-deps.control)" iptables
 
-      - name: Compute xquic SHA
-        id: xqsha
-        run: echo "sha=$(git submodule status third_party/xquic | awk '{print $1}' | tr -d '+-')" >> "$GITHUB_OUTPUT"
+      - name: BoringSSL (gcc Release)
+        uses: ./.github/actions/boringssl-gcc-release
 
-      - name: Resolve BoringSSL pin
-        id: bssl-pin
-        run: echo "sha=$(git -C third_party/xquic/third_party/boringssl rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
-
-      - name: Cache BoringSSL (gcc fPIC)
-        id: bssl-cache
-        uses: actions/cache@v6
-        with:
-          path: third_party/xquic/third_party/boringssl
-          key: bssl-${{ steps.bssl-pin.outputs.sha }}-linux-gcc-fpic-v2
-
-      - name: Build BoringSSL
-        if: steps.bssl-cache.outputs.cache-hit != 'true'
-        run: |
-          cd third_party/xquic/third_party/boringssl
-          mkdir -p build && cd build
-          # CMAKE_BUILD_TYPE is mandatory: BoringSSL sets no default, so
-          # omitting it builds at -O0 and enables BORINGSSL_DISPATCH_TEST
-          # instrumentation (~21% VPN throughput, ~7x on X25519). The cache
-          # key is bumped with it — the cached path holds the build dir.
-          cmake -DBUILD_SHARED_LIBS=0 -DCMAKE_BUILD_TYPE=Release \
-                -DCMAKE_C_FLAGS="-fPIC" -DCMAKE_CXX_FLAGS="-fPIC" ..
-          make -j$(nproc) ssl crypto
-
-      # Deliberately not gated on the cache miss: a cache restored from before
-      # the CMAKE_BUILD_TYPE fix is exactly what this is meant to catch.
-      - name: Verify BoringSSL is an optimized build
-        run: bash scripts/ci_check_bssl_optimized.sh third_party/xquic/third_party/boringssl/build
-
-      - name: Cache xquic (Release)
-        id: xquic-cache
-        uses: actions/cache@v6
-        with:
-          # xquic's CMakeLists writes xqc_configure.h INTO the source tree
-          # (include/xquic/), not the build dir, and the committed default
-          # has FEC/XOR #undef. Cache restore without this header would
-          # leave the FEC=OFF version in place — mqvpn would then compile
-          # with the FEC-disabled code path even against an FEC-enabled
-          # libxquic.so, and reject --scheduler backup_fec at runtime.
-          path: |
-            third_party/xquic/build
-            third_party/xquic/include/xquic/xqc_configure.h
-          # v5: libxquic.so statically absorbs BoringSSL (hidden-visibility
-          # symbols), so a cached xquic build outlives a BoringSSL flag change
-          # unless this key moves with it.
-          key: xquic-${{ steps.xqsha.outputs.sha }}-linux-gcc-release-bssl-${{ steps.bssl-pin.outputs.sha }}-v5-${{ hashFiles('scripts/xquic-cmake-flags') }}
-
-      - name: Build xquic
-        if: steps.xquic-cache.outputs.cache-hit != 'true'
-        run: |
-          cd third_party/xquic
-          mkdir -p build && cd build
-          cmake -DCMAKE_BUILD_TYPE=Release \
-                $(cat "$GITHUB_WORKSPACE/scripts/xquic-cmake-flags") \
-                -DCMAKE_C_FLAGS="-Wno-dangling-pointer" ..
-          make -j$(nproc)
+      - name: xquic (gcc Release)
+        uses: ./.github/actions/xquic-gcc-release
 
       - name: Build mqvpn
         run: |
@@ -248,7 +194,7 @@ jobs:
         id: xquic-cache
         uses: actions/cache@v6
         with:
-          # See "Cache xquic (Release)" comment above re: xqc_configure.h.
+          # See .github/actions/xquic-gcc-release re: xqc_configure.h.
           path: |
             third_party/xquic/build
             third_party/xquic/include/xquic/xqc_configure.h
@@ -304,51 +250,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y cmake libevent-dev golang iptables conntrack clang iperf3 jq netcat-openbsd iproute2 curl python3 tcpdump nftables ethtool
 
-      - name: Compute xquic SHA
-        id: xqsha
-        run: echo "sha=$(git submodule status third_party/xquic | awk '{print $1}' | tr -d '+-')" >> "$GITHUB_OUTPUT"
-
-      - name: Resolve BoringSSL pin
-        id: bssl-pin
-        run: echo "sha=$(git -C third_party/xquic/third_party/boringssl rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
-
-      - name: Cache BoringSSL (clang fPIC)
-        id: bssl-cache
-        uses: actions/cache@v6
-        with:
-          path: third_party/xquic/third_party/boringssl
-          key: bssl-${{ steps.bssl-pin.outputs.sha }}-linux-clang-fpic-v1
-
-      - name: Build BoringSSL (clang)
-        if: steps.bssl-cache.outputs.cache-hit != 'true'
-        run: |
-          cd third_party/xquic/third_party/boringssl
-          mkdir -p build && cd build
-          # No CMAKE_BUILD_TYPE here on purpose — the clang Debug arms want
-          # BoringSSL unoptimized with its asserts live. Release belongs on the
-          # shipping builds only (see the `build` job).
-          CC=clang CXX=clang++ cmake -DBUILD_SHARED_LIBS=0 -DCMAKE_C_FLAGS="-fPIC" -DCMAKE_CXX_FLAGS="-fPIC" ..
-          make -j$(nproc) ssl crypto
-
-      - name: Cache xquic (clang Debug)
-        id: xquic-cache
-        uses: actions/cache@v6
-        with:
-          # See "Cache xquic (Release)" comment above re: xqc_configure.h.
-          path: |
-            third_party/xquic/build
-            third_party/xquic/include/xquic/xqc_configure.h
-          key: xquic-${{ steps.xqsha.outputs.sha }}-linux-clang-debug-bssl-${{ steps.bssl-pin.outputs.sha }}-v4-${{ hashFiles('scripts/xquic-cmake-flags') }}
-
-      - name: Build xquic (clang)
-        if: steps.xquic-cache.outputs.cache-hit != 'true'
-        run: |
-          cd third_party/xquic
-          mkdir -p build && cd build
-          CC=clang cmake -DCMAKE_BUILD_TYPE=Debug \
-                $(cat "$GITHUB_WORKSPACE/scripts/xquic-cmake-flags") \
-                -DCMAKE_C_FLAGS="-Wno-unknown-warning-option" ..
-          make -j$(nproc)
+      - name: BoringSSL and xquic (clang Debug)
+        uses: ./.github/actions/boringssl-xquic-clang-debug
 
       - name: Build mqvpn (clang + ASan + UBSan)
         run: |
@@ -714,7 +617,7 @@ jobs:
         id: xquic-cache
         uses: actions/cache@v6
         with:
-          # See "Cache xquic (Release)" comment above re: xqc_configure.h.
+          # See .github/actions/xquic-gcc-release re: xqc_configure.h.
           path: |
             third_party/xquic/build
             third_party/xquic/include/xquic/xqc_configure.h
@@ -971,7 +874,8 @@ jobs:
         run: |
           cd third_party/xquic/third_party/boringssl
           mkdir -p build && cd build
-          # See the linux-build job re: why CMAKE_BUILD_TYPE is mandatory.
+          # See .github/actions/boringssl-gcc-release re: why CMAKE_BUILD_TYPE
+          # is mandatory.
           cmake -DBUILD_SHARED_LIBS=0 -DCMAKE_BUILD_TYPE=Release ..
           make -j"$(sysctl -n hw.ncpu)" ssl crypto
 
@@ -984,11 +888,12 @@ jobs:
         id: xquic-cache
         uses: actions/cache@v6
         with:
-          # See "Cache xquic (Release)" comment above re: xqc_configure.h.
+          # See .github/actions/xquic-gcc-release re: xqc_configure.h.
           path: |
             third_party/xquic/build
             third_party/xquic/include/xquic/xqc_configure.h
-          # v2: bumped with the BoringSSL cache — see the linux-build job.
+          # v2: bumped with the BoringSSL cache — see
+          # .github/actions/boringssl-gcc-release.
           key: xquic-${{ steps.xqsha.outputs.sha }}-darwin-arm64-macos15-clang-release-bssl-${{ steps.bssl-pin.outputs.sha }}-v2-${{ hashFiles('scripts/xquic-cmake-flags') }}
 
       - name: Build xquic
@@ -1139,8 +1044,9 @@ jobs:
         if: steps.bssl-ios-cache.outputs.cache-hit != 'true'
         run: ./ios/build-ios.sh boringssl
 
-      # Not gated on the cache miss (see the linux-build job). build-ios.sh
-      # runs the same check after a fresh build; this re-checks a cache hit.
+      # Not gated on the cache miss (see .github/actions/boringssl-gcc-release).
+      # build-ios.sh runs the same check after a fresh build; this re-checks a
+      # cache hit.
       - name: Verify BoringSSL (iOS) is an optimized build
         run: bash scripts/ci_check_bssl_optimized.sh third_party/xquic/third_party/boringssl/build-ios
 
@@ -1148,7 +1054,7 @@ jobs:
         id: xquic-ios-cache
         uses: actions/cache@v6
         with:
-          # See "Cache xquic (Release)" comment above re: xqc_configure.h.
+          # See .github/actions/xquic-gcc-release re: xqc_configure.h.
           path: |
             third_party/xquic/build-ios
             third_party/xquic/include/xquic/xqc_configure.h
@@ -1240,7 +1146,8 @@ jobs:
           cmake --build . --target ssl --config Release
           cmake --build . --target crypto --config Release
 
-      # Deliberately not gated on the cache miss (see the linux-build job).
+      # Deliberately not gated on the cache miss (see
+      # .github/actions/boringssl-gcc-release).
       - name: Verify BoringSSL is an optimized build
         shell: bash
         run: |
@@ -1255,7 +1162,7 @@ jobs:
         id: xquic-cache
         uses: actions/cache@v6
         with:
-          # See "Cache xquic (Release)" comment above re: xqc_configure.h.
+          # See .github/actions/xquic-gcc-release re: xqc_configure.h.
           path: |
             third_party/xquic/build
             third_party/xquic/include/xquic/xqc_configure.h
@@ -1591,50 +1498,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y cmake libevent-dev golang iptables conntrack clang iperf3 jq netcat-openbsd curl python3
 
-      - name: Compute xquic SHA
-        id: xqsha
-        run: echo "sha=$(git submodule status third_party/xquic | awk '{print $1}' | tr -d '+-')" >> "$GITHUB_OUTPUT"
-
-      - name: Resolve BoringSSL pin
-        id: bssl-pin
-        run: echo "sha=$(git -C third_party/xquic/third_party/boringssl rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
-
-      - name: Cache BoringSSL (clang fPIC)
-        id: bssl-cache
-        uses: actions/cache@v6
-        with:
-          path: third_party/xquic/third_party/boringssl
-          key: bssl-${{ steps.bssl-pin.outputs.sha }}-linux-clang-fpic-v1
-
-      - name: Build BoringSSL (clang)
-        if: steps.bssl-cache.outputs.cache-hit != 'true'
-        run: |
-          cd third_party/xquic/third_party/boringssl
-          mkdir -p build && cd build
-          # No CMAKE_BUILD_TYPE here on purpose — the clang Debug arms want
-          # BoringSSL unoptimized with its asserts live. Release belongs on the
-          # shipping builds only (see the `build` job).
-          CC=clang CXX=clang++ cmake -DBUILD_SHARED_LIBS=0 -DCMAKE_C_FLAGS="-fPIC" -DCMAKE_CXX_FLAGS="-fPIC" ..
-          make -j$(nproc) ssl crypto
-
-      - name: Cache xquic (clang Debug)
-        id: xquic-cache
-        uses: actions/cache@v6
-        with:
-          path: |
-            third_party/xquic/build
-            third_party/xquic/include/xquic/xqc_configure.h
-          key: xquic-${{ steps.xqsha.outputs.sha }}-linux-clang-debug-bssl-${{ steps.bssl-pin.outputs.sha }}-v4-${{ hashFiles('scripts/xquic-cmake-flags') }}
-
-      - name: Build xquic (clang)
-        if: steps.xquic-cache.outputs.cache-hit != 'true'
-        run: |
-          cd third_party/xquic
-          mkdir -p build && cd build
-          CC=clang cmake -DCMAKE_BUILD_TYPE=Debug \
-                $(cat "$GITHUB_WORKSPACE/scripts/xquic-cmake-flags") \
-                -DCMAKE_C_FLAGS="-Wno-unknown-warning-option" ..
-          make -j$(nproc)
+      - name: BoringSSL and xquic (clang Debug)
+        uses: ./.github/actions/boringssl-xquic-clang-debug
 
       - name: Build mqvpn (clang, hybrid lane, no sanitizers)
         run: |
@@ -1698,50 +1563,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y cmake libevent-dev golang iptables conntrack clang iperf3 jq netcat-openbsd curl python3
 
-      - name: Compute xquic SHA
-        id: xqsha
-        run: echo "sha=$(git submodule status third_party/xquic | awk '{print $1}' | tr -d '+-')" >> "$GITHUB_OUTPUT"
-
-      - name: Resolve BoringSSL pin
-        id: bssl-pin
-        run: echo "sha=$(git -C third_party/xquic/third_party/boringssl rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
-
-      - name: Cache BoringSSL (clang fPIC)
-        id: bssl-cache
-        uses: actions/cache@v6
-        with:
-          path: third_party/xquic/third_party/boringssl
-          key: bssl-${{ steps.bssl-pin.outputs.sha }}-linux-clang-fpic-v1
-
-      - name: Build BoringSSL (clang)
-        if: steps.bssl-cache.outputs.cache-hit != 'true'
-        run: |
-          cd third_party/xquic/third_party/boringssl
-          mkdir -p build && cd build
-          # No CMAKE_BUILD_TYPE here on purpose — the clang Debug arms want
-          # BoringSSL unoptimized with its asserts live. Release belongs on the
-          # shipping builds only (see the `build` job).
-          CC=clang CXX=clang++ cmake -DBUILD_SHARED_LIBS=0 -DCMAKE_C_FLAGS="-fPIC" -DCMAKE_CXX_FLAGS="-fPIC" ..
-          make -j$(nproc) ssl crypto
-
-      - name: Cache xquic (clang Debug)
-        id: xquic-cache
-        uses: actions/cache@v6
-        with:
-          path: |
-            third_party/xquic/build
-            third_party/xquic/include/xquic/xqc_configure.h
-          key: xquic-${{ steps.xqsha.outputs.sha }}-linux-clang-debug-bssl-${{ steps.bssl-pin.outputs.sha }}-v4-${{ hashFiles('scripts/xquic-cmake-flags') }}
-
-      - name: Build xquic (clang)
-        if: steps.xquic-cache.outputs.cache-hit != 'true'
-        run: |
-          cd third_party/xquic
-          mkdir -p build && cd build
-          CC=clang cmake -DCMAKE_BUILD_TYPE=Debug \
-                $(cat "$GITHUB_WORKSPACE/scripts/xquic-cmake-flags") \
-                -DCMAKE_C_FLAGS="-Wno-unknown-warning-option" ..
-          make -j$(nproc)
+      - name: BoringSSL and xquic (clang Debug)
+        uses: ./.github/actions/boringssl-xquic-clang-debug
 
       - name: Configure-check — plain LANE=OFF stays compatible
         run: |
