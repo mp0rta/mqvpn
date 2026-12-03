@@ -749,7 +749,7 @@ client_session_start(platform_win_ctx_t *ctx, const mqvpn_client_cfg_t *cfg)
     /* Shared CLI→library bridge (vpn_client.h) — the per-platform copy this
      * replaces once dropped InitMaxPathId on Windows only. */
     if (mqvpn_platform_apply_client_config(lib_cfg, cfg) != MQVPN_OK) {
-        LOG_ERR("invalid server pin; refusing to start");
+        /* the bridge has said which setting the library refused */
         mqvpn_config_free(lib_cfg);
         return -1;
     }
