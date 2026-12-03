@@ -88,7 +88,7 @@ struct svr_conn_s {
     mqvpn_dgram_fq_t *dgram_fq;
     uint64_t dgram_fq_dropped_logged;
     uint64_t dgram_fq_dropped_counted; /* queue drops in dgram_dropped_cnt */
-    uint64_t src_mismatch_cnt; /* inner src not the assigned address (v4 + v6) */
+    uint64_t src_mismatch_cnt;         /* inner src not the assigned address (v4 + v6) */
     /* Bumped by svr_session_release. A datagram send can run the connection
      * logic and end the session, so a sender checks it before it touches
      * what it took from the session (the reorder peek) before the send. */
