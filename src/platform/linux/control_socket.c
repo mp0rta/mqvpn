@@ -675,13 +675,13 @@ ctrl_on_read(evutil_socket_t fd, short what, void *arg)
 
     conn->req[conn->req_len] = '\0';
 
-    /* 1 MiB on the main stack (8 MiB default): nothing under src/ starts a
-     * thread, so this handler never runs on a small thread stack. */
-    char resp[CTRL_MAX_RESP_BYTES];
-    int rlen = dispatch(conn->req, resp, sizeof(resp) - 2, conn->cs);
+    /* On the heap: 1 MiB is too much for a stack the user has limited. */
+    const size_t resp_cap = CTRL_MAX_RESP_BYTES;
+    char *resp = malloc(resp_cap);
+    int rlen = resp ? dispatch(conn->req, resp, resp_cap - 2, conn->cs) : 0;
     if (rlen <= 0) {
-        /* dispatch failed to format anything — close silently. */
-    } else if ((size_t)rlen >= sizeof(resp) - 2) {
+        /* no memory, or dispatch failed to format anything — close silently. */
+    } else if ((size_t)rlen >= resp_cap - 2) {
         /* The reply did not fit in resp. Send a small error JSON instead so the
          * client doesn't see a malformed body, and emit a warning. */
         static const char too_large[] =
@@ -689,12 +689,13 @@ ctrl_on_read(evutil_socket_t fd, short what, void *arg)
         (void)write(fd, too_large, sizeof(too_large) - 1);
         LOG_WRN(
             "control: dispatch response truncated (would have been %d bytes, max %zu)",
-            rlen, sizeof(resp) - 2);
+            rlen, resp_cap - 2);
     } else {
         resp[rlen] = '\n';
         resp[rlen + 1] = '\0';
         (void)write(fd, resp, (size_t)rlen + 1);
     }
+    free(resp);
 
     ctrl_conn_close(conn);
 }
