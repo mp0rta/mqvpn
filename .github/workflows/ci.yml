@@ -1214,6 +1214,7 @@ jobs:
 
       - name: Resolve BoringSSL pin
         id: bssl-pin
+        shell: bash
         run: echo "sha=$(git -C third_party/xquic/third_party/boringssl rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Cache BoringSSL (MSVC)
