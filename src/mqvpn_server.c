@@ -90,6 +90,7 @@ struct svr_conn_s {
     mqvpn_dgram_fq_t *dgram_fq;
     uint64_t dgram_fq_dropped_logged;
     uint64_t dgram_fq_dropped_counted; /* queue drops in dgram_dropped_cnt */
+    uint64_t src_mismatch_cnt;         /* inner src not the assigned address (v4 + v6) */
     /* Bumped by svr_session_release. A datagram send can run the connection
      * logic and end the session, so a sender checks it before it touches
      * what it took from the session (the reorder peek) before the send. */
@@ -950,8 +951,11 @@ cb_h3_conn_close(xqc_h3_conn_t *h3_conn, const xqc_cid_t *cid, void *conn_user_d
 
     mqvpn_server_t *s = conn->server;
     svr_log_conn_stats(s, "server conn stats", cid ? cid : &conn->cid);
-    LOG_I(s, "server dgram summary: acked=%" PRIu64 " lost=%" PRIu64 " dropped=%" PRIu64,
-          conn->dgram_acked_cnt, conn->dgram_lost_cnt, conn->dgram_dropped_cnt);
+    LOG_I(s,
+          "server dgram summary: acked=%" PRIu64 " lost=%" PRIu64 " dropped=%" PRIu64
+          " src_mismatch=%" PRIu64,
+          conn->dgram_acked_cnt, conn->dgram_lost_cnt, conn->dgram_dropped_cnt,
+          conn->src_mismatch_cnt);
 
     svr_session_release(s, conn);
 
@@ -2118,7 +2122,12 @@ forward_inner_ip(svr_conn_t *conn, const uint8_t *pkt, size_t len)
     if (ip_ver == 4) {
         if (len < 20) return;
         if (memcmp(pkt + 12, &conn->assigned_ip.s_addr, 4) != 0) {
-            LOG_W(s, "dropping packet: src IP mismatch");
+            /* Rate-limited: a modified client can send these at packet rate. */
+            conn->src_mismatch_cnt++;
+            if ((conn->src_mismatch_cnt % 1024) == 1) {
+                LOG_W(s, "dropping packet: src IP mismatch (dropped=%" PRIu64 ")",
+                      conn->src_mismatch_cnt);
+            }
             return;
         }
         if (pkt[8] <= 1) {
@@ -2129,7 +2138,11 @@ forward_inner_ip(svr_conn_t *conn, const uint8_t *pkt, size_t len)
     } else if (ip_ver == 6) {
         if (len < 40) return;
         if (!conn->has_v6 || memcmp(pkt + 8, &conn->assigned_ip6, 16) != 0) {
-            LOG_W(s, "dropping IPv6 packet: src IP mismatch");
+            conn->src_mismatch_cnt++;
+            if ((conn->src_mismatch_cnt % 1024) == 1) {
+                LOG_W(s, "dropping IPv6 packet: src IP mismatch (dropped=%" PRIu64 ")",
+                      conn->src_mismatch_cnt);
+            }
             return;
         }
         if (pkt[7] <= 1) {
