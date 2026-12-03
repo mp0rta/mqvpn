@@ -60,8 +60,6 @@
 
 /* ─── Constants ─── */
 
-#define PACKET_BUF_SIZE           65536
-#define MASQUE_FRAME_BUF          (PACKET_BUF_SIZE + 16)
 #define MAX_CAPSULE_BUF           65536
 #define RECONNECT_BACKOFF_MAX_SEC 60
 /* Force-close the QUIC handshake if it doesn't progress past CONNECTING within
@@ -410,21 +408,6 @@ cli_lwip_output_wrapper(const uint8_t *pkt, size_t len, void *output_ctx)
     c->cbs.tun_output(pkt, len, c->user_ctx);
 }
 #endif /* MQVPN_HYBRID_TCP_LANE_ENABLED */
-
-static int64_t
-now_ms_mono(void)
-{
-#ifdef _WIN32
-    LARGE_INTEGER freq, cnt;
-    QueryPerformanceFrequency(&freq);
-    QueryPerformanceCounter(&cnt);
-    return (int64_t)(cnt.QuadPart * 1000 / freq.QuadPart);
-#else
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-#endif
-}
 
 #if defined(__GNUC__) || defined(__clang__)
 MQVPN_INTERNAL void client_log(mqvpn_client_t *c, mqvpn_log_level_t level,
@@ -2552,8 +2535,8 @@ forward_inner_ip(cli_conn_t *conn, const uint8_t *pkt, size_t len)
         if (pkt[8] <= 1) {
             if (c->conn && c->conn->addr_assigned)
                 mqvpn_icmp_send_v4(c->cbs.tun_output, c->user_ctx, &c->err_bucket,
-                                   now_ms_mono(), c->conn->assigned_ip, 11, 0, 0, pkt,
-                                   len);
+                                   mqvpn_clock_mono_ms(), c->conn->assigned_ip, 11, 0, 0,
+                                   pkt, len);
             return;
         }
     } else if (ip_ver == 6) {
@@ -2564,8 +2547,8 @@ forward_inner_ip(cli_conn_t *conn, const uint8_t *pkt, size_t len)
         if (pkt[7] <= 1) {
             if (c->conn && c->conn->addr6_assigned)
                 mqvpn_icmp_send_v6(c->cbs.tun_output, c->user_ctx, &c->err_bucket,
-                                   now_ms_mono(), c->conn->assigned_ip6, 3, 0, 0, pkt,
-                                   len);
+                                   mqvpn_clock_mono_ms(), c->conn->assigned_ip6, 3, 0, 0,
+                                   pkt, len);
             return;
         }
     } else {
@@ -2578,15 +2561,7 @@ forward_inner_ip(cli_conn_t *conn, const uint8_t *pkt, size_t len)
     uint8_t *fwd_pkt = len <= sizeof(stack_buf) ? stack_buf : malloc(len);
     if (!fwd_pkt) return;
     memcpy(fwd_pkt, pkt, len);
-    if (ip_ver == 4) {
-        fwd_pkt[8]--;
-        uint32_t sum = ((uint32_t)fwd_pkt[10] << 8 | fwd_pkt[11]) + 0x0100;
-        sum = (sum & 0xFFFF) + (sum >> 16);
-        fwd_pkt[10] = (sum >> 8) & 0xFF;
-        fwd_pkt[11] = sum & 0xFF;
-    } else {
-        fwd_pkt[7]--;
-    }
+    mqvpn_ip_dec_ttl(fwd_pkt, ip_ver);
 
     c->dgram_recv++;
     c->bytes_rx += len;
@@ -4287,8 +4262,8 @@ tun_decide_lane(mqvpn_client_t *c, cli_conn_t *conn, const uint8_t *pkt, size_t 
     if (rv == MQVPN_RGATE_DROP_REORDER_MTU || rv == MQVPN_RGATE_DROP_RAW_MTU) {
         int addr_ok = ip_ver == 4 ? conn->addr_assigned : conn->addr6_assigned;
         const uint8_t *src_ip = ip_ver == 4 ? conn->assigned_ip : conn->assigned_ip6;
-        mqvpn_rgate_send_ptb(&c->ptb_bucket, now_ms_mono(), ip_ver, addr_ok, src_ip,
-                             ptb_mtu, c->cbs.tun_output, c->user_ctx, pkt, len);
+        mqvpn_rgate_send_ptb(&c->ptb_bucket, mqvpn_clock_mono_ms(), ip_ver, addr_ok,
+                             src_ip, ptb_mtu, c->cbs.tun_output, c->user_ctx, pkt, len);
         return TUN_INGRESS_DROP;
     }
 

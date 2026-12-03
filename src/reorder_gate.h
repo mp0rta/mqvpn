@@ -12,8 +12,8 @@
  *
  * Header-only (static inline), same pattern as reorder.h: no xquic headers,
  * so it stays unit-testable and link-light. Callers own their own clock
- * (client_now_us()/now_us() for the reorder peek, now_ms_mono() for the PTB
- * bucket) and pass it in — this header has no wall-clock/monotonic-clock
+ * (client_now_us()/now_us() for the reorder peek, mqvpn_clock_mono_ms() for
+ * the PTB bucket) and pass it in — this header has no wall-clock/monotonic-clock
  * dependency of its own, which also means no POSIX/Win32 headers are needed
  * here (unlike reorder.h's platform split, there is nothing to guard).
  *

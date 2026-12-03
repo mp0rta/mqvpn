@@ -264,8 +264,12 @@ bool mqvpn_check_scheduler_preconditions(mqvpn_scheduler_t scheduler, int n_path
  * run; mqvpn_xqc_clock_now is the monotonic_ts callback of every engine.
  * mqvpn_clock_test_sources (tests only) replaces the boot clock and wall
  * clock readings, NULL for the real ones, and takes the offset again as a
- * new process would. */
+ * new process would.
+ * mqvpn_clock_mono_ms: the refill clock of the ICMP rate limiter
+ * (reorder_gate.h), CLOCK_MONOTONIC (Windows: QueryPerformanceCounter) in
+ * milliseconds; not mqvpn_clock_us, and the test sources do not replace it. */
 MQVPN_INTERNAL uint64_t mqvpn_clock_us(void);
+MQVPN_INTERNAL int64_t mqvpn_clock_mono_ms(void);
 MQVPN_INTERNAL int mqvpn_xqc_clock_acquire(mqvpn_clock_fn fn, void *ctx);
 MQVPN_INTERNAL void mqvpn_xqc_clock_release(void);
 MQVPN_INTERNAL uint64_t mqvpn_xqc_clock_now(void);

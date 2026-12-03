@@ -36,6 +36,10 @@
 /* Stack room for one frame or one received inner packet; see above. */
 #define MQVPN_DGRAM_STACK_BUF 2048
 
+/* Largest inner packet the lane takes, and the most room it gives one frame. */
+#define PACKET_BUF_SIZE  65536
+#define MASQUE_FRAME_BUF (PACKET_BUF_SIZE + 16)
+
 /* MASQUE header: quarter stream ID (varint, at most 8 bytes) + context ID. */
 #define MQVPN_MASQUE_HDR_MAX 9
 

@@ -2,7 +2,8 @@
 // Copyright (c) 2026 mp0rta and mqvpn contributors
 
 /*
- * test_icmp.c — mqvpn_icmp_send_v4 / _v6 packet-builder unit tests.
+ * test_icmp.c — mqvpn_icmp_send_v4 / _v6 packet-builder unit tests, and the
+ * forwarding TTL decrement mqvpn_ip_dec_ttl (icmp.h).
  *
  * icmp.c is pure logic: it formats an ICMP(v6) error into a stack buffer and
  * hands it to a callback — no sockets, no I/O — so it is fully unit-testable.
@@ -815,6 +816,40 @@ test_result_and_bucket(void)
           MQVPN_ICMP_SENT);
 }
 
+/* ── TTL / hop limit decrement ── */
+
+static void
+test_dec_ttl(void)
+{
+    /* As the ID runs through every value, so does the header checksum: the
+     * end-around carry (checksum 0xFFxx) is among them. */
+    int bad = 0, carries = 0;
+    for (uint32_t id = 0; id <= 0xFFFF; id++) {
+        /* IPv4, IHL 5, length 20, ID, TTL 64, UDP, addresses 0. */
+        uint8_t h[20] = {0x45, 0, 0, 20, (uint8_t)(id >> 8), (uint8_t)id, 0, 0, 64, 17};
+        uint16_t ck = ref_inet_fold(h, 20);
+        h[10] = (uint8_t)(ck >> 8);
+        h[11] = (uint8_t)ck;
+        carries += h[10] == 0xFF;
+        uint8_t before[20];
+        memcpy(before, h, sizeof(h));
+        mqvpn_ip_dec_ttl(h, 4);
+        bad += h[8] != 63 || ref_inet_fold(h, 20) != 0 || memcmp(h, before, 8) != 0 ||
+               h[9] != before[9] || memcmp(h + 12, before + 12, 8) != 0;
+    }
+    CHECK(bad == 0);
+    CHECK(carries > 0);
+
+    uint8_t h6[40], before6[40];
+    for (int i = 0; i < 40; i++)
+        h6[i] = (uint8_t)(0x60 + i);
+    h6[7] = 64;
+    memcpy(before6, h6, sizeof(h6));
+    mqvpn_ip_dec_ttl(h6, 6);
+    CHECK(h6[7] == 63);
+    CHECK(memcmp(h6, before6, 7) == 0 && memcmp(h6 + 8, before6 + 8, 32) == 0);
+}
+
 int
 main(void)
 {
@@ -831,6 +866,7 @@ main(void)
     test_v6_malformed();
     test_v6_payload_length();
     test_result_and_bucket();
+    test_dec_ttl();
 
     if (g_failed) {
         fprintf(stderr, "test_icmp: %d CHECK(s) FAILED\n", g_failed);
