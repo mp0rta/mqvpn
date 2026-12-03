@@ -29,7 +29,7 @@
 #define STATUS_INTERVAL_SEC 30
 #define BULK_READ_COUNT     64
 #define TUN_BUF_SIZE        65536
-/* Teardown RX-offload telemetry line (client and server cleanup labels).
+/* Teardown RX-offload telemetry line (client session stop and server cleanup).
  * ONE format definition, same drift hazard and consumers as
  * MQVPN_UDP_TX_LINE_FMT in mqvpn_internal.h. */
 #define UDP_RX_LINE_FMT "udp-rx: receives=%" PRIu64 " datagrams=%" PRIu64 " gro_config=%d"
@@ -497,9 +497,9 @@ client_ctx_reset(platform_ctx_t *ctx)
 
 /* One tunnel, from cfg to the first tick: everything that lives only while
  * the client is connected or reconnecting. ctx is as client_ctx_reset left
- * it, with an event base. Returns 0 when the loop can be dispatched. On -1
- * the caller runs client_session_stop if ctx->client is set; the failures
- * before the client exists leave nothing behind. */
+ * it, with an event base. Returns 0 when the loop can be dispatched. On -1 the caller
+ * runs client_session_stop if ctx->client is set and client_ctx_reset if not: the
+ * failures before the client exists leave nothing open, but they do leave fields set. */
 static int
 client_session_start(platform_ctx_t *ctx, const mqvpn_client_cfg_t *cfg)
 {

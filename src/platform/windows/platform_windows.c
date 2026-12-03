@@ -691,9 +691,9 @@ client_ctx_reset(platform_win_ctx_t *ctx)
 
 /* One tunnel, from cfg to the first tick: everything that lives only while
  * the client is connected or reconnecting. ctx is as client_ctx_reset left
- * it, with an event base. Returns 0 when the loop can be dispatched. On -1
- * the caller runs client_session_stop if ctx->client is set; the failures
- * before the client exists leave nothing behind. */
+ * it, with an event base. Returns 0 when the loop can be dispatched. On -1 the caller
+ * runs client_session_stop if ctx->client is set and client_ctx_reset if not: the
+ * failures before the client exists leave nothing open, but they do leave fields set. */
 static int
 client_session_start(platform_win_ctx_t *ctx, const mqvpn_client_cfg_t *cfg)
 {
@@ -915,8 +915,11 @@ client_session_start(platform_win_ctx_t *ctx, const mqvpn_client_cfg_t *cfg)
 }
 
 /* Ends the tunnel client_session_start began (or began and failed after the
- * client was created) and leaves ctx ready for another start. */
-static void
+ * client was created). Returns 0 with ctx ready for another start. Returns
+ * -1, with ctx not reset, when the host could not be put back and a second
+ * start in this process would build on that: a WFP session that would not close keeps its
+ * block-all filters until the process exits. */
+static int
 client_session_stop(platform_win_ctx_t *ctx)
 {
     SetConsoleCtrlHandler(console_ctrl_handler, FALSE);
@@ -976,7 +979,9 @@ client_session_stop(platform_win_ctx_t *ctx)
      * flush sends on them, and the library never closes them itself. */
     platform_paths_close_all(ctx);
 
+    if (ctx->wfp_close_failed) return -1;
     client_ctx_reset(ctx);
+    return 0;
 }
 
 int
@@ -1003,7 +1008,7 @@ win_platform_run_client(const mqvpn_client_cfg_t *cfg)
         else if (rc)
             LOG_ERR("exiting: tunnel setup failed");
     }
-    if (ctx.client) client_session_stop(&ctx);
+    if (ctx.client) (void)client_session_stop(&ctx); /* exiting either way */
 
     event_base_free(ctx.eb);
     return rc;

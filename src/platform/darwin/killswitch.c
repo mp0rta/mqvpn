@@ -41,7 +41,7 @@
  * — fail-closed by design, the same as Linux's iptables rules surviving a
  * crash. kill_switch_flush_stale_anchor() below is the self-recovery path;
  * it is wired into the startup stale-recovery block in
- * darwin_platform_run_client, not called from
+ * client_session_start (platform_darwin.c), not called from
  * setup_killswitch() — see kill_switch_flush_stale_anchor()'s doc comment
  * for why it cannot live inside setup_killswitch().
  */
@@ -278,7 +278,7 @@ build_pf_rules(const platform_ctx_t *p, char *buf, size_t buflen)
     /* Fail closed on an empty server IP: pf accepts "pass out ... to
      * port = N" with no host and matches ANY destination — emitting that
      * would silently turn the server exception into a full UDP bypass.
-     * darwin_platform_run_client fills server_ip_str right after address
+     * client_session_start (platform_darwin.c) fills server_ip_str right after address
      * resolution, so this only fires if a future caller reorders that. */
     if (p->server_ip_str[0] == '\0') {
         LOG_ERR("kill switch: server IP string is empty; refusing to emit a "
@@ -458,7 +458,7 @@ kill_switch_flush_stale_anchor(void)
 {
     /* Unconditional flush, independent of any platform_ctx_t state — see
      * the file header's crash-residue note. This is deliberately a startup
-     * step (darwin_platform_run_client's stale-recovery block) and NOT
+     * step (client_session_start's stale-recovery block) and NOT
      * part of setup_killswitch(), for two reasons:
      *   (a) setup_killswitch only runs once the tunnel is up, but a stale
      *       blocking anchor can prevent the connection from ever reaching
