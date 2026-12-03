@@ -587,7 +587,9 @@ merge_settings(const struct cli_args *cli, const mqvpn_file_config_t *f,
 
     /* Paths: CLI paths override config paths entirely */
     eff->n_paths = cli->n_paths;
-    memcpy(eff->path_ifaces, cli->path_ifaces, sizeof(eff->path_ifaces));
+    /* (void *): MSVC warns C4090 when an array of const char * converts to
+     * void *, though no qualifier is dropped. */
+    memcpy((void *)eff->path_ifaces, cli->path_ifaces, sizeof(eff->path_ifaces));
     memcpy(eff->path_backup, cli->path_backup, sizeof(eff->path_backup));
     if (eff->n_paths == 0 && f->n_paths > 0) {
         eff->n_paths = f->n_paths;
@@ -599,7 +601,7 @@ merge_settings(const struct cli_args *cli, const mqvpn_file_config_t *f,
 
     /* DNS: CLI servers override config DNS entirely */
     eff->n_dns = cli->n_dns;
-    memcpy(eff->dns_servers, cli->dns_servers, sizeof(eff->dns_servers));
+    memcpy((void *)eff->dns_servers, cli->dns_servers, sizeof(eff->dns_servers));
     if (eff->n_dns == 0 && f->n_dns > 0) {
         eff->n_dns = f->n_dns;
         for (int i = 0; i < eff->n_dns; i++) {
