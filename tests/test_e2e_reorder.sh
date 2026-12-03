@@ -41,7 +41,7 @@
 # How reorder is enabled: the harness (bench_start_vpn_*) only takes CLI flags,
 # and there is no CLI flag for the [Reorder] section — it is INI/JSON only
 # (src/config.c SEC_REORDER). mqvpn's --config loads the file as a base and CLI
-# flags override per-field (main() in src/main.c), so we generate a tiny
+# flags override per-field (merge_settings() in src/main.c), so we generate a tiny
 # INI containing ONLY [Reorder]/[ReorderRule] and pass it via --config alongside
 # the harness's existing --listen/--server/--path/--auth-key flags.
 #

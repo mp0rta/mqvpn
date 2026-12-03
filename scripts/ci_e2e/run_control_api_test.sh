@@ -81,7 +81,7 @@ bench_check_deps
 # Probe whether the mqvpn binary supports the backup_fec scheduler. Two cases
 # get caught:
 #   (1) FEC-disabled current build → main.c emits "requires rebuild ..." at
-#       --scheduler parse (see main() in src/main.c).
+#       --scheduler parse (see resolve_names() in src/main.c).
 #   (2) Pre-backup_fec ancient build → --help has only "minrtt|wlb" and the
 #       parser rejects backup_fec with a generic "must be 'minrtt' or 'wlb'".
 # The cleanest discriminator is the --help text: backup_fec is mentioned
