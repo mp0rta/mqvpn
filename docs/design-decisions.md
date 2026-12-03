@@ -414,10 +414,11 @@ protocol core (`src/mgmt/`, `src/common/ipc/`) knows neither libevent nor any
 platform; the connection layer (`mgmt_conn.c`) never touches the socket file;
 the listener owns it; `mqvpnctl` links neither libmqvpn, xquic nor libevent.
 Each layer is testable alone, and `scripts/lint/check_mgmt_layering.sh`
-enforces the directions. The listener trusts the socket's parent directory,
-which it creates `0755`: a process that can write there can swap the path
-between `lstat` and `chmod` or `unlink`, and such a process already controls
-the endpoint. Inside that directory the listener still removes only what
+enforces the directions. The listener reaches the socket by name after
+`bind()` (`chmod`, `chown`, `unlink`), so it refuses a parent directory that
+anyone but root or its own user owns, or that group or others can write
+(the directory it creates itself is `0755`); on Windows the DACL rule below
+is the same check. Inside that directory the listener still removes only what
 is provably its own: a stale socket goes only when the lock file's record
 names it and, on POSIX, nothing answers on it (an inode number can be reused;
 a Windows file id is not), and a

@@ -419,7 +419,7 @@ JSON では `"advanced"` オブジェクトに snake_case キーで指定しま�
 | キー | 説明 | 既定値 |
 |---|---|---|
 | `Enabled` | 管理用ソケットを開始します（JSON では `client_mgmt_enabled`） | `false` |
-| `Endpoint` | ソケットのパス（`client_mgmt_endpoint`）。空の場合はシステムの既定パスを使います。Linux は `/run/mqvpn/client.sock`、macOS は `/var/run/mqvpn/client.sock`、Windows は `%ProgramData%\mqvpn\client.sock` です | 空 |
+| `Endpoint` | ソケットのパス（`client_mgmt_endpoint`）。空の場合はシステムの既定パスを使います。Linux は `/run/mqvpn/client.sock`、macOS は `/var/run/mqvpn/client.sock`、Windows は `%ProgramData%\mqvpn\client.sock` です。ディレクトリの所有者は root（または mqvpn の実行ユーザー）で、グループと他ユーザーに書き込み権がないことが必要です。そうでない場合、ソケットは作られません | 空 |
 | `SocketMode` | ソケットファイルのアクセス権を 8 進数で指定します（`client_mgmt_socket_mode`）。Windows では無視されます | `0660` |
 | `SocketGroup` | ソケットの所有グループで、既定のアクセス権では接続を許可するグループになります（`client_mgmt_socket_group`）。空の場合はクライアントを実行しているグループ（systemd なら `root`、launchd なら `wheel`）になります。Windows では無視されます | 空 |
 

@@ -524,6 +524,23 @@ test_parent_dir_0755_under_umask_077(void)
 }
 
 static void
+test_parent_dir_writable_by_others_refused(void)
+{
+    char p[300], lp[320], err[256];
+    fresh_dir();
+    CHECK(chmod(g_dir, 0777) == 0);
+    sock_path(p, sizeof(p), "a.sock");
+    snprintf(lp, sizeof(lp), "%s.lock", p);
+    mgmt_listen_t *l = open_at(p, 0660, NULL, err, sizeof(err));
+    CHECK(l == NULL);
+    CHECK(strstr(err, "writable by group or others") != NULL);
+    CHECK(access(lp, F_OK) != 0 && ino_of(p) == 0); /* nothing was created */
+    if (l) mgmt_listen_close(l);
+    rm_dir();
+    printf("PASS listen_parent_dir_writable_by_others_refused\n");
+}
+
+static void
 test_foreign_lock_file_untouched(void)
 {
     char p[300], lp[320], err[256], buf[32] = {0};
@@ -586,6 +603,7 @@ main(void)
     test_path_too_long();
     test_parent_dir_created_0755();
     test_parent_dir_0755_under_umask_077();
+    test_parent_dir_writable_by_others_refused();
     test_foreign_lock_file_untouched();
     test_live_socket_matching_record_not_removed();
     if (g_failed) {

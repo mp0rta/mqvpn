@@ -24,7 +24,9 @@ typedef struct mgmt_listen mgmt_listen_t;
 
 /*
  * Order (each step only after the previous one succeeded):
- *   1. create the missing parent directories (0755 whatever the umask)
+ *   1. create the missing parent directories (0755 whatever the umask);
+ *      refuse a parent directory owned by anyone but root or the process's
+ *      user, or writable by group or others
  *   2. open <path>.lock and take flock(LOCK_EX|LOCK_NB); a held lock means
  *      another endpoint owns the path. A lock file that is neither empty nor
  *      a record is someone else's file: failure, left untouched
@@ -45,9 +47,8 @@ typedef struct mgmt_listen mgmt_listen_t;
  * stale socket is recognised by its AF_UNIX reparse tag plus that record (no
  * connect probe), and steps 1 and 6 set a SYSTEM/Administrators DACL on the
  * default directory and on the socket instead of mode and group.
- * Trust assumption: the endpoint's parent directory must not be writable by
- * untrusted users (the default directory is root-owned; a custom path is the
- * operator's responsibility).
+ * Steps 3 and 6 reach the socket by name, so step 1 guarantees that nobody
+ * else can swap that name under the listener.
  */
 mgmt_listen_t *mgmt_listen_open(const mgmt_listen_opts_t *opts, char *errbuf,
                                 size_t errlen);

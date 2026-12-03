@@ -88,6 +88,34 @@ path_is_ours(const char *path, unsigned long long dev, unsigned long long ino)
 
 /* Is someone accepting on path? Only "connection refused" proves nobody is;
  * every other outcome counts as in use. */
+/* After bind() the socket is reached by name (chmod, chown, unlink), so the
+ * directory must not let anyone else swap that name in the meantime. */
+static int
+parent_dir_private(const char *path, char *errbuf, size_t errlen)
+{
+    struct stat st;
+    char dir[sizeof(((struct sockaddr_un *)0)->sun_path)];
+    const char *slash = strrchr(path, '/');
+    int len = slash ? (slash == path ? 1 : (int)(slash - path)) : 1;
+    snprintf(dir, sizeof(dir), "%.*s", len, slash ? path : ".");
+
+    if (stat(dir, &st) != 0 || !S_ISDIR(st.st_mode)) {
+        SET_ERR("cannot stat directory %s: %s", dir, strerror(errno));
+        return 0;
+    }
+    if (st.st_uid != 0 && st.st_uid != geteuid()) {
+        SET_ERR("directory %s is owned by uid %u, not root or the mqvpn user", dir,
+                (unsigned)st.st_uid);
+        return 0;
+    }
+    if (st.st_mode & (S_IWGRP | S_IWOTH)) {
+        SET_ERR("directory %s is writable by group or others (mode %04o)", dir,
+                (unsigned)(st.st_mode & 07777));
+        return 0;
+    }
+    return 1;
+}
+
 static int
 path_has_listener(const char *path)
 {
@@ -133,6 +161,7 @@ mgmt_listen_open(const mgmt_listen_opts_t *opts, char *errbuf, size_t errlen)
         SET_ERR("cannot create parent directory of %s: %s", path, strerror(errno));
         return NULL;
     }
+    if (!parent_dir_private(path, errbuf, errlen)) return NULL;
 
     size_t lplen = strlen(path) + sizeof(".lock");
     lock_path = malloc(lplen);
