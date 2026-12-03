@@ -247,7 +247,7 @@ FAIL=0
 
 # A1 (hard) — G-P16 client-side PATHS_BLOCKED emission. The exact
 # substring is load-bearing per xquic L5e Task 1.4 log wording at
-# src/transport/xqc_multipath.c:224.
+# xqc_conn_create_path() in src/transport/xqc_multipath.c.
 if grep -q '|PATHS_BLOCKED sent|' "${WORK_DIR}/client.log"; then
     echo "A1 PASS: G-P16 PATHS_BLOCKED sent (client emit)"
     PASS=$((PASS + 1))
@@ -263,7 +263,7 @@ fi
 # A2 (hard) — server-side MAX_PATH_ID auto-grant (PR7 receive-side
 # closed-loop counterpart). mqvpn-server enables this in PR8 via
 # conn_settings.max_path_id_grant_max_value = 64 (mqvpn_server.c).
-# Log wording at xqc_frame.c:2440:
+# Log wording in xqc_process_paths_blocked_frame() in xqc_frame.c:
 #   "|MAX_PATH_ID auto-grant|new_local_max:%ui|"
 if grep -q '|MAX_PATH_ID auto-grant|' "${WORK_DIR}/server.log"; then
     echo "A2 PASS: server PR7 MAX_PATH_ID auto-grant fired"

@@ -1560,6 +1560,14 @@ jobs:
       - name: Run check_config_docs.sh
         run: bash scripts/lint/check_config_docs.sh
 
+  lint-line-refs:
+    name: Lint - comments cite code by name
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Run check_line_refs.sh
+        run: bash scripts/lint/check_line_refs.sh
+
   hybrid-e2e:
     # H2 hybrid TCP-lane end-to-end suite (7 scenarios, incl. iperf3
     # throughput ratios + a netem multipath-aggregation test). Runs in a

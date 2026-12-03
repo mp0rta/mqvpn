@@ -7,7 +7,7 @@
 # middle netns that NATs client traffic to the server. The server should
 # detect the new peer IP, validate via PATH_CHALLENGE / PATH_RESPONSE, and
 # then trip the D1 carve-out which resets the path's congestion window and
-# RTT estimator (xqc_send_ctl.c:331).
+# RTT estimator (xqc_send_ctl_on_path_migration() in xqc_send_ctl.c).
 #
 # Topology:
 #   client (vpn-client-d1ip) -- veth-c0/c1 -- middle (vpn-middle-d1ip)

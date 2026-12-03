@@ -9,7 +9,7 @@
  * ("com.apple/250.mqvpn") loaded through `pfctl -a <anchor> -f -`. Rule
  * semantics (allow tun / allow lo / allow UDP-to-server / drop rest, with
  * the two-axis IPv4/IPv6 family gating) are copied EXACTLY from
- * linux/killswitch.c:48-113 — this is a syntax port, not a policy change.
+ * setup_killswitch() in linux/killswitch.c — this is a syntax port, not a policy change.
  * In particular the KNOWN gap is inherited as-is: a v4-only tunnel with no
  * v6 config does NOT block native v6 traffic (no utun-inet6 pass rule is
  * ever emitted in that case, so nothing here stops v6 from routing around
@@ -247,16 +247,16 @@ run_pfctl_capture(const char *const argv[], char *out, size_t outlen)
  * inet6 is emitted only when `is_v6` (server is v6) or `has_v6` (tunnel
  * carries v6) — this single guarded block is algebraically equivalent to
  * the Linux code's two separately-triggered branches (verified case by
- * case against killswitch.c:70-112; see the gating truth table in the
- * task report / commit message):
+ * case against setup_killswitch() in linux/killswitch.c; see the gating truth table in
+ * the task report / commit message):
  *   - the tun pass line is gated on `has_v6` alone (Linux's
- *     "IPv6 data plane TUN rule" block, killswitch.c:97-101);
+ *     "IPv6 data plane TUN rule" block in setup_killswitch());
  *   - the server pass line is gated on `is_v6` alone (Linux's
- *     `else { ip6tables ... }` branch, killswitch.c:79-94);
+ *     `else { ip6tables ... }` branch of setup_killswitch());
  *   - lo0 pass + block are gated on `is_v6 || has_v6`: Linux emits them
- *     unconditionally inside the is_v6 branch (killswitch.c:84-90), and
+ *     unconditionally inside the is_v6 branch, and
  *     AGAIN inside the has_v6 branch but only `if (!is_v6)`
- *     (killswitch.c:102-111) — so across all four (is_v6, has_v6)
+ *     — so across all four (is_v6, has_v6)
  *     combinations they appear exactly once whenever is_v6 OR has_v6 is
  *     true, and never when both are false.
  *
@@ -338,7 +338,7 @@ setup_killswitch(platform_ctx_t *p)
      * loaded anchor. "active=0 but rules loaded" would be unrecoverable
      * until the next startup flush (cleanup_killswitch early-returns on
      * !killswitch_active), so take the conservative Linux-canon shape
-     * (killswitch.c:57-60) on load failure too: mark active and unwind.
+     * (Linux's setup_killswitch()) on load failure too: mark active and unwind.
      * One extra flush of an empty/absent anchor is harmless. */
     p->ks_pf_token[0] = '\0'; /* before the failure path below can reach cleanup */
     const char *load_argv[] = {"pfctl", "-a", MQVPN_PF_ANCHOR, "-f", "-", NULL};
@@ -357,7 +357,7 @@ setup_killswitch(platform_ctx_t *p)
      * the anchor flush and leave the block-everything rules resident (and
      * live, if pf happens to already be enabled by another holder), with
      * no later call site left to remove them. Exactly the pattern Linux's
-     * setup_killswitch uses on its own first failure (killswitch.c:57-60). */
+     * setup_killswitch uses on its own first failure (linux/killswitch.c). */
     char cap[256];
     const char *enable_argv[] = {"pfctl", "-E", NULL};
     if (run_pfctl_capture(enable_argv, cap, sizeof(cap)) < 0) {

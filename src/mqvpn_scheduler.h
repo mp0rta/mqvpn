@@ -18,7 +18,7 @@
  * MQVPN_SCHED_BACKUP_FEC tuning knobs (only meaningful on FEC-enabled builds)
  *
  * Defaults match xquic's reference client (third_party/xquic/tests/test_client.c
- * L5273-5298). xquic computes per-block repair count as
+ * main(), the g_enable_fec block). xquic computes per-block repair count as
  *   repair_n = max(1, BLOCK_SIZE * CODE_RATE)
  * With defaults (BLOCK_SIZE=3, CODE_RATE=0.1) the floor dominates:
  *   max(1, 3 * 0.1) = max(1, 0.3) = 1 repair / 3 source ≈ 33% overhead.
@@ -63,7 +63,8 @@ mqvpn_sched_effective(mqvpn_scheduler_t s)
 /* Map scheduler choice → DATAGRAM send-time QoS level.
  *
  * xquic only enables FEC encoding for DATAGRAMs when qos > XQC_DATA_QOS_HIGH
- * (third_party/xquic/src/transport/xqc_packet_out.c:1317-1326). On FEC-enabled
+ * (xqc_write_datagram_frame_to_packet() in
+ * third_party/xquic/src/transport/xqc_packet_out.c). On FEC-enabled
  * builds with MQVPN_SCHED_BACKUP_FEC selected, return NORMAL so repair packets
  * actually get generated. All other cases keep HIGH (current default).
  */

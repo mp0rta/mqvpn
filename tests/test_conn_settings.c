@@ -278,7 +278,7 @@ test_path_mtu_sizes_packets(void)
 
 /* The server forces multipath ON unconditionally — mqvpn's client is the active
  * path creator, so the server allows MP regardless of its input flag
- * (src/mqvpn_conn_settings.c:88-95). test_asymmetry_server_vs_client only feeds
+ * (mqvpn_build_conn_settings()). test_asymmetry_server_vs_client only feeds
  * the server enable_multipath=true; this pins the "ignore the input flag" half,
  * so a regression that made the server honour in->enable_multipath (silently
  * disabling server-side multipath when a caller passes false) fails here. */

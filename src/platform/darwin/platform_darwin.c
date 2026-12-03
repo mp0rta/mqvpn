@@ -231,7 +231,7 @@ fail:
      * connection dropping, not a host the client cannot configure. Mark fatal
      * so the event loop exits non-zero once the disconnect below reaches
      * CLOSED, and leave it to the supervisor. Same as the Windows twin
-     * (platform_windows.c:232-238, its rc at :703). */
+     * (platform_windows.c cb_tunnel_config_ready, its rc in win_platform_run_client). */
     p->fatal_error = PLATFORM_FATAL_TUNNEL_SETUP;
     p->shutting_down = 1;
     mqvpn_client_disconnect(p->client);

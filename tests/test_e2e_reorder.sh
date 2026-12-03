@@ -10,16 +10,16 @@
 #     establishes and the mqvpn-reorder capability is negotiated. We key on the
 #     real INFO log markers emitted by the implementation:
 #       - server: "client advertised mqvpn-reorder"
-#               (src/mqvpn_server.c:919, LOG_I, §19.3)
+#               (svr_parse_request_headers() in src/mqvpn_server.c, LOG_I, §19.3)
 #       - client: "peer advertised mqvpn-reorder; TX stamping enabled"
-#               (src/mqvpn_client.c:1138, LOG_I, §19.3)
+#               (cli_connect_ip_scan_headers() in src/mqvpn_client.c, LOG_I, §19.3)
 #     The reorder shim wire header is 8 bytes (MQVPN_REORDER_HDR_LEN,
-#     src/reorder.h:45) and the client subtracts it ONCE from the inner TUN MTU
-#     (src/mqvpn_client.c:1170-1174, §9). There is NO dedicated "MTU -8" log
+#     src/reorder.h) and the client subtracts it ONCE from the inner TUN MTU
+#     (cli_tun_mtu() in src/mqvpn_client.c, §9). There is NO dedicated "MTU -8" log
 #     marker — the subtraction is silent. We instead verify it behaviorally:
 #     the platform layer logs the final TUN MTU at
 #       "TUN <dev> configured: ... (mtu=<N>)"
-#       (src/platform/linux/platform_linux.c:126, LOG_INF)
+#       (cb_tunnel_config_ready() in src/platform/linux/platform_linux.c, LOG_INF)
 #     so we parse that mtu= from the reorder-ON run and the reorder-OFF run and
 #     assert ON == OFF - 8.
 #
@@ -41,7 +41,7 @@
 # How reorder is enabled: the harness (bench_start_vpn_*) only takes CLI flags,
 # and there is no CLI flag for the [Reorder] section — it is INI/JSON only
 # (src/config.c SEC_REORDER). mqvpn's --config loads the file as a base and CLI
-# flags override per-field (src/main.c:321-331,365-388), so we generate a tiny
+# flags override per-field (main() in src/main.c), so we generate a tiny
 # INI containing ONLY [Reorder]/[ReorderRule] and pass it via --config alongside
 # the harness's existing --listen/--server/--path/--auth-key flags.
 #
@@ -135,7 +135,7 @@ reorder_run() {
 }
 
 # Extract the negotiated TUN MTU the client applied, from the platform marker
-# "TUN <dev> configured: ... (mtu=<N>)" (platform_linux.c:126). Echoes the int
+# "TUN <dev> configured: ... (mtu=<N>)" (cb_tunnel_config_ready() in platform_linux.c). Echoes the int
 # or empty string if not found.
 extract_client_mtu() {
     local clog="$1"
@@ -212,8 +212,8 @@ else
 fi
 
 # Negotiation markers (both ends must log them). EXACT source strings:
-#   src/mqvpn_server.c:919  -> "client advertised mqvpn-reorder"
-#   src/mqvpn_client.c:1138 -> "peer advertised mqvpn-reorder; TX stamping enabled"
+#   svr_parse_request_headers() in src/mqvpn_server.c   -> "client advertised mqvpn-reorder"
+#   cli_connect_ip_scan_headers() in src/mqvpn_client.c -> "peer advertised mqvpn-reorder; TX stamping enabled"
 if grep -q "client advertised mqvpn-reorder" "$SERVER_LOG"; then
     echo "PASS: server logged reorder advertisement from client"
 else
@@ -481,7 +481,7 @@ fi
 # Behavioral MTU check: reorder ON inner MTU should be exactly 8 (the wire
 # header, MQVPN_REORDER_HDR_LEN) less than the reorder-OFF inner MTU. Only
 # checked when both values parsed and the OFF MTU stayed above the IPv6 floor
-# (the -8 is clamped to IPV6_MIN_MTU=1280 for v6, client.c:1172-1173; this
+# (the -8 is clamped to IPV6_MIN_MTU=1280 for v6, cli_tun_mtu() in mqvpn_client.c; this
 # topology is v4-only so no clamp is expected).
 mtu_off="$(extract_client_mtu "$CLIENT_LOG_OFF")"
 if [ -n "$mtu_on" ] && [ -n "$mtu_off" ]; then

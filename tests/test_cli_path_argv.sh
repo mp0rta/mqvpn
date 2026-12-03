@@ -18,7 +18,7 @@ if [ ! -x "$MQVPN" ]; then
 fi
 
 # Discover the configured cap by asking for one too many. We mirror the
-# expected message format from src/main.c:248. The cap value is the only
+# expected message format from main() in src/main.c. The cap value is the only
 # number the binary will quote in this message.
 out=$("$MQVPN" --mode client --server 127.0.0.1:443 --insecure \
     --path lo --path lo --path lo --path lo --path lo \
