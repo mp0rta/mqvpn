@@ -676,61 +676,73 @@ win_sa_set_port(struct sockaddr_storage *ss, uint16_t port)
  *  Main entry point: win_platform_run_client
  * ================================================================ */
 
-int
-win_platform_run_client(const mqvpn_client_cfg_t *cfg)
+/* The tunnel-independent part of ctx: zeroed, with no socket open. eb is
+ * kept. */
+static void
+client_ctx_reset(platform_win_ctx_t *ctx)
 {
-    int rc = 1;
-    platform_win_ctx_t ctx;
-    memset(&ctx, 0, sizeof(ctx));
+    struct event_base *eb = ctx->eb;
+    memset(ctx, 0, sizeof(*ctx));
+    ctx->eb = eb;
     /* 0 is a plausible SOCKET value on Windows — sentinel the pair
-     * explicitly so the cleanup guards below don't close a stranger. */
-    ctx.wake_pair[0] = ctx.wake_pair[1] = (evutil_socket_t)-1;
-    ctx.server_port = cfg->server_port;
-    ctx.killswitch_enabled = cfg->kill_switch;
-    ctx.manage_routes = cfg->manage_routes;
+     * explicitly so client_session_stop doesn't close a stranger. */
+    ctx->wake_pair[0] = ctx->wake_pair[1] = (evutil_socket_t)-1;
+}
+
+/* One tunnel, from cfg to the first tick: everything that lives only while
+ * the client is connected or reconnecting. ctx is as client_ctx_reset left
+ * it, with an event base. Returns 0 when the loop can be dispatched. On -1
+ * the caller runs client_session_stop if ctx->client is set; the failures
+ * before the client exists leave nothing behind. */
+static int
+client_session_start(platform_win_ctx_t *ctx, const mqvpn_client_cfg_t *cfg)
+{
+    ctx->server_port = cfg->server_port;
+    ctx->killswitch_enabled = cfg->kill_switch;
+    ctx->manage_routes = cfg->manage_routes;
 
     if (cfg->n_paths == 0) {
         LOG_ERR("--path is required on Windows: specify at least one adapter "
                 "FriendlyName (e.g. --path \"Ethernet\"). "
                 "Run 'Get-NetAdapter' in PowerShell to list available adapters.");
-        return 1;
+        return -1;
     }
 
     /* TUN name */
     if (cfg->tun_name) {
-        snprintf(ctx.tun_name_cfg, sizeof(ctx.tun_name_cfg), "%s", cfg->tun_name);
+        snprintf(ctx->tun_name_cfg, sizeof(ctx->tun_name_cfg), "%s", cfg->tun_name);
     } else {
-        snprintf(ctx.tun_name_cfg, sizeof(ctx.tun_name_cfg), "mqvpn0");
+        snprintf(ctx->tun_name_cfg, sizeof(ctx->tun_name_cfg), "mqvpn0");
     }
 
     /* DNS setup */
     for (int i = 0; i < cfg->n_dns && i < 4; i++) {
-        snprintf(ctx.dns_servers[i], sizeof(ctx.dns_servers[i]), "%s",
+        snprintf(ctx->dns_servers[i], sizeof(ctx->dns_servers[i]), "%s",
                  cfg->dns_servers[i]);
-        ctx.n_dns++;
+        ctx->n_dns++;
     }
 
     /* Resolve server address */
-    if (win_resolve_host(cfg->server_addr, &ctx.server_addr, &ctx.server_addrlen) < 0) {
+    if (win_resolve_host(cfg->server_addr, &ctx->server_addr, &ctx->server_addrlen) < 0) {
         LOG_ERR("could not resolve server address: %s", cfg->server_addr);
-        return 1;
+        return -1;
     }
-    win_sa_set_port(&ctx.server_addr, (uint16_t)cfg->server_port);
+    win_sa_set_port(&ctx->server_addr, (uint16_t)cfg->server_port);
 
     /* Store server IP string for routing */
-    if (ctx.server_addr.ss_family == AF_INET) {
-        inet_ntop(AF_INET, &((struct sockaddr_in *)&ctx.server_addr)->sin_addr,
-                  ctx.server_ip_str, sizeof(ctx.server_ip_str));
+    if (ctx->server_addr.ss_family == AF_INET) {
+        inet_ntop(AF_INET, &((struct sockaddr_in *)&ctx->server_addr)->sin_addr,
+                  ctx->server_ip_str, sizeof(ctx->server_ip_str));
     } else {
-        inet_ntop(AF_INET6, &((struct sockaddr_in6 *)&ctx.server_addr)->sin6_addr,
-                  ctx.server_ip_str, sizeof(ctx.server_ip_str));
+        inet_ntop(AF_INET6, &((struct sockaddr_in6 *)&ctx->server_addr)->sin6_addr,
+                  ctx->server_ip_str, sizeof(ctx->server_ip_str));
     }
 
     /* Create libmqvpn config */
     mqvpn_config_t *lib_cfg = mqvpn_config_new();
     if (!lib_cfg) {
         LOG_ERR("failed to allocate config");
-        return 1;
+        return -1;
     }
 
     /* Shared CLI→library bridge (vpn_client.h) — the per-platform copy this
@@ -738,7 +750,7 @@ win_platform_run_client(const mqvpn_client_cfg_t *cfg)
     if (mqvpn_platform_apply_client_config(lib_cfg, cfg) != MQVPN_OK) {
         LOG_ERR("invalid server pin; refusing to start");
         mqvpn_config_free(lib_cfg);
-        return 1;
+        return -1;
     }
 
     /* Create callbacks */
@@ -773,28 +785,21 @@ win_platform_run_client(const mqvpn_client_cfg_t *cfg)
             if (vrc != MQVPN_OK) {
                 LOG_ERR("failed to install the certificate verifier: %d", vrc);
                 mqvpn_config_free(lib_cfg);
-                return 1;
+                return -1;
             }
         }
     }
 
     /* Create client */
-    ctx.client = mqvpn_client_new(lib_cfg, &cbs, &ctx);
+    ctx->client = mqvpn_client_new(lib_cfg, &cbs, ctx);
     mqvpn_config_free(lib_cfg);
-    if (!ctx.client) {
+    if (!ctx->client) {
         LOG_ERR("failed to create mqvpn client");
-        return 1;
+        return -1;
     }
 
-    mqvpn_client_set_server_addr(ctx.client, (struct sockaddr *)&ctx.server_addr,
-                                 ctx.server_addrlen);
-
-    /* Create event base */
-    ctx.eb = event_base_new();
-    if (!ctx.eb) {
-        LOG_ERR("event_base_new failed");
-        goto cleanup;
-    }
+    mqvpn_client_set_server_addr(ctx->client, (struct sockaddr *)&ctx->server_addr,
+                                 ctx->server_addrlen);
 
     /* Create UDP sockets: one slot per configured adapter, or one "any"
      * slot. The "path_mgr:" lines keep the label of the module these slots
@@ -803,13 +808,13 @@ win_platform_run_client(const mqvpn_client_cfg_t *cfg)
         int want = cfg->n_paths > 0 ? cfg->n_paths : 1;
         for (int i = 0; i < want; i++) {
             const char *iface = cfg->n_paths > 0 ? cfg->path_ifaces[i] : NULL;
-            platform_path_t *s = platform_path_append(&ctx, iface);
+            platform_path_t *s = platform_path_append(ctx, iface);
             if (s) s->backup = cfg->n_paths > 0 && cfg->path_backup[i];
             if (!s) {
                 LOG_ERR("path_mgr: max paths (%d) reached", MQVPN_MAX_PATHS);
             } else {
                 int step = 0;
-                s->sock = platform_path_socket_open(ctx.server_addr.ss_family, &step);
+                s->sock = platform_path_socket_open(ctx->server_addr.ss_family, &step);
                 if (s->sock == INVALID_SOCKET) {
                     if (step == PLATFORM_PATH_STEP_SOCKET)
                         LOG_ERR("path_mgr: socket: %s", mqvpn_socket_strerror());
@@ -828,21 +833,21 @@ win_platform_run_client(const mqvpn_client_cfg_t *cfg)
                 LOG_ERR("failed to create UDP socket for path[%d] '%s'", i, iface);
             else
                 LOG_ERR("failed to create UDP socket");
-            goto cleanup;
+            return -1;
         }
     }
 
     /* Register paths with library and create socket events */
-    for (int i = 0; i < ctx.n_paths; i++) {
-        platform_path_t *s = &ctx.paths[i];
+    for (int i = 0; i < ctx->n_paths; i++) {
+        platform_path_t *s = &ctx->paths[i];
 
         if (s->iface[0]) {
-            if (win_pin_socket_to_iface(s->sock, s->iface, ctx.server_addr.ss_family) <
+            if (win_pin_socket_to_iface(s->sock, s->iface, ctx->server_addr.ss_family) <
                 0) {
                 LOG_ERR("path[%d] iface pin failed for '%s'; --path values must be "
                         "valid adapter FriendlyNames as listed by Get-NetAdapter",
                         i, s->iface);
-                goto cleanup;
+                return -1;
             }
         }
 
@@ -853,70 +858,67 @@ win_platform_run_client(const mqvpn_client_cfg_t *cfg)
         bopts.struct_size = sizeof(bopts);
         bopts.socket_buf_bytes = 0;
         snprintf(bopts.tag, sizeof(bopts.tag), "%s", s->iface[0] ? s->iface : "path");
-        bopts.dont_fragment = mqvpn_client_pmtud_enabled(ctx.client);
+        bopts.dont_fragment = mqvpn_client_pmtud_enabled(ctx->client);
         void *tctx = NULL;
         if (mqvpn_bind_winsock_path_new(s->sock, &bopts, &tctx) != MQVPN_OK) {
             LOG_ERR("path[%d] transport setup failed", i);
-            goto cleanup;
+            return -1;
         }
 
         mqvpn_path_desc_t desc;
-        platform_path_fill_desc(&ctx, s, &desc);
-        ctx.adding_iface = s->iface;
-        s->handle = mqvpn_client_add_path(ctx.client, &desc,
+        platform_path_fill_desc(ctx, s, &desc);
+        ctx->adding_iface = s->iface;
+        s->handle = mqvpn_client_add_path(ctx->client, &desc,
                                           mqvpn_bind_winsock_path_ops(), tctx, NULL);
-        ctx.adding_iface = NULL;
+        ctx->adding_iface = NULL;
         if (s->handle < 0) {
             LOG_ERR("failed to register path %d with library", i);
             mqvpn_bind_winsock_path_free(tctx); /* add failed: still ours */
-            goto cleanup;
+            return -1;
         }
         s->bind_ctx = tctx; /* library-owned from here */
 
         if (platform_path_arm(s) < 0) {
             LOG_ERR("path[%d] read event setup failed on %s", i,
                     s->iface[0] ? s->iface : "(any)");
-            goto cleanup;
+            return -1;
         }
     }
 
     /* Ctrl+C handler — see console_ctrl_handler: the console-control thread
      * only pokes this self-pipe, on_shutdown_wake disconnects in-loop. */
-    if (evutil_socketpair(AF_INET, SOCK_STREAM, 0, ctx.wake_pair) < 0) {
+    if (evutil_socketpair(AF_INET, SOCK_STREAM, 0, ctx->wake_pair) < 0) {
         LOG_ERR("evutil_socketpair for the Ctrl+C bridge failed");
-        goto cleanup;
+        return -1;
     }
-    evutil_make_socket_nonblocking(ctx.wake_pair[0]);
-    evutil_make_socket_nonblocking(ctx.wake_pair[1]);
-    ctx.ev_wake =
-        event_new(ctx.eb, ctx.wake_pair[0], EV_READ | EV_PERSIST, on_shutdown_wake, &ctx);
-    event_add(ctx.ev_wake, NULL);
-    g_signal_ctx = &ctx;
+    evutil_make_socket_nonblocking(ctx->wake_pair[0]);
+    evutil_make_socket_nonblocking(ctx->wake_pair[1]);
+    ctx->ev_wake = event_new(ctx->eb, ctx->wake_pair[0], EV_READ | EV_PERSIST,
+                             on_shutdown_wake, ctx);
+    event_add(ctx->ev_wake, NULL);
+    g_signal_ctx = ctx;
     SetConsoleCtrlHandler(console_ctrl_handler, TRUE);
 
     /* Tick timer */
-    ctx.ev_tick = event_new(ctx.eb, -1, 0, on_tick_timer, &ctx);
+    ctx->ev_tick = event_new(ctx->eb, -1, 0, on_tick_timer, ctx);
 
     /* Connect */
-    if (mqvpn_client_connect(ctx.client) != MQVPN_OK) {
+    if (mqvpn_client_connect(ctx->client) != MQVPN_OK) {
         LOG_ERR("client connect failed");
-        goto cleanup;
+        return -1;
     }
 
     /* Schedule initial tick */
-    schedule_next_tick(&ctx);
+    schedule_next_tick(ctx);
 
-    LOG_INF("entering event loop...");
-    event_base_dispatch(ctx.eb);
-    rc = ctx.fatal_error ? 1 : 0;
-    if (ctx.fatal_error == PLATFORM_FATAL_PATH_RELEASE)
-        LOG_ERR("exiting: path release refused by the library");
-    else if (ctx.fatal_error == PLATFORM_FATAL_CLOSED)
-        LOG_ERR("exiting: connection closed");
-    else if (rc)
-        LOG_ERR("exiting: tunnel setup failed");
+    return 0;
+}
 
-cleanup:
+/* Ends the tunnel client_session_start began (or began and failed after the
+ * client was created) and leaves ctx ready for another start. */
+static void
+client_session_stop(platform_win_ctx_t *ctx)
+{
     SetConsoleCtrlHandler(console_ctrl_handler, FALSE);
     g_signal_ctx = NULL;
 
@@ -935,47 +937,75 @@ cleanup:
      * still-attached transport ctx — never call on_platform_path_released
      * after it; Windows keeps no receive telemetry, so there is nothing to
      * harvest from those ctxs first. */
-    mqvpn_client_destroy(ctx.client);
-    ctx.client = NULL;
-    for (int i = 0; i < ctx.n_paths; i++)
-        ctx.paths[i].bind_ctx = NULL; /* finalised by destroy */
+    mqvpn_client_destroy(ctx->client);
+    ctx->client = NULL;
+    for (int i = 0; i < ctx->n_paths; i++)
+        ctx->paths[i].bind_ctx = NULL; /* finalised by destroy */
 
-    win_cleanup_killswitch(&ctx);
-    if (ctx.manage_routes) win_cleanup_routes(&ctx);
-    win_cleanup_dns(&ctx);
+    win_cleanup_killswitch(ctx);
+    if (ctx->manage_routes) win_cleanup_routes(ctx);
+    win_cleanup_dns(ctx);
 
-    if (ctx.tun_up) {
-        if (ctx.ev_tun) {
-            event_del(ctx.ev_tun);
-            event_free(ctx.ev_tun);
+    if (ctx->tun_up) {
+        if (ctx->ev_tun) {
+            event_del(ctx->ev_tun);
+            event_free(ctx->ev_tun);
         }
-        mqvpn_tun_win_destroy(&ctx.tun);
+        mqvpn_tun_win_destroy(&ctx->tun);
     }
 
-    if (ctx.ev_tick) {
-        event_del(ctx.ev_tick);
-        event_free(ctx.ev_tick);
+    if (ctx->ev_tick) {
+        event_del(ctx->ev_tick);
+        event_free(ctx->ev_tick);
     }
 
-    if (ctx.ev_recover) {
-        event_del(ctx.ev_recover);
-        event_free(ctx.ev_recover);
+    if (ctx->ev_recover) {
+        event_del(ctx->ev_recover);
+        event_free(ctx->ev_recover);
     }
 
-    if (ctx.ev_wake) {
-        event_del(ctx.ev_wake);
-        event_free(ctx.ev_wake);
+    if (ctx->ev_wake) {
+        event_del(ctx->ev_wake);
+        event_free(ctx->ev_wake);
     }
-    if (ctx.wake_pair[0] != (evutil_socket_t)-1) evutil_closesocket(ctx.wake_pair[0]);
-    if (ctx.wake_pair[1] != (evutil_socket_t)-1) evutil_closesocket(ctx.wake_pair[1]);
+    if (ctx->wake_pair[0] != (evutil_socket_t)-1) evutil_closesocket(ctx->wake_pair[0]);
+    if (ctx->wake_pair[1] != (evutil_socket_t)-1) evutil_closesocket(ctx->wake_pair[1]);
 
     /* Path sockets (and their read events) close only here, after the
      * library is gone (see the destroy comment above): the destroy-time
      * flush sends on them, and the library never closes them itself. */
-    platform_paths_close_all(&ctx);
+    platform_paths_close_all(ctx);
 
-    if (ctx.eb) event_base_free(ctx.eb);
+    client_ctx_reset(ctx);
+}
 
+int
+win_platform_run_client(const mqvpn_client_cfg_t *cfg)
+{
+    int rc = 1;
+    platform_win_ctx_t ctx = {0};
+    client_ctx_reset(&ctx);
+
+    ctx.eb = event_base_new();
+    if (!ctx.eb) {
+        LOG_ERR("event_base_new failed");
+        return 1;
+    }
+
+    if (client_session_start(&ctx, cfg) == 0) {
+        LOG_INF("entering event loop...");
+        event_base_dispatch(ctx.eb);
+        rc = ctx.fatal_error ? 1 : 0;
+        if (ctx.fatal_error == PLATFORM_FATAL_PATH_RELEASE)
+            LOG_ERR("exiting: path release refused by the library");
+        else if (ctx.fatal_error == PLATFORM_FATAL_CLOSED)
+            LOG_ERR("exiting: connection closed");
+        else if (rc)
+            LOG_ERR("exiting: tunnel setup failed");
+    }
+    if (ctx.client) client_session_stop(&ctx);
+
+    event_base_free(ctx.eb);
     return rc;
 }
 
