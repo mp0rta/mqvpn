@@ -1008,7 +1008,10 @@ win_platform_run_client(const mqvpn_client_cfg_t *cfg)
         else if (rc)
             LOG_ERR("exiting: tunnel setup failed");
     }
-    if (ctx.client) (void)client_session_stop(&ctx); /* exiting either way */
+    if (ctx.client)
+        (void)client_session_stop(&ctx); /* exiting either way */
+    else
+        client_ctx_reset(&ctx);
 
     event_base_free(ctx.eb);
     return rc;
