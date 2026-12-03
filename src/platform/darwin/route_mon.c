@@ -57,7 +57,8 @@ const char *const netmon_log_tag = "routemon";
 
 /* Darwin deviation from the Linux SO_BINDTODEVICE pin: IP_BOUND_IF /
  * IPV6_BOUND_IF pin by index and are family-specific. Applied after
- * bind() exactly like the startup-loop order in darwin_platform_run_client. */
+ * bind() exactly like the startup-loop order in client_session_start (platform_darwin.c).
+ */
 int
 netmon_platform_pin_socket(int fd, const char *ifname, sa_family_t af)
 {
