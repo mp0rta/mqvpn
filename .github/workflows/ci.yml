@@ -233,6 +233,9 @@ jobs:
           LD_LIBRARY_PATH: ${{ github.workspace }}/third_party/xquic/build:/tmp/libevent-armhf/lib
         run: cd build && ctest --output-on-failure
 
+  # clang + ASan + UBSan, in four jobs of under ten minutes each: the unit
+  # tests and fuzzers here, the netns e2e in the three sanitizer-e2e-* jobs
+  # below. All four build mqvpn the same way.
   sanitizer:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -278,17 +281,44 @@ jobs:
                 -DXQUIC_BUILD_DIR=../third_party/xquic/build ..
           make -j$(nproc) fuzz_tcp_lane fuzz_control_dispatch
 
-      # Runs alongside the netns e2e steps below (one core, in-process, no
-      # sockets or files outside build-fuzz); "Wait for fuzz" collects it.
       - name: Fuzz tcp_lane (short budget)
-        id: fuzz
-        background: true
         run: |
           cd build-fuzz
           ASAN_OPTIONS=abort_on_error=1 \
             ./fuzz_tcp_lane -max_total_time=120 ../fuzz/corpus/tcp_lane/
           ASAN_OPTIONS=abort_on_error=1 \
             ./fuzz_control_dispatch -max_total_time=60 ../fuzz/corpus/control_dispatch/
+
+  # Tunnel e2e under the sanitizers: clients, NAT, kill switch, PMTUD, ICMP,
+  # reconnect and connect links.
+  sanitizer-e2e-tunnel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Install dependencies
+        # A stuck mirror otherwise eats the whole job timeout.
+        timeout-minutes: 5
+        run: |
+          # The Azure mirror is often throttled and stalls apt for 10+ minutes.
+          sudo sed -i '/azure.archive.ubuntu.com/d' /etc/apt/apt-mirrors.txt
+          sudo apt-get update
+          sudo apt-get install -y cmake libevent-dev golang iptables conntrack clang iperf3 jq netcat-openbsd iproute2 curl python3 tcpdump nftables ethtool
+
+      - name: BoringSSL and xquic (clang Debug)
+        uses: ./.github/actions/boringssl-xquic-clang-debug
+
+      - name: Build mqvpn (clang + ASan + UBSan)
+        run: |
+          mkdir -p build && cd build
+          CC=clang cmake -DCMAKE_BUILD_TYPE=Debug \
+                -DENABLE_SANITIZERS=ON \
+                -DMQVPN_ENABLE_HYBRID_TCP_LANE=ON \
+                -DXQUIC_BUILD_DIR=../third_party/xquic/build ..
+          make -j$(nproc)
 
       - name: E2E smoke test (netns)
         env:
@@ -362,6 +392,37 @@ jobs:
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: sudo -E scripts/ci_e2e/run_connect_link_test.sh
 
+  # Path e2e under the sanitizers: link loss and recovery, schedulers,
+  # multipath frames and IPv6.
+  sanitizer-e2e-paths:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Install dependencies
+        # A stuck mirror otherwise eats the whole job timeout.
+        timeout-minutes: 5
+        run: |
+          # The Azure mirror is often throttled and stalls apt for 10+ minutes.
+          sudo sed -i '/azure.archive.ubuntu.com/d' /etc/apt/apt-mirrors.txt
+          sudo apt-get update
+          sudo apt-get install -y cmake libevent-dev golang iptables conntrack clang iperf3 jq netcat-openbsd iproute2 curl python3 tcpdump nftables ethtool
+
+      - name: BoringSSL and xquic (clang Debug)
+        uses: ./.github/actions/boringssl-xquic-clang-debug
+
+      - name: Build mqvpn (clang + ASan + UBSan)
+        run: |
+          mkdir -p build && cd build
+          CC=clang cmake -DCMAKE_BUILD_TYPE=Debug \
+                -DENABLE_SANITIZERS=ON \
+                -DMQVPN_ENABLE_HYBRID_TCP_LANE=ON \
+                -DXQUIC_BUILD_DIR=../third_party/xquic/build ..
+          make -j$(nproc)
+
       - name: E2E RTM_DELLINK test (netns)
         env:
           ASAN_OPTIONS: detect_leaks=1
@@ -425,13 +486,6 @@ jobs:
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: sudo -E scripts/ci_e2e/run_readd_recycled_slot_test.sh
 
-      # Reorder shim end to end (~30s): the unit tests cover the engine in
-      # isolation; only this suite exercises the client<->server negotiation
-      # wiring (advertise marker -> echo -> stamping) plus the INI/profile
-      # config path and in-order delivery under netem. A regression in that
-      # wiring ships a dead-on-arrival feature while every unit test stays
-      # green (that exact failure shape has happened before: an engine
-      # getter bypass masked an unwired stats field).
       - name: E2E reorder shim test (netns)
         env:
           ASAN_OPTIONS: detect_leaks=1
@@ -510,6 +564,44 @@ jobs:
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: sudo -E scripts/ci_e2e/run_ipv6_full_multipath_test.sh
 
+  # Control API and config e2e under the sanitizers.
+  sanitizer-e2e-control:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Install dependencies
+        # A stuck mirror otherwise eats the whole job timeout.
+        timeout-minutes: 5
+        run: |
+          # The Azure mirror is often throttled and stalls apt for 10+ minutes.
+          sudo sed -i '/azure.archive.ubuntu.com/d' /etc/apt/apt-mirrors.txt
+          sudo apt-get update
+          sudo apt-get install -y cmake libevent-dev golang iptables conntrack clang iperf3 jq netcat-openbsd iproute2 curl python3 tcpdump nftables ethtool
+
+      - name: BoringSSL and xquic (clang Debug)
+        uses: ./.github/actions/boringssl-xquic-clang-debug
+
+      - name: Build mqvpn (clang + ASan + UBSan)
+        run: |
+          mkdir -p build && cd build
+          CC=clang cmake -DCMAKE_BUILD_TYPE=Debug \
+                -DENABLE_SANITIZERS=ON \
+                -DMQVPN_ENABLE_HYBRID_TCP_LANE=ON \
+                -DXQUIC_BUILD_DIR=../third_party/xquic/build ..
+          make -j$(nproc)
+
+      # Reorder shim end to end (~30s): the unit tests cover the engine in
+      # isolation; only this suite exercises the client<->server negotiation
+      # wiring (advertise marker -> echo -> stamping) plus the INI/profile
+      # config path and in-order delivery under netem. A regression in that
+      # wiring ships a dead-on-arrival feature while every unit test stays
+      # green (that exact failure shape has happened before: an engine
+      # getter bypass masked an unwired stats field).
+
       - name: E2E control API test (netns) — control plane only
         env:
           ASAN_OPTIONS: detect_leaks=1
@@ -543,9 +635,6 @@ jobs:
           ASAN_OPTIONS: detect_leaks=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: sudo -E scripts/ci_e2e/run_setup_abort_exit_test.sh
-
-      - name: Wait for fuzz
-        wait: fuzz
 
   msan:
     runs-on: ubuntu-24.04
@@ -1480,8 +1569,8 @@ jobs:
     # throughput ratios + a netem multipath-aggregation test). Runs in a
     # dedicated NON-sanitized job on purpose: the throughput assertions are
     # unreliable under ASan on shared runners (same reason the control-API
-    # e2e skips its data-plane phases in the sanitizer job). Reuses the same
-    # clang-Debug BoringSSL/xquic cache artifacts as the sanitizer job.
+    # e2e skips its data-plane phases in the sanitizer-e2e-control job). Reuses
+    # the same clang-Debug BoringSSL/xquic cache artifacts as the sanitizer jobs.
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
