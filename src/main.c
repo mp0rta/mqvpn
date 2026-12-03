@@ -2,6 +2,7 @@
 // Copyright (c) 2026 mp0rta and mqvpn contributors
 
 #include "libmqvpn.h"
+#include "addr_pool.h"
 #include "log.h"
 #include "config.h"
 #include "auth.h"
@@ -349,7 +350,19 @@ main(int argc, char *argv[])
             if (parse_mtu_arg("--path-mtu", optarg, &cli_path_mtu) < 0) return 1;
             break;
         case 0x10f: cli_pmtud = 1; break;
-        case 'M': max_clients = atoi(optarg); break;
+        case 'M': {
+            char *end = NULL;
+            errno = 0;
+            long v = strtol(optarg, &end, 10);
+            if (end == optarg || *end != '\0' || errno == ERANGE || v < 1 ||
+                v > MQVPN_ADDR_POOL_MAX) {
+                fprintf(stderr, "error: --max-clients must be 1..%d\n",
+                        MQVPN_ADDR_POOL_MAX);
+                return 1;
+            }
+            max_clients = (int)v;
+            break;
+        }
         case 'R': no_reconnect = 1; break;
         case 'K': kill_switch = 1; break;
         case 0x103: manage_routes = 0; break; /* --no-manage-routes */

@@ -223,7 +223,7 @@ sudo mqvpn --config /etc/mqvpn/server.json
 |-----|-------------|---------|
 | `Key` | Pre-shared key (base64, generate with `mqvpn --genkey`) | Required unless `User` is set |
 | `User` | Per-user PSK in `NAME:KEY` or `NAME:KEY:IP` format (repeatable). IP gives the user a fixed VPN address. | — |
-| `MaxClients` | Maximum concurrent clients (server only) | `64` |
+| `MaxClients` | Maximum concurrent clients (server only), from `1` to `254`. Another value gives a warning and the default is used. `Subnet` also limits it: a /24 has addresses for 253 clients. | `64` |
 
 In JSON, use `auth_key` on both client and server (as in the examples above).
 

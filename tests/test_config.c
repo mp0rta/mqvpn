@@ -850,6 +850,19 @@ test_max_clients_edge_cases(void)
     mqvpn_config_load(&cfg, path);
     unlink(path);
     ASSERT_EQ_INT(cfg.max_clients, 128, "MaxClients=128 → 128");
+
+    /* The address pool holds at most 254: 254 is kept, 255 falls back to 64 */
+    path = write_tmp("[Auth]\nMaxClients = 254\n");
+    mqvpn_config_defaults(&cfg);
+    mqvpn_config_load(&cfg, path);
+    unlink(path);
+    ASSERT_EQ_INT(cfg.max_clients, 254, "MaxClients=254 → 254");
+
+    path = write_tmp("[Auth]\nMaxClients = 255\n");
+    mqvpn_config_defaults(&cfg);
+    mqvpn_config_load(&cfg, path);
+    unlink(path);
+    ASSERT_EQ_INT(cfg.max_clients, 64, "MaxClients=255 → default 64");
 }
 
 static void
@@ -1843,7 +1856,8 @@ test_json_numeric_type_strict(void)
         ASSERT_EQ_INT(cfg.tun_mtu, 0, json);
     }
 
-    static const char *mc_bad[] = {"2147483648", "-2147483648", "4294967297", "\"abc\""};
+    static const char *mc_bad[] = {"2147483648", "-2147483648", "4294967297",
+                                   "\"abc\"",    "0",           "255"};
     for (size_t i = 0; i < sizeof(mc_bad) / sizeof(mc_bad[0]); i++) {
         snprintf(json, sizeof(json), "{\"max_clients\":%s}", mc_bad[i]);
         mqvpn_config_defaults(&cfg);

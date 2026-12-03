@@ -21,6 +21,7 @@
 
 /* Pull in static functions from status.c */
 #include "../src/platform/posix/status.c"
+#include "../src/platform/linux/control_socket.h" /* CTRL_MAX_RESP_BYTES */
 
 /* ── Test infrastructure ── */
 
@@ -341,12 +342,13 @@ reap(pid_t pid)
 
 /* ── ctrl_query reads the whole reply ── */
 
-/* A get_status reply above the old fixed 32 KiB read buffer (the server
- * allows up to 256 KiB) must come back whole, not cut mid-JSON. */
+/* The largest reply the server sends (CTRL_MAX_RESP_BYTES - 2 bytes with the
+ * newline), far above the old fixed 32 KiB read buffer, must come back whole,
+ * not cut mid-JSON. */
 TEST(ctrl_query_reads_reply_past_32k)
 {
     int port = 0;
-    size_t len = 200 * 1024;
+    size_t len = CTRL_MAX_RESP_BYTES - 2;
     pid_t pid = serve_one_reply(len, &port);
     char *buf = ctrl_query("127.0.0.1", port, "{\"cmd\":\"get_status\"}\n");
     waitpid(pid, NULL, 0);

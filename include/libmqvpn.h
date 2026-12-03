@@ -946,6 +946,8 @@ MQVPN_API int mqvpn_config_set_subnet(mqvpn_config_t *cfg, const char *cidr);
 MQVPN_API int mqvpn_config_set_subnet6(mqvpn_config_t *cfg, const char *cidr6);
 MQVPN_API int mqvpn_config_set_tls_cert(mqvpn_config_t *cfg, const char *cert,
                                         const char *key);
+/* max is 1..254, the size of the server's address pool; any other value returns
+ * MQVPN_ERR_INVALID_ARG and changes nothing. */
 MQVPN_API int mqvpn_config_set_max_clients(mqvpn_config_t *cfg, int max);
 
 /* ─── Client API ─── */

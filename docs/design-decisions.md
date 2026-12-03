@@ -404,4 +404,4 @@ accepts the invalid UTF-8 bytes the server writes into user names (it copies
 names byte for byte). The first duplicate key in one object wins; for
 same-named entries in the `users` array the last wins, which is a separate
 rule. Replies keep the key order and types of the original string literals
-(DD §14); a reply over 256 KiB becomes the `response too large` envelope.
+(DD §14); a reply over 1 MiB becomes the `response too large` envelope.
