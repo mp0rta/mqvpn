@@ -959,7 +959,10 @@ if start_host h38 "$EV" --fake-provider --events 3 --event-interval-ms 100; then
     "$CTL" --endpoint "$EV" --json events --follow >"$TMPD/fol.out" 2>"$TMPD/fol.err" &
     CPID=$!
     PIDS+=("$CPID")
-    sleep 1
+    for i in $(seq 1 100); do
+        if [ "$(wc -l <"$TMPD/fol.out")" -ge 8 ]; then break; fi
+        sleep 0.1
+    done
     kill -KILL "$CPID" 2>/dev/null
     wait "$CPID" 2>/dev/null
     out=$(cat "$TMPD/fol.out")
@@ -977,13 +980,14 @@ else
 fi
 
 # --follow: the endpoint going away is exit 1
-if start_host h39 "$EV" --fake-provider --events 1; then
+if start_host h39 "$EV" --fake-provider --events 1 --event-interval-ms 300; then
     H39=$HPID
     "$CTL" --endpoint "$EV" events --follow >"$TMPD/fol.out" 2>"$TMPD/fol.err" &
     CPID=$!
     PIDS+=("$CPID")
-    for i in $(seq 1 50); do
-        if [ -s "$TMPD/fol.out" ]; then break; fi
+    # the 2nd line can only be a live notification, so the CLI is subscribed by then
+    for i in $(seq 1 100); do
+        if [ "$(wc -l <"$TMPD/fol.out")" -ge 2 ]; then break; fi
         sleep 0.1
     done
     stop_host "$H39"
