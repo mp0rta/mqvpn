@@ -690,6 +690,166 @@ else
     fail "T23 --bind-only --hold-lock start" "stderr: $(cat "$TMPD/b23.err")"
 fi
 
+# ---- T24..T33: status / paths / stats against the fake provider (fixed values)
+FS=$TMPD/fake.sock
+JA=$(printf '\xe3\x82\xa4\xe3\x83\xbc\xe3\x82\xb5\xe3\x83\x8d\xe3\x83\x83\xe3\x83\x88 2')
+LONGNAME=0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789
+if start_host h24 "$FS" --fake-provider; then
+    H24=$HPID
+
+    # json_check NAME JSON PYEXPR : PYEXPR sees the parsed document as d.
+    json_check() {
+        local name=$1 out=$2 expr=$3
+        if "$PY" -c 'import json, sys
+d = json.load(sys.stdin)
+assert '"$expr" <<<"$out" 2>"$TMPD/jc.err"; then
+            pass "$name"
+        else
+            fail "$name" "check: $expr" "stdout: $out" "py: $(cat "$TMPD/jc.err")"
+        fi
+    }
+
+    out=$("$CTL" --endpoint "$FS" --json status 2>"$TMPD/err")
+    rc=$?
+    if [ "$rc" -eq 0 ]; then
+        json_check "T24 status --json: reconnecting, last_error 1007, next_retry_at, applied minrtt" "$out" \
+            'd["session"]["state"] == "reconnecting" and d["session"]["last_error"]["code"] == 1007 and isinstance(d["session"]["next_retry_at"], str) and d["multipath"]["scheduler"]["applied"] == "minrtt"'
+    else
+        fail "T24 status --json" "exit=$rc" "stdout: $out" "stderr: $(cat "$TMPD/err")"
+    fi
+
+    out=$("$CTL" --endpoint "$FS" status 2>"$TMPD/err")
+    rc=$?
+    if [ "$rc" -eq 0 ] && [[ $out == *reconnecting* ]] && [[ $out == *'server applied: minrtt'* ]]; then
+        pass "T25 status (text): exit 0, reconnecting and server applied: minrtt"
+    else
+        fail "T25 status (text)" "exit=$rc" "stdout: $out" "stderr: $(cat "$TMPD/err")"
+    fi
+
+    out=$("$CTL" --endpoint "$FS" --json paths 2>"$TMPD/err")
+    rc=$?
+    if [ "$rc" -eq 0 ]; then
+        # Compare the raw bytes: the interpreter's stdin charset must not matter on Windows.
+        if [[ $out == *'"interface":"'"$JA"'"'* ]]; then
+            json_check "T26 paths --json: 3 rows, handle 7 closed with the Japanese interface" "$out" \
+                'len(d["paths"]) == 3 and [p for p in d["paths"] if p["handle"] == 7][0]["state"] == "closed"'
+        else
+            fail "T26 paths --json" "Japanese interface bytes missing" "stdout: $out"
+        fi
+    else
+        fail "T26 paths --json" "exit=$rc" "stdout: $out" "stderr: $(cat "$TMPD/err")"
+    fi
+    if [ "$IS_WIN" -eq 0 ]; then
+        json_check "T26b paths --json: handle 7 interface equals the Japanese name" "$out" \
+            '[p for p in d["paths"] if p["handle"] == 7][0]["interface"].encode("utf-8") == bytes.fromhex("e382a4e383bce382b5e3838de38383e38388") + b" 2"'
+    else
+        skip "T26b Japanese interface via the interpreter" "Windows: bytes compared in T26 only"
+    fi
+
+    for spec in "3:path_id:1" "1:path_id:3" "eth0:handle:3" "$LONGNAME:handle:1"; do
+        arg=${spec%%:*}
+        rest=${spec#*:}
+        key=${rest%%:*}
+        want=${rest#*:}
+        out=$("$CTL" --endpoint "$FS" --json paths show "$arg" 2>"$TMPD/err")
+        rc=$?
+        label=${arg:0:12}
+        if [ "$rc" -eq 0 ]; then
+            json_check "T27 paths show $label --json: $key == $want" "$out" "d[\"$key\"] == $want"
+        else
+            fail "T27 paths show $label" "exit=$rc" "stdout: $out" "stderr: $(cat "$TMPD/err")"
+        fi
+    done
+
+    out=$("$CTL" --endpoint "$FS" --json paths show 99 2>"$TMPD/err")
+    rc=$?
+    if [ "$rc" -eq 6 ]; then
+        json_check "T27b paths show 99: exit 6, error.code 1009" "$out" 'd["error"]["code"] == 1009'
+    else
+        fail "T27b paths show 99" "exit=$rc" "stdout: $out" "stderr: $(cat "$TMPD/err")"
+    fi
+    out=$("$CTL" --endpoint "$FS" paths show nosuch 2>&1)
+    rc=$?
+    if [ "$rc" -eq 6 ]; then pass "T27c paths show nosuch: exit 6"; else fail "T27c paths show nosuch" "exit=$rc" "output: $out"; fi
+
+    for spec in "stats:" "stats hybrid:hybrid" "stats reorder:reorder"; do
+        args=${spec%%:*}
+        # shellcheck disable=SC2086
+        out=$("$CTL" --endpoint "$FS" --json $args 2>"$TMPD/err")
+        rc=$?
+        if [ "$rc" -eq 0 ]; then
+            json_check "T28 $args --json: exit 0, result is a non-empty object" "$out" 'isinstance(d, dict) and len(d) > 0'
+        else
+            fail "T28 $args --json" "exit=$rc" "stdout: $out" "stderr: $(cat "$TMPD/err")"
+        fi
+    done
+    out=$("$CTL" --endpoint "$FS" stats bogus 2>&1)
+    rc=$?
+    if [ "$rc" -eq 2 ]; then pass "T28b stats bogus: exit 2"; else fail "T28b stats bogus" "exit=$rc" "output: $out"; fi
+
+    out=$("$CTL" --endpoint "$FS" --json version 2>"$TMPD/err")
+    json_check "T29 hello capabilities are status, paths, stats" "$out" \
+        'd["endpoint"]["capabilities"] == ["status", "paths", "stats"]'
+
+    # T30: two processes, 20 status calls each; each loop reports through its own file.
+    for k in 1 2; do
+        (
+            bad=0
+            for i in $(seq 1 20); do
+                "$CTL" --endpoint "$FS" --json status >/dev/null 2>&1 || bad=$((bad + 1))
+            done
+            echo "$bad" >"$TMPD/t30.$k.res"
+            [ "$bad" -eq 0 ]
+        ) &
+        T30[k]=$!
+        PIDS+=("$!")
+    done
+    wait "${T30[1]}"
+    r1=$?
+    wait "${T30[2]}"
+    r2=$?
+    if [ "$r1" -eq 0 ] && [ "$r2" -eq 0 ]; then
+        pass "T30 2 processes x 20 status --json: all exit 0"
+    else
+        fail "T30 concurrent status" "loop exits: $r1 $r2" "failures: $(cat "$TMPD"/t30.*.res 2>&1)"
+    fi
+    stop_host "$H24"
+else
+    fail "T24 fake-provider host start" "stderr: $(cat "$TMPD/h24.err")"
+fi
+
+# ---- T31: --fake-provider=noclient
+NS=$TMPD/noclient.sock
+if start_host h31 "$NS" --fake-provider=noclient; then
+    out=$("$CTL" --endpoint "$NS" --json status 2>"$TMPD/err")
+    rc=$?
+    if [ "$rc" -eq 0 ]; then
+        json_check "T31 noclient: status --json exit 0, session.state starting" "$out" 'd["session"]["state"] == "starting"'
+    else
+        fail "T31 noclient status" "exit=$rc" "stdout: $out" "stderr: $(cat "$TMPD/err")"
+    fi
+    out=$("$CTL" --endpoint "$NS" --json paths 2>"$TMPD/err")
+    rc=$?
+    if [ "$rc" -eq 6 ]; then
+        json_check "T31b noclient: paths exit 6, error.code 1000" "$out" 'd["error"]["code"] == 1000'
+    else
+        fail "T31b noclient paths" "exit=$rc" "stdout: $out" "stderr: $(cat "$TMPD/err")"
+    fi
+    stop_host "$HPID"
+else
+    fail "T31 noclient host start" "stderr: $(cat "$TMPD/h31.err")"
+fi
+
+# ---- T32: silent host, status --timeout 1 -> exit 8
+if start_host h32 "$TMPD/silent2.sock" --silent; then
+    out=$("$CTL" --endpoint "$TMPD/silent2.sock" --timeout 1 status 2>&1)
+    rc=$?
+    if [ "$rc" -eq 8 ]; then pass "T32 silent host: status --timeout 1 -> exit 8"; else fail "T32 silent host status" "exit=$rc" "output: $out"; fi
+    stop_host "$HPID"
+else
+    fail "T32 silent host start" "stderr: $(cat "$TMPD/h32.err")"
+fi
+
 # ---- last: the main host stops on SIGTERM and unlinks its socket
 stop_host "$H1"
 if [ "$WRC" -eq 0 ] && [ ! -e "$S" ]; then

@@ -4,8 +4,8 @@
 # run_client_mgmt_status_test.sh — status.get against a real client
 #
 # A dual-path client and a server in network namespaces; the client's
-# management endpoint is read with mgmt_raw_client (hello + status.get) and
-# the JSON is checked with python3.
+# management endpoint is read with `mqvpnctl --json status` and the JSON is
+# checked with python3.
 #
 # Topology (as run_dellink_test.sh):
 #   vpn-client                   vpn-server
@@ -21,7 +21,7 @@
 #   S5   server unreachable: status.get answers before the first connection
 #
 # Usage: sudo ./run_client_mgmt_status_test.sh [path-to-mqvpn-binary]
-#        (mgmt_raw_client is looked up in <binary dir>/tests)
+#        (mqvpnctl is looked up next to the binary)
 
 set -uo pipefail
 
@@ -34,9 +34,9 @@ if [ ! -f "$MQVPN" ]; then
     exit 1
 fi
 MQVPN="$(realpath "$MQVPN")"
-RAW="$(dirname "$MQVPN")/tests/mgmt_raw_client"
-if [ ! -x "$RAW" ]; then
-    echo "error: mgmt_raw_client not found at $RAW (build it first)"
+CTL="$(dirname "$MQVPN")/mqvpnctl"
+if [ ! -x "$CTL" ]; then
+    echo "error: mqvpnctl not found at $CTL (build it first)"
     exit 1
 fi
 
@@ -104,24 +104,20 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
 #  Helpers
 # =================================================================
 
-# status_get: hello + status.get on the endpoint; the status.get reply line
-# goes to $WORK_DIR/status.json. Returns non-zero when there was no reply.
+# status_get: `mqvpnctl --json status` on the endpoint; its one-line result goes
+# to $WORK_DIR/status.json. Returns non-zero when mqvpnctl does not exit 0.
 status_get() {
-    local out line
-    out=$("$RAW" "$SOCK" --lines 2 --timeout-ms 3000 --payload \
-'{"jsonrpc":"2.0","id":1,"method":"system.hello","params":{"cmp_versions":["1.0"]}}
-{"jsonrpc":"2.0","id":2,"method":"status.get"}
-' 2>/dev/null) || return 1
-    line=$(sed -n 2p <<<"$out")
-    [ -n "$line" ] || return 1
-    printf '%s\n' "$line" >"$WORK_DIR/status.json"
+    local out
+    out=$("$CTL" --endpoint "$SOCK" --timeout 3 --json status 2>/dev/null) || return 1
+    [ -n "$out" ] || return 1
+    printf '%s\n' "$out" >"$WORK_DIR/status.json"
 }
 
-# jq_status <python expression over r = the status.get result>: prints it.
+# jq_status <python expression over r = the status result>: prints it.
 jq_status() {
     python3 -c '
 import json, sys
-r = json.load(open(sys.argv[1]))["result"]
+r = json.load(open(sys.argv[1]))
 v = eval(sys.argv[2])
 print(json.dumps(v) if isinstance(v, (dict, list)) else v)
 ' "$WORK_DIR/status.json" "$1" 2>&1
