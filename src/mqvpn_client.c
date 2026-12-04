@@ -9,6 +9,7 @@
 
 #include "libmqvpn.h"
 #include "mqvpn_internal.h"
+#include "mqvpn_path_stats.h"
 #include "mqvpn_scheduler.h"
 #include "mqvpn_sched_names.h" /* mqvpn_reinj_to_name for the startup log */
 #include "mqvpn_config_rules.h"
@@ -4935,6 +4936,7 @@ mqvpn_client_get_path_stats(const mqvpn_client_t *c, mqvpn_client_path_stats_t *
         memset(&e, 0, sizeof(e));
         e.struct_size = sizeof(e);
         e.handle = p->handle;
+        e.stats.struct_size = sizeof(e.stats);
         if (p->xquic_path_live) {
             const xqc_path_metrics_t *pm = xqc_find_path_metrics(&xstats, p->xqc_path_id);
             if (pm) mqvpn_path_stats_from_metrics(&e.stats, pm);

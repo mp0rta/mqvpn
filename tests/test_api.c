@@ -1639,16 +1639,20 @@ TEST(get_path_stats_stride)
     for (int i = 0; i < 2; i++) {
         ASSERT_EQ(out[i].struct_size, (uint32_t)sizeof(out[i]));
         ASSERT_EQ(out[i].handle, info[i].handle);
-        ASSERT_EQ(out[i].stats.srtt_us, 0u);
-        ASSERT_EQ(out[i].stats.bytes_tx, 0u);
-        ASSERT_EQ(out[i].stats.pkt_lost, 0u);
-        ASSERT_EQ(out[i].stats.state, 0);
+        ASSERT_EQ(out[i].stats.struct_size, (uint32_t)sizeof(out[i].stats));
+        mqvpn_path_stats_t zero;
+        memset(&zero, 0, sizeof(zero));
+        ASSERT_EQ(memcmp((const uint8_t *)&out[i].stats + sizeof(uint32_t),
+                         (const uint8_t *)&zero + sizeof(uint32_t),
+                         sizeof(zero) - sizeof(uint32_t)),
+                  0);
     }
 
     /* (b) caller's element is 16 bytes larger: the tail is not touched */
     enum { EXTRA = 16 };
     size_t big = sizeof(mqvpn_client_path_stats_t) + EXTRA;
     uint8_t *buf = malloc(big * 2);
+    ASSERT_NOT_NULL(buf);
     memset(buf, 0xCD, big * 2);
     ASSERT_EQ(
         mqvpn_client_get_path_stats(c, (mqvpn_client_path_stats_t *)buf, big, 2, &m),
@@ -1666,6 +1670,7 @@ TEST(get_path_stats_stride)
      * the array is written and the second handle lands at the stride */
     size_t small = offsetof(mqvpn_client_path_stats_t, stats) + 8;
     buf = malloc(small * 2 + 8);
+    ASSERT_NOT_NULL(buf);
     memset(buf, 0xEE, small * 2 + 8);
     ASSERT_EQ(
         mqvpn_client_get_path_stats(c, (mqvpn_client_path_stats_t *)buf, small, 2, &m),
