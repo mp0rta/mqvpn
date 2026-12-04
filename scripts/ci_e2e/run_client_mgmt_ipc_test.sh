@@ -921,7 +921,7 @@ if start_host h34 "$EV" --fake-provider --events 250; then
     rc=$?
     if [ "$rc" -eq 0 ]; then
         json_check "T35 events --json: 250 events, sequence 1..250, latest_sequence 250" "$out" \
-            'd["schema_version"] == 1 and [e["sequence"] for e in d["events"]] == list(range(1, 251)) and d["latest_sequence"] == 250 and d["oldest_sequence"] == 1'
+            'd["schema_version"] == "1.0" and [e["sequence"] for e in d["events"]] == list(range(1, 251)) and d["latest_sequence"] == 250 and d["oldest_sequence"] == 1'
     else
         fail "T35 events --json" "exit=$rc" "stderr: $(cat "$TMPD/err")"
     fi

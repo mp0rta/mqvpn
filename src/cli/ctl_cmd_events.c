@@ -285,7 +285,7 @@ ctl_cmd_events(const ctl_opts_t *o, int argc, char **argv)
     rc = read_all(o, &s, &a, md, arr, &last, &oldest, &latest, &any);
     if (rc == 0 && md) {
         yyjson_mut_doc_set_root(md, root);
-        if (!yyjson_mut_obj_add_int(md, root, "schema_version", 1) ||
+        if (!yyjson_mut_obj_add_str(md, root, "schema_version", "1.0") ||
             !yyjson_mut_obj_add_val(md, root, "events", arr) ||
             !yyjson_mut_obj_add_uint(md, root, "oldest_sequence", oldest) ||
             !yyjson_mut_obj_add_uint(md, root, "latest_sequence", latest)) {
