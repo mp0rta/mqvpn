@@ -447,9 +447,12 @@ cb_path_event(mqvpn_path_handle_t path, mqvpn_path_status_t status, void *user_c
     char line[PLATFORM_PATH_LINE_MAX];
     platform_fmt_path_line(line, sizeof(line), path, iface, status);
     LOG_INF("%s", line);
-    char iface_utf8[MGMT_IFACE_UTF8_MAX];
-    mgmt_win_acp_to_utf8(iface, iface_utf8, sizeof(iface_utf8));
-    mgmt_obs_on_path_event(&p->obs, path, status, iface_utf8, mgmt_obs_now_ms());
+    if (p->obs.events) {
+        char iface_utf8[MGMT_IFACE_UTF8_MAX];
+        if (iface) mgmt_win_acp_to_utf8(iface, iface_utf8, sizeof(iface_utf8));
+        mgmt_obs_on_path_event(&p->obs, path, status, iface ? iface_utf8 : NULL,
+                               mgmt_obs_now_ms());
+    }
 }
 
 static void
