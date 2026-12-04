@@ -274,6 +274,20 @@ if status_get; then
     echo "--- S1 status.get ---"
     python3 -m json.tool "$WORK_DIR/status.json"
 fi
+# The pre-shared key must not appear anywhere in a reply (substring on purpose).
+# A case pattern, not a pipe into grep -q, and the failure never prints the key.
+if status_get; then
+    replies=$(cat "$WORK_DIR/status.json")
+    for sub in "paths" "stats"; do
+        replies+=$'\n'$("$CTL" --endpoint "$SOCK" --timeout 3 --json "$sub" 2>/dev/null)
+    done
+    case $replies in
+        *"$PSK"*) fail "S1  the pre-shared key appears in a status, paths or stats reply" ;;
+        *) pass "S1  the pre-shared key is absent from status, paths and stats replies" ;;
+    esac
+else
+    fail "S1  status.get for the pre-shared key check" "mqvpnctl did not exit 0"
+fi
 stop_client
 
 # =================================================================
