@@ -262,17 +262,40 @@ On Android, turn on the **Redundant Mode** switch (the port list is the
   such losses, which can leave the connection too slow to carry the full
   stream. `bbr` keeps its speed. In our benchmarks, `bbr` performed better
   with redundant mode.
-- **Duplicates reach the application**: mqvpn does not remove the extra
-  copies, so the receiving application sees every packet more than once. SRT
-  and similar protocols discard duplicates; check that your application does
-  before using this mode for other UDP traffic.
+- **Copies are removed at the server**: when both ends run a version that
+  supports it, the client puts a 4-byte header with a sequence number on each
+  packet, and the server forwards the first copy that arrives and drops the
+  rest. The application behind the server sees each packet once. This is on by
+  default; set `RedundantDedup = false` on either end to turn it off. If either
+  end is older, the copies reach the application, so it sees every packet more
+  than once. SRT and similar protocols discard duplicates; check that your
+  application does before using this mode for other UDP traffic.
+- **Smaller tunnel MTU**: the 4-byte header makes the client's tunnel MTU
+  smaller while copies are removed. There is no further reduction when
+  Reorder is also in use, because its larger header already applies and
+  redundant packets do not go through Reorder. If the tunnel has an IPv6
+  address and the header would leave room for less than a 1280-byte packet
+  (the IPv6 minimum MTU), mqvpn does not remove copies on that connection and
+  the client logs
+  `dedup off for this connection: no room for its header above the IPv6 minimum MTU`.
+- **How late a copy can be**: the server remembers the last 262144 packet
+  numbers of each tunnel. Each packet is numbered in the order it is sent. If
+  a packet arrives after the server has already received one whose number is
+  262144 or more higher, the server cannot tell it from a copy and drops it.
+  Numbers of packets lost on the way still count toward the 262144. The
+  server's `get_status` counts these as `dedup_too_old` and the removed copies
+  as `dedup_dropped`. So the number of redundant packets per second times the
+  delay difference between your connections (in seconds) must stay below
+  262144: for example 250,000 packets per second with 1 second of difference,
+  or 50,000 packets per second with 5 seconds, both just under the limit.
 - **Using Reorder together with redundant mode**: outgoing UDP packets covered
   by redundant mode bypass Reorder, so Reorder neither puts them in order nor
   removes their duplicates. With an empty `RedundantPorts` list, all outgoing
   UDP bypasses Reorder. Reorder still follows its settings and rules for other
   traffic and downloads.
 - **Upload only**: it applies to what the client sends. Download traffic is
-  unchanged. The server ignores the setting.
+  unchanged. The server ignores `Redundant`; its only role is removing copies,
+  which `RedundantDedup` controls.
 - A path that is still starting up or has gone down gets no copies. A path
   that falls behind the others gets none until it catches up. If only one path
   is usable, packets are sent once on it.
