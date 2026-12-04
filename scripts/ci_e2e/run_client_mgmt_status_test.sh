@@ -278,13 +278,23 @@ fi
 # A case pattern, not a pipe into grep -q, and the failure never prints the key.
 if status_get; then
     replies=$(cat "$WORK_DIR/status.json")
+    secret_ok=1
     for sub in "paths" "stats"; do
-        replies+=$'\n'$("$CTL" --endpoint "$SOCK" --timeout 3 --json "$sub" 2>/dev/null)
+        # the reply must exist: an empty one would pass the absence check unseen
+        if ! sub_out=$("$CTL" --endpoint "$SOCK" --timeout 3 --json "$sub" 2>"$WORK_DIR/ctl.err") ||
+            [ -z "$sub_out" ]; then
+            fail "S1  mqvpnctl --json $sub for the pre-shared key check" "no reply (stderr: $(cat "$WORK_DIR/ctl.err"))"
+            secret_ok=0
+            break
+        fi
+        replies+=$'\n'$sub_out
     done
-    case $replies in
-        *"$PSK"*) fail "S1  the pre-shared key appears in a status, paths or stats reply" ;;
-        *) pass "S1  the pre-shared key is absent from status, paths and stats replies" ;;
-    esac
+    if [ "$secret_ok" -eq 1 ]; then
+        case $replies in
+            *"$PSK"*) fail "S1  the pre-shared key appears in a status, paths or stats reply" ;;
+            *) pass "S1  the pre-shared key is absent from status, paths and stats replies" ;;
+        esac
+    fi
 else
     fail "S1  status.get for the pre-shared key check" "mqvpnctl did not exit 0"
 fi
@@ -320,8 +330,8 @@ else
     SERVER_PID=""
     # The server sends no CONNECTION_CLOSE when it exits, so the client only
     # learns of it from the QUIC idle timeout (120 s): the wait is that long.
-    check "S3  server gone: reconnecting, last_error 1004 or 1012, next_retry_at set" 150 \
-        "r['session']['state']=='reconnecting' and r['session']['last_error'] is not None and r['session']['last_error']['code'] in (1004,1012) and r['session']['next_retry_at'] is not None"
+    check "S3  server gone: reconnecting, last_error 1012, next_retry_at set" 150 \
+        "r['session']['state']=='reconnecting' and r['session']['last_error'] is not None and r['session']['last_error']['code']==1012 and r['session']['next_retry_at'] is not None"
     if [ -s "$WORK_DIR/status.json" ]; then
         # next_retry_at is a time after the status timestamp, not just present
         if [ "$(jq_status "r['session']['next_retry_at'] > r['timestamp']")" = "True" ]; then
@@ -353,8 +363,8 @@ echo "=== S5: server unreachable ==="
 # Path A is gone since S2: Path B only
 write_client_config "" "10.250.0.1:4433" ""
 start_client
-check "S5  status.get answers while connecting (starting or connecting)" 15 \
-    "r['session']['state'] in ('starting','connecting')"
+check "S5  status.get answers while connecting" 15 \
+    "r['session']['state']=='connecting'"
 stop_client
 
 echo ""
