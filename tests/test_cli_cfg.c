@@ -26,12 +26,21 @@
 
 /* Keys that only one side's cfg carries; every other key must reach both. */
 static const char *const client_only[] = {
-    "server_addr",     "tls_server_name",
-    "insecure",        "pin",
-    "kill_switch",     "manage_routes",
-    "reconnect",       "reconnect_interval",
-    "redundant",       "request_server_scheduler",
+    "server_addr",
+    "tls_server_name",
+    "insecure",
+    "pin",
+    "kill_switch",
+    "manage_routes",
+    "reconnect",
+    "reconnect_interval",
+    "redundant",
+    "request_server_scheduler",
     "recv_rate_limit",
+    "client_mgmt_enabled",
+    "client_mgmt_endpoint",
+    "client_mgmt_socket_mode",
+    "client_mgmt_socket_group",
 };
 static const char *const server_only[] = {
     "listen",   "subnet",      "subnet6",        "cert_file",
@@ -46,6 +55,7 @@ static const struct {
     {"server_addr", "192.0.2.9:4433"},
     {"control_listen", "127.0.0.2:9091"},
     {"log_level", "debug"},
+    {"client_mgmt_socket_mode", "0600"},
     {"scheduler", "minrtt"},
     {"cc", "cubic"},
     {"reinjection", "deadline"},
@@ -71,6 +81,10 @@ struct field {
 #define SN(x) FIELD(mqvpn_server_cfg_t, 0, x)
 
 static const struct field client_fields[] = {
+    CN(client_mgmt_enabled),
+    CS(client_mgmt_endpoint),
+    CN(client_mgmt_socket_mode),
+    CS(client_mgmt_socket_group),
     CS(server_addr),
     CN(server_port),
     CS(tls_server_name),

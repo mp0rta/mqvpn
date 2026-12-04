@@ -405,3 +405,29 @@ names byte for byte). The first duplicate key in one object wins; for
 same-named entries in the `users` array the last wins, which is a separate
 rule. Replies keep the key order and types of the original string literals
 (DD §14); a reply over 1 MiB becomes the `response too large` envelope.
+
+## §16 Client management IPC: JSON-RPC over AF_UNIX, layered (2026-10)
+
+The client's management endpoint speaks JSON-RPC 2.0, one request per line,
+over an AF_UNIX socket. The
+protocol core (`src/mgmt/`, `src/common/ipc/`) knows neither libevent nor any
+platform; the connection layer (`mgmt_conn.c`) never touches the socket file;
+the listener owns it; `mqvpnctl` links neither libmqvpn, xquic nor libevent.
+Each layer is testable alone, and `scripts/lint/check_mgmt_layering.sh`
+enforces the directions. The listener reaches the socket by name after
+`bind()` (`chmod`, `chown`, `unlink`), so it refuses a parent directory that
+anyone but root or its own user owns, or that group or others can write
+(the directory it creates itself is `0755`); on Windows the DACL rule below
+is the same check. Inside that directory the listener still removes only what
+is provably its own: a stale socket goes only when the lock file's record
+names it and, on POSIX, nothing answers on it (an inode number can be reused;
+a Windows file id is not), and a
+lock file that holds anything but a record is left alone. The socket's group is set explicitly (`SocketGroup`, else the
+client's effective group), because BSD gives a new file the directory's group.
+On Windows the listener creates `%ProgramData%\mqvpn` with a DACL that allows only
+SYSTEM and Administrators, refuses an existing directory whose owner or ACL differs,
+and stamps the same DACL on the socket; `SocketMode` and `SocketGroup` are ignored there.
+Permission is the listener's role, stamped on the connection,
+not a per-call check. There is no fixed buffer: one response is in flight per
+connection, and a per-loop request budget keeps the data plane running while
+clients flood the socket.

@@ -169,6 +169,7 @@ jobs:
           STAGING="mqvpn_${VERSION}_${{ matrix.arch }}"
           mkdir -p "$STAGING"/{bin,lib/mqvpn,systemd,etc/mqvpn}
           cp build/mqvpn "$STAGING/bin/"
+          cp build/mqvpnctl "$STAGING/bin/"
           cp scripts/mqvpn-server-info.sh "$STAGING/bin/mqvpn-server-info"
           cp build/libmqvpn.so* "$STAGING/lib/" 2>/dev/null || true
           cp third_party/xquic/build/libxquic.so "$STAGING/lib/"
@@ -217,6 +218,16 @@ jobs:
               exit 1
             fi
           done
+
+      - name: Verify mqvpnctl in tarball
+        if: matrix.os == 'linux'
+        run: |
+          set -e
+          tarball=$(ls mqvpn_*.tar.gz)
+          if ! tar tzf "$tarball" | grep -qxF "./bin/mqvpnctl"; then
+            echo "::error::tarball is missing bin/mqvpnctl"
+            exit 1
+          fi
 
       # Placement, Depends/Breaks/Replaces and conffiles of all three debs.
       - name: Check deb contents
@@ -288,6 +299,12 @@ jobs:
             echo "::error::mqvpn links non-system libraries (see lines above)"
             exit 1
           fi
+          otool -L build/mqvpnctl
+          if otool -L build/mqvpnctl | tail -n +2 | grep -vE '^\s*(/usr/lib/|/System/)'; then
+            echo "::error::mqvpnctl links non-system libraries (see lines above)"
+            exit 1
+          fi
+          ./build/mqvpnctl --help >/dev/null
           # 2>&1: main.c prints the usage text to stderr, not stdout.
           out=$(./build/mqvpn --help 2>&1)
           if ! printf '%s\n' "$out" | grep -q '^Usage:'; then
@@ -307,6 +324,7 @@ jobs:
           STAGING="mqvpn_${VERSION}_darwin_${{ matrix.arch }}"
           mkdir -p "$STAGING/third-party"
           cp build/mqvpn                 "$STAGING/"
+          cp build/mqvpnctl              "$STAGING/"
           cp packaging/macos/README.txt  "$STAGING/"
           cp systemd/client.conf.example "$STAGING/"
           cp LICENSE "$STAGING/"
@@ -322,6 +340,10 @@ jobs:
           cp "$libevent_lic" "$STAGING/third-party/libevent.txt"
           tar czf "mqvpn_${VERSION}_darwin_${{ matrix.arch }}.tar.gz" -C "$STAGING" .
           rm -rf "$STAGING"
+          if ! tar tzf "mqvpn_${VERSION}_darwin_${{ matrix.arch }}.tar.gz" | grep -qxF "./mqvpnctl"; then
+            echo "::error::macOS tarball is missing mqvpnctl"
+            exit 1
+          fi
 
       - name: Verify license files in tarball (macOS)
         if: matrix.os == 'darwin'
@@ -509,6 +531,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path $tpl | Out-Null
 
           Copy-Item "build/Release/mqvpn.exe" "$staging/"
+          Copy-Item "build/Release/mqvpnctl.exe" "$staging/"
           Copy-Item "third_party/xquic/build/Release/xquic.dll" "$staging/"
           Copy-Item "wintun-extract/wintun/bin/${env:MATRIX_ARCH}/wintun.dll" "$staging/"
           Copy-Item "packaging/windows/README.txt" "$staging/"
@@ -543,6 +566,7 @@ jobs:
           # path-length limits. Explicit list also serves as a manifest.
           $files = @(
             "$staging/mqvpn.exe",
+            "$staging/mqvpnctl.exe",
             "$staging/xquic.dll",
             "$staging/wintun.dll",
             "$staging/README.txt",

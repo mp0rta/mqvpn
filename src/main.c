@@ -771,6 +771,10 @@ build_client_cfg(const mqvpn_file_config_t *f, const struct eff_settings *eff,
                  const char *host, int port, mqvpn_client_cfg_t *cfg)
 {
     *cfg = (mqvpn_client_cfg_t){
+        .client_mgmt_enabled = f->client_mgmt_enabled,
+        .client_mgmt_endpoint = f->client_mgmt_endpoint,
+        .client_mgmt_socket_mode = f->client_mgmt_socket_mode,
+        .client_mgmt_socket_group = f->client_mgmt_socket_group,
         .server_addr = host,
         .server_port = port,
         .tls_server_name = eff->tls_name,

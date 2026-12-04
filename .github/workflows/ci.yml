@@ -76,6 +76,9 @@ jobs:
       - name: Sans-I/O core gate
         run: bash scripts/lint/check_sansio_core.sh build
 
+      - name: Management IPC layering gate
+        run: bash scripts/lint/check_mgmt_layering.sh
+
       - name: Unit tests (ctest)
         run: cd build && ctest --output-on-failure
 
@@ -89,6 +92,7 @@ jobs:
           path: |
             build/mqvpn
             build/mqvpn-nat-config
+            build/mqvpnctl
             build/libmqvpn.a
             build/libmqvpn.so*
             build/libxquic.so
@@ -270,6 +274,20 @@ jobs:
           ASAN_OPTIONS: detect_leaks=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: cd build && ctest --output-on-failure
+
+      - name: Client management IPC integration test (no sudo/netns)
+        env:
+          ASAN_OPTIONS: detect_leaks=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: bash scripts/ci_e2e/run_client_mgmt_ipc_test.sh build
+
+      # T13 (socket mode/group is the only access control) needs root plus a
+      # `nobody` user; the unprivileged run above skips it.
+      - name: Client management IPC integration test (root, permission boundary)
+        env:
+          ASAN_OPTIONS: detect_leaks=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: sudo -E bash scripts/ci_e2e/run_client_mgmt_ipc_test.sh build
 
       - name: Build fuzz targets
         run: |
@@ -759,7 +777,7 @@ jobs:
           path: build
 
       - name: Make binary executable
-        run: chmod +x build/mqvpn
+        run: chmod +x build/mqvpn build/mqvpnctl
 
       - name: Smoke test (netns)
         run: sudo scripts/ci_e2e/run_test.sh
@@ -854,7 +872,7 @@ jobs:
           path: build
 
       - name: Make binary executable
-        run: chmod +x build/mqvpn
+        run: chmod +x build/mqvpn build/mqvpnctl
 
       - name: Restore libxquic.so for cmake install
         run: |
@@ -1015,6 +1033,8 @@ jobs:
                      test_dns_state_darwin test_routing_seq_darwin test_killswitch_rules_darwin \
                      test_tcp_lane test_tcp_lane_rto test_config test_conn_settings \
                      test_bind_posix_socket test_path_line \
+                     mqvpnctl mgmt_endpoint_host mgmt_raw_client test_cmp_error test_cmp_endpoint \
+                     test_mgmt_dispatch test_mgmt_conn test_mgmt_listen test_ctl_rpc \
             -j "$(sysctl -n hw.ncpu)"
 
       - name: Verify artifacts
@@ -1024,6 +1044,14 @@ jobs:
 
       - name: Run Darwin unit tests
         run: ctest --test-dir build-darwin --no-tests=error --output-on-failure
+
+      - name: Client management IPC integration test
+        run: bash scripts/ci_e2e/run_client_mgmt_ipc_test.sh build-darwin
+
+      # T13 (socket mode is the only access control) needs root plus the
+      # `nobody` user; the unprivileged run above skips it.
+      - name: Client management IPC integration test (root, permission boundary)
+        run: sudo -E bash scripts/ci_e2e/run_client_mgmt_ipc_test.sh build-darwin
 
       # The Darwin platform's transport wiring on a real runner: the client's
       # first QUIC Initial must leave through the POSIX bind and reach a local
@@ -1316,6 +1344,31 @@ jobs:
       - name: Smoke-run binary
         run: build/Release/mqvpn.exe --version
 
+      # The management IPC against mgmt_endpoint_host; T21 (ProgramData DACL)
+      # runs only here. python is the runner's Windows Python.
+      - name: Client management IPC integration test
+        shell: bash
+        env:
+          PYTHON: python
+        run: bash scripts/ci_e2e/run_client_mgmt_ipc_test.sh build
+
+      - name: mqvpnctl links no libmqvpn / xquic / libevent
+        shell: pwsh
+        run: |
+          $dumpbin = Get-ChildItem "C:\Program Files\Microsoft Visual Studio\2022\*\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -First 1
+          if (-not $dumpbin) { throw "dumpbin.exe not found" }
+          $out = & $dumpbin.FullName /dependents build/Release/mqvpnctl.exe
+          if ($LASTEXITCODE -ne 0) { throw "dumpbin exited $LASTEXITCODE" }
+          # Only the dependency lines (indented, ending in .dll); the header
+          # "Dump of file ...mqvpnctl.exe" would otherwise match 'mqvpn'.
+          $dlls = $out | Where-Object { $_ -match '^\s+\S+\.dll\s*$' } | ForEach-Object { $_.Trim() }
+          $dlls
+          if (-not $dlls) { throw "no dependency lines parsed" }
+          if ($dlls -match 'event|xquic|mqvpn') { throw "unexpected dependency" }
+
+      - name: Smoke-run mqvpnctl
+        run: build/Release/mqvpnctl.exe --help
+
       # The Windows platform's transport wiring on a real runner: the
       # client's first QUIC Initial must leave through the Winsock bind and
       # reach a local listener, and the listener's Version Negotiation reply
@@ -1339,7 +1392,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: mqvpn-windows-x64
-          path: build/Release/mqvpn.exe
+          path: |
+            build/Release/mqvpn.exe
+            build/Release/mqvpnctl.exe
           retention-days: 7
 
   android:

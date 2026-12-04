@@ -21,6 +21,7 @@
 #  include "net_mon.h"
 #  include "cert_verify.h"
 #  include "log.h"
+#  include "mgmt_runtime.h"
 #  include "platform/path_line.h"
 #  include "mqvpn_internal.h" /* mqvpn_config_apply_hybrid (INI [Hybrid] bridge) */
 #  include "compat/socket_compat.h"
@@ -988,6 +989,7 @@ int
 win_platform_run_client(const mqvpn_client_cfg_t *cfg)
 {
     int rc = 1;
+    mgmt_runtime_t mgmt = {0};
     platform_win_ctx_t ctx = {0};
     client_ctx_reset(&ctx);
 
@@ -998,6 +1000,9 @@ win_platform_run_client(const mqvpn_client_cfg_t *cfg)
     }
 
     if (client_session_start(&ctx, cfg) == 0) {
+        /* Management endpoint (off unless [ClientManagement] Enabled); a
+         * failure is logged and the VPN carries on without it. */
+        mgmt_runtime_start(&mgmt, ctx.eb, cfg);
         LOG_INF("entering event loop...");
         event_base_dispatch(ctx.eb);
         rc = ctx.fatal_error ? 1 : 0;
@@ -1007,6 +1012,7 @@ win_platform_run_client(const mqvpn_client_cfg_t *cfg)
             LOG_ERR("exiting: connection closed");
         else if (rc)
             LOG_ERR("exiting: tunnel setup failed");
+        mgmt_runtime_stop(&mgmt);
     }
     if (ctx.client)
         (void)client_session_stop(&ctx); /* exiting either way */
