@@ -54,6 +54,8 @@ SERVER_ADDR="10.100.0.1"
 SERVER_SCHED="minrtt" # not the client's default (wlb), so "applied" is distinguishable
 
 SERVER_PID=""
+SERVER_N=0
+SERVER_LOG=""
 CLIENT_PID=""
 SANITIZER_FAIL=0
 CLIENT_N=0
@@ -65,7 +67,7 @@ cleanup() {
     echo ""
     echo "Cleaning up..."
     stop_and_check_sanitizer "$CLIENT_PID" "client" "$CLIENT_LOG" || SANITIZER_FAIL=1
-    stop_and_check_sanitizer "$SERVER_PID" "server" || SANITIZER_FAIL=1
+    stop_and_check_sanitizer "$SERVER_PID" "server" "$SERVER_LOG" || SANITIZER_FAIL=1
     sleep 1
     ip netns del "$NS_SERVER" 2>/dev/null || true
     ip netns del "$NS_CLIENT" 2>/dev/null || true
@@ -146,7 +148,7 @@ dump_status() {
     echo "      --- client log (tail) ---"
     tail -n 25 "$CLIENT_LOG" 2>/dev/null | sed 's/^/      /'
     echo "      --- server log (tail) ---"
-    tail -n 25 "${WORK_DIR}/server.log" 2>/dev/null | sed "s/^/      /"
+    tail -n 25 "$SERVER_LOG" 2>/dev/null | sed "s/^/      /"
 }
 
 # check <name> <timeout> <python condition>: PASS when it holds within timeout.
@@ -198,6 +200,8 @@ stop_client() {
 }
 
 start_server() {
+    SERVER_N=$((SERVER_N + 1))
+    SERVER_LOG="${WORK_DIR}/server${SERVER_N}.log"
     ip netns exec "$NS_SERVER" "$MQVPN" \
         --mode server \
         --listen "0.0.0.0:4433" \
@@ -206,12 +210,12 @@ start_server() {
         --key "${WORK_DIR}/server.key" \
         --auth-key "$PSK" \
         --scheduler "$SERVER_SCHED" \
-        --log-level info >"${WORK_DIR}/server.log" 2>&1 &
+        --log-level info >"$SERVER_LOG" 2>&1 &
     SERVER_PID=$!
     sleep 2
     if ! kill -0 "$SERVER_PID" 2>/dev/null; then
         echo "=== FAIL: server process died ==="
-        cat "${WORK_DIR}/server.log"
+        cat "$SERVER_LOG"
         exit 1
     fi
 }
@@ -325,8 +329,7 @@ if ! wait_status 20 "$READY"; then
     dump_status
 else
     echo "Stopping server (PID $SERVER_PID)..."
-    kill "$SERVER_PID" 2>/dev/null || true
-    wait "$SERVER_PID" 2>/dev/null || true
+    stop_and_check_sanitizer "$SERVER_PID" "server" "$SERVER_LOG" || SANITIZER_FAIL=1
     SERVER_PID=""
     # The server sends no CONNECTION_CLOSE when it exits, so the client only
     # learns of it from the QUIC idle timeout (120 s): the wait is that long.

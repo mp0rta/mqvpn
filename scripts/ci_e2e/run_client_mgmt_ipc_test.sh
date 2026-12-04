@@ -136,7 +136,12 @@ stop_host() {
     else
         kill -TERM "$1" 2>/dev/null
     fi
-    wait_exit "$1" 10
+    local r=0
+    wait_exit "$1" 10 || r=1
+    # the hosts are sanitizer builds: a non-zero exit at shutdown is a failure,
+    # also for the callers that do not look at WRC
+    if [ "$WRC" -ne 0 ]; then fail "host (PID $1) stopped uncleanly" "exit=$WRC"; fi
+    return "$r"
 }
 
 # start_bind NAME ARGS... : background mgmt_raw_client --bind-only.
