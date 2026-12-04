@@ -18,6 +18,7 @@
 
 #include "fake_transport.h"
 #include "libmqvpn.h"
+#include "icmp.h"
 #include "mqvpn_internal.h"
 #include "dgram_ctx.h"
 #include "dgram_frame.h"
@@ -4699,6 +4700,70 @@ TEST(redundant_lane_raw_with_reorder)
     rt_done(c);
 }
 
+static int g_dgram_tun_calls;
+static size_t g_dgram_tun_len;
+static uint8_t g_dgram_tun_buf[256];
+
+static void
+count_tun_output(const uint8_t *p, size_t l, void *u)
+{
+    (void)u;
+    g_dgram_tun_calls++;
+    g_dgram_tun_len = l <= sizeof(g_dgram_tun_buf) ? l : 0;
+    if (g_dgram_tun_len) memcpy(g_dgram_tun_buf, p, l);
+}
+
+/* One datagram frame to a client with the TUN active; returns how many times
+ * tun_output ran. */
+static int
+dgram_to_client(uint64_t stream_id, uint64_t ctx_id, const uint8_t *pkt, size_t len)
+{
+    mqvpn_config_t *cfg = mqvpn_config_new();
+    mqvpn_config_set_server(cfg, "1.2.3.4", 443);
+    mqvpn_client_callbacks_t cbs = MQVPN_CLIENT_CALLBACKS_INIT;
+    cbs.tun_output = count_tun_output;
+    cbs.tunnel_config_ready = dummy_config_ready;
+    mqvpn_client_t *c = mqvpn_client_new(cfg, &cbs, NULL);
+    mqvpn_config_free(cfg);
+    ASSERT_NOT_NULL(c);
+    uint8_t frame[128];
+    size_t fw = 0;
+    ASSERT_EQ(xqc_h3_ext_masque_frame_udp(frame, sizeof(frame), &fw, stream_id, ctx_id,
+                                          pkt, len),
+              XQC_OK);
+    g_dgram_tun_calls = 0;
+    ASSERT_EQ(mqvpn_client_test_dgram_read(c, frame, fw, 1), 0);
+    int n = g_dgram_tun_calls;
+    mqvpn_client_test_conn_free(c);
+    mqvpn_client_destroy(c);
+    return n;
+}
+
+TEST(client_unknown_ctx_dropped)
+{
+    uint8_t pkt[40];
+    rt_udp_pkt(pkt, sizeof(pkt), 5000);
+    ASSERT_EQ(dgram_to_client(RT_STREAM_ID, 4, pkt, sizeof(pkt)), 0);
+}
+
+TEST(client_wrong_qsid_dropped)
+{
+    uint8_t pkt[40];
+    rt_udp_pkt(pkt, sizeof(pkt), 5000);
+    ASSERT_EQ(dgram_to_client(RT_STREAM_ID + 4, MQVPN_CTX_IP, pkt, sizeof(pkt)), 0);
+}
+
+TEST(client_ctx0_delivered)
+{
+    uint8_t pkt[40], want[40];
+    rt_udp_pkt(pkt, sizeof(pkt), 5000);
+    memcpy(want, pkt, sizeof(want));
+    mqvpn_ip_dec_ttl(want, 4);
+    ASSERT_EQ(dgram_to_client(RT_STREAM_ID, MQVPN_CTX_IP, pkt, sizeof(pkt)), 1);
+    ASSERT_EQ(g_dgram_tun_len, sizeof(want));
+    ASSERT_EQ(memcmp(g_dgram_tun_buf, want, sizeof(want)), 0);
+}
+
 /* ── Main ── */
 
 int
@@ -4955,6 +5020,9 @@ main(void)
     run_dgram_queue_drops_leave_no_reorder_gap();
     run_dgram_frame_rejects_bad_params();
     run_redundant_lane_raw_with_reorder();
+    run_client_unknown_ctx_dropped();
+    run_client_wrong_qsid_dropped();
+    run_client_ctx0_delivered();
     run_set_server_addr_learns_dialed_address();
     run_set_server_addr_reads_only_what_it_is_given();
 

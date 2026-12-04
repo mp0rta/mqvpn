@@ -2188,6 +2188,10 @@ cb_dgram_read(xqc_h3_conn_t *h3_conn, const void *data, size_t data_len, void *u
         LOG_D(s, "dgram: qsid %" PRIu64 " is not the tunnel stream; dropping", qsid);
         return;
     }
+    if (ctx_id != MQVPN_CTX_IP) {
+        LOG_D(s, "dgram: unknown context ID %" PRIu64 "; dropping", ctx_id);
+        return;
+    }
     if (payload_len < 1) return;
 
     /* §5/§8.1 self-describing dispatch on payload[0]. */

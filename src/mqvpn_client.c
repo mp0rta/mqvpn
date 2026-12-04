@@ -2602,6 +2602,16 @@ cb_dgram_read(xqc_h3_conn_t *h3_conn, const void *data, size_t data_len, void *u
         LOG_D(c, "dgram: unframe failed (xret=%d, data_len=%zu)", xret, data_len);
         return;
     }
+    /* RFC 9297 §2.1: only datagrams of the tunnel request; RFC 9484 §6: a
+     * Context ID this endpoint does not know is dropped silently. */
+    if (qsid != conn->masque_stream_id / 4) {
+        LOG_D(c, "dgram: qsid %" PRIu64 " is not the tunnel stream; dropping", qsid);
+        return;
+    }
+    if (ctx_id != MQVPN_CTX_IP) {
+        LOG_D(c, "dgram: unknown context ID %" PRIu64 "; dropping", ctx_id);
+        return;
+    }
     if (payload_len < 1) {
         LOG_D(c, "dgram: empty payload");
         return;
@@ -5121,6 +5131,20 @@ mqvpn_client_test_mss_updated(mqvpn_client_t *c, size_t dgram_mss, int reorder_p
     c->tun_active = 1;
     cb_dgram_mss_updated(NULL, dgram_mss, conn);
     return c->mtu;
+}
+
+MQVPN_INTERNAL
+int
+mqvpn_client_test_dgram_read(mqvpn_client_t *c, const uint8_t *data, size_t len,
+                             int tun_active)
+{
+    if (!c) return -1;
+    if (!c->conn && mqvpn_client_test_conn_alloc(c) != 0) return -1;
+    cli_conn_t *conn = c->conn;
+    conn->masque_stream_id = 4;
+    c->tun_active = tun_active;
+    cb_dgram_read(NULL, data, len, conn, 0);
+    return 0;
 }
 
 MQVPN_INTERNAL
