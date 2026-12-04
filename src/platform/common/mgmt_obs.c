@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 mp0rta and mqvpn contributors
+
+#include "mgmt_obs.h"
+
+#include <stddef.h>
+
+#ifdef _WIN32
+#  include <windows.h>
+#else
+#  include <sys/time.h>
+#endif
+
+void
+mgmt_obs_on_state(mgmt_obs_t *o, mqvpn_client_state_t old_s, mqvpn_client_state_t new_s,
+                  uint64_t now_ms)
+{
+    if (new_s == MQVPN_STATE_ESTABLISHED) {
+        o->connected_at_ms = now_ms;
+        o->last_error_code = 0;
+        if (o->established_once) o->reconnect_count++;
+        o->established_once = 1;
+    } else if (old_s == MQVPN_STATE_ESTABLISHED) {
+        o->connected_at_ms = 0;
+    }
+    /* no tunnel while down: the server's scheduler is unknown */
+    if (new_s == MQVPN_STATE_RECONNECTING || new_s == MQVPN_STATE_CLOSED)
+        o->has_server_scheduler = 0;
+    if (new_s != MQVPN_STATE_RECONNECTING) o->next_retry_at_ms = 0;
+}
+
+void
+mgmt_obs_on_closed(mgmt_obs_t *o, mqvpn_error_t reason)
+{
+    if (reason != MQVPN_OK) o->last_error_code = (int32_t)reason;
+}
+
+void
+mgmt_obs_on_reconnect_scheduled(mgmt_obs_t *o, int delay_sec, uint64_t now_ms)
+{
+    o->next_retry_at_ms = now_ms + (uint64_t)delay_sec * 1000u;
+}
+
+void
+mgmt_obs_on_tunnel_info(mgmt_obs_t *o, const mqvpn_tunnel_info_t *info)
+{
+    o->has_server_scheduler = 0;
+    if (info->struct_size >= offsetof(mqvpn_tunnel_info_t, server_scheduler) +
+                                 sizeof(info->server_scheduler)) {
+        o->has_server_scheduler = info->has_server_scheduler;
+        o->server_scheduler = info->server_scheduler;
+    }
+}
+
+uint64_t
+mgmt_obs_now_ms(void)
+{
+#ifdef _WIN32
+    FILETIME ft;
+    ULARGE_INTEGER u;
+    GetSystemTimeAsFileTime(&ft);
+    u.LowPart = ft.dwLowDateTime;
+    u.HighPart = ft.dwHighDateTime;
+    /* 100 ns ticks since 1601 -> ms since 1970 */
+    return u.QuadPart / 10000u - 11644473600000ULL;
+#else
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    return (uint64_t)tv.tv_sec * 1000u + (uint64_t)tv.tv_usec / 1000u;
+#endif
+}

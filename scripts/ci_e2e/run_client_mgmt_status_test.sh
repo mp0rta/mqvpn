@@ -1,0 +1,347 @@
+#!/bin/bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 mp0rta and mqvpn contributors
+# run_client_mgmt_status_test.sh — status.get against a real client
+#
+# A dual-path client and a server in network namespaces; the client's
+# management endpoint is read with mgmt_raw_client (hello + status.get) and
+# the JSON is checked with python3.
+#
+# Topology (as run_dellink_test.sh):
+#   vpn-client                   vpn-server
+#     veth-a0 ─────────────────── veth-a1       Path A (10.100.0.0/24)
+#     veth-b0 ─────────────────── veth-b1       Path B (10.200.0.0/24)
+#
+# Cases:
+#   S1   connected: session state, server scheduler, two active paths
+#   S1b  the same with ManageRoutes = false (resolved address still reported)
+#   S2   path interface removed: the path stays listed as closed
+#   S3   server stopped: reconnecting, last_error, next_retry_at
+#   S4   server back: connected, reconnect_count 1, last_error null
+#   S5   server unreachable: status.get answers before the first connection
+#
+# Usage: sudo ./run_client_mgmt_status_test.sh [path-to-mqvpn-binary]
+#        (mgmt_raw_client is looked up in <binary dir>/tests)
+
+set -uo pipefail
+
+source "$(dirname "$0")/sanitizer_check.sh"
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+MQVPN="${1:-${SCRIPT_DIR}/../../build/mqvpn}"
+if [ ! -f "$MQVPN" ]; then
+    echo "error: mqvpn binary not found at $MQVPN"
+    exit 1
+fi
+MQVPN="$(realpath "$MQVPN")"
+RAW="$(dirname "$MQVPN")/tests/mgmt_raw_client"
+if [ ! -x "$RAW" ]; then
+    echo "error: mgmt_raw_client not found at $RAW (build it first)"
+    exit 1
+fi
+
+WORK_DIR="$(mktemp -d)"
+chmod 755 "$WORK_DIR"
+SOCK="${WORK_DIR}/client.sock"
+
+NS_SERVER="vpn-server-ms"
+NS_CLIENT="vpn-client-ms"
+VETH_A0="veth-ma0"
+VETH_A1="veth-ma1"
+VETH_B0="veth-mb0"
+VETH_B1="veth-mb1"
+SERVER_ADDR="10.100.0.1"
+SERVER_SCHED="minrtt" # not the client's default (wlb), so "applied" is distinguishable
+
+SERVER_PID=""
+CLIENT_PID=""
+SANITIZER_FAIL=0
+PASS=0
+FAIL=0
+
+cleanup() {
+    echo ""
+    echo "Cleaning up..."
+    stop_and_check_sanitizer "$CLIENT_PID" "client" || SANITIZER_FAIL=1
+    stop_and_check_sanitizer "$SERVER_PID" "server" || SANITIZER_FAIL=1
+    sleep 1
+    ip netns del "$NS_SERVER" 2>/dev/null || true
+    ip netns del "$NS_CLIENT" 2>/dev/null || true
+    ip link del "$VETH_A0" 2>/dev/null || true
+    ip link del "$VETH_B0" 2>/dev/null || true
+    rm -rf "$WORK_DIR"
+    if [ "$SANITIZER_FAIL" -ne 0 ]; then
+        echo "FAIL: sanitizer errors detected"
+        exit 1
+    fi
+    if [ "$FAIL" -ne 0 ]; then exit 1; fi
+}
+trap cleanup EXIT
+
+pass() { PASS=$((PASS + 1)); echo "PASS: $1"; }
+fail() {
+    FAIL=$((FAIL + 1))
+    echo "FAIL: $1"
+    shift
+    local l
+    for l in "$@"; do echo "      $l"; done
+}
+
+# Leftovers of an earlier run
+ip netns del "$NS_SERVER" 2>/dev/null || true
+ip netns del "$NS_CLIENT" 2>/dev/null || true
+ip link del "$VETH_A0" 2>/dev/null || true
+ip link del "$VETH_B0" 2>/dev/null || true
+
+PSK=$("$MQVPN" --genkey 2>/dev/null)
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
+    -keyout "${WORK_DIR}/server.key" -out "${WORK_DIR}/server.crt" \
+    -days 365 -nodes -subj "/CN=mqvpn-mgmt-status-test" 2>/dev/null
+
+# =================================================================
+#  Helpers
+# =================================================================
+
+# status_get: hello + status.get on the endpoint; the status.get reply line
+# goes to $WORK_DIR/status.json. Returns non-zero when there was no reply.
+status_get() {
+    local out line
+    out=$("$RAW" "$SOCK" --lines 2 --timeout-ms 3000 --payload \
+'{"jsonrpc":"2.0","id":1,"method":"system.hello","params":{"cmp_versions":["1.0"]}}
+{"jsonrpc":"2.0","id":2,"method":"status.get"}
+' 2>/dev/null) || return 1
+    line=$(sed -n 2p <<<"$out")
+    [ -n "$line" ] || return 1
+    printf '%s\n' "$line" >"$WORK_DIR/status.json"
+}
+
+# jq_status <python expression over r = the status.get result>: prints it.
+jq_status() {
+    python3 -c '
+import json, sys
+r = json.load(open(sys.argv[1]))["result"]
+v = eval(sys.argv[2])
+print(json.dumps(v) if isinstance(v, (dict, list)) else v)
+' "$WORK_DIR/status.json" "$1" 2>&1
+}
+
+# wait_status <timeout_sec> <python condition over r>: polls status.get once a
+# second until the condition holds. Returns 1 on timeout (last status kept).
+wait_status() {
+    local timeout="$1" cond="$2" elapsed=0 v
+    while [ "$elapsed" -lt "$timeout" ]; do
+        if status_get; then
+            v=$(jq_status "bool($cond)")
+            if [ "$v" = "True" ]; then return 0; fi
+        fi
+        sleep 1
+        elapsed=$((elapsed + 1))
+    done
+    return 1
+}
+
+dump_status() {
+    echo "      --- last status.get ---"
+    if [ -s "$WORK_DIR/status.json" ]; then
+        python3 -m json.tool "$WORK_DIR/status.json" 2>&1 | sed 's/^/      /'
+    fi
+    echo "      --- client log (tail) ---"
+    tail -n 25 "${WORK_DIR}/client.log" 2>/dev/null | sed 's/^/      /'
+    echo "      --- server log (tail) ---"
+    tail -n 25 "${WORK_DIR}/server.log" 2>/dev/null | sed "s/^/      /"
+}
+
+# check <name> <timeout> <python condition>: PASS when it holds within timeout.
+check() {
+    local name="$1" timeout="$2" cond="$3"
+    if wait_status "$timeout" "$cond"; then
+        pass "$name"
+    else
+        fail "$name" "condition: $cond"
+        dump_status
+    fi
+}
+
+write_client_config() {
+    local extra_iface="$1" address="$2" path_a="${3:-$VETH_A0}"
+    cat >"${WORK_DIR}/client.conf" <<CONF
+[Server]
+Address = ${address}
+Insecure = true
+
+[Auth]
+Key = ${PSK}
+
+[Interface]
+LogLevel = info
+${extra_iface}
+
+[Multipath]
+Path = ${path_a}
+Path = ${VETH_B0}
+
+[ClientManagement]
+Enabled = true
+Endpoint = ${SOCK}
+CONF
+}
+
+start_client() {
+    ip netns exec "$NS_CLIENT" "$MQVPN" --config "${WORK_DIR}/client.conf" \
+        >"${WORK_DIR}/client.log" 2>&1 &
+    CLIENT_PID=$!
+}
+
+stop_client() {
+    stop_and_check_sanitizer "$CLIENT_PID" "client" || SANITIZER_FAIL=1
+    CLIENT_PID=""
+}
+
+start_server() {
+    ip netns exec "$NS_SERVER" "$MQVPN" \
+        --mode server \
+        --listen "0.0.0.0:4433" \
+        --subnet 10.0.0.0/24 \
+        --cert "${WORK_DIR}/server.crt" \
+        --key "${WORK_DIR}/server.key" \
+        --auth-key "$PSK" \
+        --scheduler "$SERVER_SCHED" \
+        --log-level info >"${WORK_DIR}/server.log" 2>&1 &
+    SERVER_PID=$!
+    sleep 2
+    if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+        echo "=== FAIL: server process died ==="
+        cat "${WORK_DIR}/server.log"
+        exit 1
+    fi
+}
+
+# =================================================================
+#  Topology
+# =================================================================
+
+echo "=== Setting up network namespaces ==="
+ip netns add "$NS_SERVER"
+ip netns add "$NS_CLIENT"
+
+ip link add "$VETH_A0" type veth peer name "$VETH_A1"
+ip link set "$VETH_A0" netns "$NS_CLIENT"
+ip link set "$VETH_A1" netns "$NS_SERVER"
+ip netns exec "$NS_CLIENT" ip addr add 10.100.0.2/24 dev "$VETH_A0"
+ip netns exec "$NS_SERVER" ip addr add 10.100.0.1/24 dev "$VETH_A1"
+ip netns exec "$NS_CLIENT" ip link set "$VETH_A0" up
+ip netns exec "$NS_SERVER" ip link set "$VETH_A1" up
+
+ip link add "$VETH_B0" type veth peer name "$VETH_B1"
+ip link set "$VETH_B0" netns "$NS_CLIENT"
+ip link set "$VETH_B1" netns "$NS_SERVER"
+ip netns exec "$NS_CLIENT" ip addr add 10.200.0.2/24 dev "$VETH_B0"
+ip netns exec "$NS_SERVER" ip addr add 10.200.0.1/24 dev "$VETH_B1"
+ip netns exec "$NS_CLIENT" ip link set "$VETH_B0" up
+ip netns exec "$NS_SERVER" ip link set "$VETH_B1" up
+
+ip netns exec "$NS_CLIENT" ip link set lo up
+ip netns exec "$NS_SERVER" ip link set lo up
+ip netns exec "$NS_SERVER" sysctl -w net.ipv4.ip_forward=1 >/dev/null
+
+# The server address also lives on lo, so it survives veth-ma1 going away; the
+# client reaches it through Path B once Path A is gone.
+ip netns exec "$NS_SERVER" ip addr add "${SERVER_ADDR}/32" dev lo
+ip netns exec "$NS_CLIENT" ip route add 10.100.0.0/24 via 10.200.0.1 dev "$VETH_B0" metric 200
+
+ip netns exec "$NS_CLIENT" ping -c 1 -W 1 "$SERVER_ADDR" >/dev/null || {
+    echo "=== FAIL: underlay not reachable ==="
+    exit 1
+}
+echo "OK: netns topology created"
+
+start_server
+
+# Both paths active, tunnel up, server scheduler known
+READY='r["session"]["state"]=="connected" and len(r["paths"])==2 and all(p["state"]=="active" for p in r["paths"])'
+
+# =================================================================
+#  S1: connected
+# =================================================================
+
+echo ""
+echo "=== S1: connected client ==="
+write_client_config "" "${SERVER_ADDR}:4433"
+start_client
+check "S1  session connected, scheduler applied $SERVER_SCHED, two active paths" 20 \
+    "$READY and r['multipath']['scheduler']['applied']=='$SERVER_SCHED' and all(p['local_address'] for p in r['paths'])"
+if status_get; then
+    echo "--- S1 status.get ---"
+    python3 -m json.tool "$WORK_DIR/status.json"
+fi
+stop_client
+
+# =================================================================
+#  S1b: ManageRoutes = false
+# =================================================================
+
+echo ""
+echo "=== S1b: ManageRoutes = false ==="
+write_client_config "ManageRoutes = false" "${SERVER_ADDR}:4433"
+start_client
+check "S1b connected without route management, resolved/remote address reported" 20 \
+    "$READY and r['server']['resolved_address']=='${SERVER_ADDR}' and all(p['remote_address']=='${SERVER_ADDR}:4433' for p in r['paths'])"
+stop_client
+
+# =================================================================
+#  S2, S3, S4: one client, default routes
+# =================================================================
+
+echo ""
+echo "=== S2-S4: path loss, server loss, server back ==="
+write_client_config "" "${SERVER_ADDR}:4433"
+start_client
+if ! wait_status 20 "$READY"; then
+    fail "S2-S4 setup: client did not reach connected with two active paths"
+    dump_status
+else
+    echo "Stopping server (PID $SERVER_PID)..."
+    kill "$SERVER_PID" 2>/dev/null || true
+    wait "$SERVER_PID" 2>/dev/null || true
+    SERVER_PID=""
+    # The server sends no CONNECTION_CLOSE when it exits, so the client only
+    # learns of it from the QUIC idle timeout (120 s): the wait is that long.
+    check "S3  server gone: reconnecting, last_error 1004 or 1012, next_retry_at set" 150 \
+        "r['session']['state']=='reconnecting' and r['session']['last_error'] is not None and r['session']['last_error']['code'] in (1004,1012) and r['session']['next_retry_at'] is not None"
+    if [ -s "$WORK_DIR/status.json" ]; then
+        # next_retry_at is a time after the status timestamp, not just present
+        if [ "$(jq_status "r['session']['next_retry_at'] > r['timestamp']")" = "True" ]; then
+            pass "S3b next_retry_at is later than the status timestamp"
+        else
+            fail "S3b next_retry_at is later than the status timestamp"
+            dump_status
+        fi
+        echo "--- S3 status.get ---"
+        python3 -m json.tool "$WORK_DIR/status.json"
+    fi
+
+    start_server
+    check "S4  server back: connected, reconnect_count 1, last_error null" 60 \
+        "r['session']['state']=='connected' and r['session']['reconnect_count']==1 and r['session']['last_error'] is None and r['session']['next_retry_at'] is None"
+
+    ip netns exec "$NS_CLIENT" ip link del "$VETH_A0"
+    check "S2  removed path stays listed: closed, interface kept" 10 \
+        "any(p['interface']=='${VETH_A0}' and p['state']=='closed' for p in r['paths'])"
+fi
+stop_client
+
+# =================================================================
+#  S5: nothing to connect to
+# =================================================================
+
+echo ""
+echo "=== S5: server unreachable ==="
+# Path A is gone since S2: use Path B for both slots of the list
+write_client_config "" "10.250.0.1:4433" "${VETH_B0}"
+start_client
+check "S5  status.get answers while connecting (starting or connecting)" 15 \
+    "r['session']['state'] in ('starting','connecting')"
+stop_client
+
+echo ""
+echo "=== ${PASS} passed, ${FAIL} failed ==="

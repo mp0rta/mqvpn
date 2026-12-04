@@ -1002,7 +1002,7 @@ win_platform_run_client(const mqvpn_client_cfg_t *cfg)
     if (client_session_start(&ctx, cfg) == 0) {
         /* Management endpoint (off unless [ClientManagement] Enabled); a
          * failure is logged and the VPN carries on without it. */
-        mgmt_runtime_start(&mgmt, ctx.eb, cfg);
+        mgmt_runtime_start(&mgmt, ctx.eb, cfg, NULL);
         LOG_INF("entering event loop...");
         event_base_dispatch(ctx.eb);
         rc = ctx.fatal_error ? 1 : 0;

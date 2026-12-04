@@ -34,7 +34,7 @@ typedef struct {
     /* Valid UTF-8, "" = unknown; the JSON key is "interface". The member is not
      * named interface: windows.h defines that as a macro for struct. */
     char iface[MGMT_IFACE_UTF8_MAX];
-    char local_address[64]; /* "ip:port", "" = unknown */
+    char local_address[64]; /* "a.b.c.d:port" or "[v6addr]:port", "" = unknown */
 } mgmt_path_snapshot_t;
 
 typedef struct {

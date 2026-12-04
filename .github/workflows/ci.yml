@@ -654,6 +654,14 @@ jobs:
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: sudo -E scripts/ci_e2e/run_setup_abort_exit_test.sh
 
+      # status.get against a real dual-path client (server stop included: the
+      # client notices a silent server only at the 120 s idle timeout).
+      - name: E2E client management status test (netns)
+        env:
+          ASAN_OPTIONS: detect_leaks=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: sudo -E scripts/ci_e2e/run_client_mgmt_status_test.sh
+
   msan:
     runs-on: ubuntu-24.04
     timeout-minutes: 30

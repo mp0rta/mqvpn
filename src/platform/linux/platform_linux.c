@@ -82,6 +82,7 @@ static void
 cb_tunnel_config_ready(const mqvpn_tunnel_info_t *info, void *user_ctx)
 {
     platform_ctx_t *p = (platform_ctx_t *)user_ctx;
+    mgmt_obs_on_tunnel_info(&p->obs, info);
 
     /* Clean up stale TUN event from previous connection (reconnect case) */
     if (p->ev_tun) {
@@ -212,7 +213,8 @@ fail:
 static void
 cb_tunnel_closed(mqvpn_error_t reason, void *user_ctx)
 {
-    (void)user_ctx;
+    platform_ctx_t *p = (platform_ctx_t *)user_ctx;
+    mgmt_obs_on_closed(&p->obs, reason);
     LOG_INF("tunnel closed: %s", mqvpn_error_string(reason));
 }
 
@@ -228,6 +230,7 @@ cb_state_changed(mqvpn_client_state_t old_state, mqvpn_client_state_t new_state,
                  void *user_ctx)
 {
     platform_ctx_t *p = (platform_ctx_t *)user_ctx;
+    mgmt_obs_on_state(&p->obs, old_state, new_state, mgmt_obs_now_ms());
     LOG_INF("state: %s → %s", mqvpn_client_state_string(old_state),
             mqvpn_client_state_string(new_state));
 
@@ -305,7 +308,8 @@ cb_log(mqvpn_log_level_t level, const char *msg, void *user_ctx)
 static void
 cb_reconnect_scheduled(int delay_sec, void *user_ctx)
 {
-    (void)user_ctx;
+    platform_ctx_t *p = (platform_ctx_t *)user_ctx;
+    mgmt_obs_on_reconnect_scheduled(&p->obs, delay_sec, mgmt_obs_now_ms());
     LOG_INF("reconnect scheduled in %d seconds", delay_sec);
 }
 
@@ -485,13 +489,15 @@ on_signal(evutil_socket_t sig, short what, void *arg)
  *  Main entry point: linux_platform_run_client
  * ================================================================ */
 
-/* The tunnel-independent part of ctx: zeroed, with no fd open. eb is kept. */
+/* The tunnel-independent part of ctx: zeroed, with no fd open. eb and obs are kept. */
 static void
 client_ctx_reset(platform_ctx_t *ctx)
 {
     struct event_base *eb = ctx->eb;
+    mgmt_obs_t obs = ctx->obs;
     memset(ctx, 0, sizeof(*ctx));
     ctx->eb = eb;
+    ctx->obs = obs;
     ctx->tun.fd = -1;
     ctx->nl_fd = -1;
 }
@@ -760,6 +766,7 @@ linux_platform_run_client(const mqvpn_client_cfg_t *cfg)
 
     int rc = 1;
     mgmt_runtime_t mgmt = {0};
+    mgmt_provider_t prov;
     platform_ctx_t ctx = {0};
     client_ctx_reset(&ctx);
 
@@ -769,10 +776,14 @@ linux_platform_run_client(const mqvpn_client_cfg_t *cfg)
         return 1;
     }
 
+    /* Management endpoint (off unless [ClientManagement] Enabled), open before
+     * the session so status can be read while it connects; a failure is
+     * logged and the VPN carries on without it. */
+    ctx.obs.started_at_ms = mgmt_obs_now_ms();
+    mgmt_provider_posix_init(&prov, &ctx, cfg);
+    mgmt_runtime_start(&mgmt, ctx.eb, cfg, &prov);
+
     if (client_session_start(&ctx, cfg) == 0) {
-        /* Management endpoint (off unless [ClientManagement] Enabled); a
-         * failure is logged and the VPN carries on without it. */
-        mgmt_runtime_start(&mgmt, ctx.eb, cfg);
         LOG_INF("entering event loop...");
         event_base_dispatch(ctx.eb);
         rc = ctx.fatal_error ? 1 : 0;
@@ -782,8 +793,8 @@ linux_platform_run_client(const mqvpn_client_cfg_t *cfg)
             LOG_ERR("exiting: connection closed");
         else if (rc)
             LOG_ERR("exiting: tunnel setup failed");
-        mgmt_runtime_stop(&mgmt);
     }
+    mgmt_runtime_stop(&mgmt); /* before the client goes: the provider reads it */
     if (ctx.client)
         client_session_stop(&ctx);
     else

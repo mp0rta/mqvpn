@@ -28,11 +28,13 @@ typedef struct {
  * resolves the path, parses the mode, opens the listener and the endpoint.
  * A failure logs "mgmt ipc disabled: <reason>" once, undoes what was created
  * and returns -1; the caller carries on without the endpoint. 0 = listening.
- * Only the client_mgmt_* fields of cfg are read, during the call.
+ * Only the client_mgmt_* fields of cfg are read, during the call. provider
+ * may be NULL; it is kept by pointer and must outlive mgmt_runtime_stop().
  * Zero-initialise rt first.
  */
 int mgmt_runtime_start(mgmt_runtime_t *rt, struct event_base *eb,
-                       const struct mqvpn_client_cfg_s *cfg);
+                       const struct mqvpn_client_cfg_s *cfg,
+                       const mgmt_provider_t *provider);
 
 /* Endpoint first (connections), then the listener (fd, unlink, lock). No-op
  * when not started. */
