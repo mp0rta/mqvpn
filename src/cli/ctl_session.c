@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 mp0rta and mqvpn contributors
+
+#include "ctl_cmd.h"
+
+#include "cmp_endpoint.h"
+#include "cmp_error.h"
+#include "cmp_proto.h"
+
+#include <inttypes.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* Maps a failed call onto the CLI exit codes (remote errors pass through) and returns
+ * the exit code. */
+static int
+fail(const ctl_opts_t *o, ctl_rpc_status_t st, ctl_sock_err_t se, ctl_reply_t *reply,
+     const char *what)
+{
+    char msg[CMP_ENDPOINT_MAX + 96];
+    int code;
+    if (st == CTL_RPC_E_REMOTE) {
+        ctl_emit_error(o, reply->error_code, "remote error", reply->error);
+        return ctl_exit_code_for(st, se, reply->error_code);
+    }
+    switch (st) {
+    case CTL_RPC_E_CONNECT:
+        if (se == CTL_SOCK_E_ACCESS) {
+            code = CMP_E_PERMISSION_DENIED;
+            snprintf(msg, sizeof(msg), "permission denied connecting to %s", what);
+        } else if (se == CTL_SOCK_E_TIMEOUT) {
+            code = CMP_E_TIMEOUT;
+            snprintf(msg, sizeof(msg), "timed out connecting to %s", what);
+        } else {
+            code = CMP_E_UNAVAILABLE;
+            snprintf(msg, sizeof(msg), "cannot connect to %s (client not running?)",
+                     what);
+        }
+        break;
+    case CTL_RPC_E_TIMEOUT:
+        code = CMP_E_TIMEOUT;
+        snprintf(msg, sizeof(msg), "timed out waiting for the client");
+        break;
+    case CTL_RPC_E_PROTOCOL:
+        code = CMP_E_PROTOCOL_INCOMPATIBLE;
+        snprintf(msg, sizeof(msg), "invalid reply from the client");
+        break;
+    default:
+        code = CMP_E_UNAVAILABLE;
+        snprintf(msg, sizeof(msg), "connection to the client failed");
+        break;
+    }
+    ctl_emit_error(o, code, msg, NULL);
+    return ctl_exit_code_for(st, se, 0);
+}
+
+int
+ctl_session_open(const ctl_opts_t *o, ctl_sock_t *s, ctl_reply_t *hello)
+{
+    int ov = o->timeout_ms_override;
+    ctl_sock_err_t se = CTL_SOCK_OK;
+    memset(hello, 0, sizeof(*hello));
+
+    int st = ctl_rpc_connect(s, o->endpoint, ov ? ov : CTL_TIMEOUT_CONNECT_MS, &se);
+    if (st != 0) return fail(o, (ctl_rpc_status_t)st, se, hello, o->endpoint);
+
+    st = ctl_rpc_hello(s, ov ? ov : CTL_TIMEOUT_HELLO_MS, hello, &se);
+    int rc;
+    if (st != CTL_RPC_OK) {
+        rc = fail(o, (ctl_rpc_status_t)st, se, hello, o->endpoint);
+        goto err;
+    }
+
+    yyjson_val *r = hello->result;
+    yyjson_val *caps = yyjson_obj_get(r, "capabilities");
+    yyjson_val *c;
+    size_t i, n;
+    int shape = yyjson_is_str(yyjson_obj_get(r, "endpoint_name")) &&
+                yyjson_is_str(yyjson_obj_get(r, "endpoint_version")) &&
+                yyjson_is_str(yyjson_obj_get(r, "cmp_version")) &&
+                yyjson_equals_str(yyjson_obj_get(r, "cmp_version"), CMP_VERSION) &&
+                yyjson_is_str(yyjson_obj_get(r, "role")) && yyjson_is_arr(caps);
+    if (shape) yyjson_arr_foreach(caps, i, n, c) shape = shape && yyjson_is_str(c);
+    if (shape) return 0;
+    rc = fail(o, CTL_RPC_E_PROTOCOL, 0, hello, o->endpoint);
+err:
+    ctl_reply_free(hello);
+    ctl_sock_close(s);
+    return rc;
+}
+
+int
+ctl_session_call(const ctl_opts_t *o, ctl_sock_t *s, const char *method,
+                 yyjson_mut_doc *pdoc, yyjson_mut_val *params, ctl_reply_t *reply)
+{
+    int ov = o->timeout_ms_override;
+    ctl_sock_err_t se = CTL_SOCK_OK;
+    int st = ctl_rpc_call(s, 2, method, pdoc, params, ov ? ov : CTL_TIMEOUT_DEFAULT_MS,
+                          reply, &se);
+    if (st == CTL_RPC_OK) return 0;
+    int rc = fail(o, (ctl_rpc_status_t)st, se, reply, o->endpoint);
+    ctl_reply_free(reply);
+    return rc;
+}
+
+int
+ctl_oneshot(const ctl_opts_t *o, const char *method, yyjson_mut_doc *pdoc,
+            yyjson_mut_val *params, ctl_reply_t *reply)
+{
+    ctl_sock_t s;
+    ctl_reply_t hello;
+    int rc = ctl_session_open(o, &s, &hello);
+    if (rc != 0) return rc;
+    ctl_reply_free(&hello);
+    rc = ctl_session_call(o, &s, method, pdoc, params, reply);
+    ctl_sock_close(&s);
+    return rc;
+}
+
+int
+ctl_print_result_json(yyjson_val *result)
+{
+    char *out = yyjson_val_write_opts(result, 0, NULL, NULL, NULL);
+    if (!out) return 1;
+    printf("%s\n", out);
+    free(out);
+    return 0;
+}
+
+/* Scalars as text; null and absent as "-". Containers print as "-" too: callers
+ * flatten them first. */
+static void
+print_scalar(yyjson_val *v)
+{
+    if (yyjson_is_str(v)) {
+        fputs(yyjson_get_str(v), stdout);
+    } else if (yyjson_is_bool(v)) {
+        fputs(yyjson_get_bool(v) ? "true" : "false", stdout);
+    } else if (yyjson_is_uint(v)) {
+        printf("%" PRIu64, yyjson_get_uint(v));
+    } else if (yyjson_is_sint(v)) {
+        printf("%" PRId64, yyjson_get_sint(v));
+    } else if (yyjson_is_real(v)) {
+        printf("%.1f", yyjson_get_real(v));
+    } else {
+        fputc('-', stdout);
+    }
+}
+
+void
+ctl_print_kv(yyjson_val *obj, const char *prefix)
+{
+    size_t idx, max;
+    yyjson_val *k, *v;
+    yyjson_obj_foreach(obj, idx, max, k, v)
+    {
+        char name[160];
+        snprintf(name, sizeof(name), "%s%s", prefix, yyjson_get_str(k));
+        if (yyjson_is_obj(v)) {
+            size_t n = strlen(name);
+            if (n + 2 < sizeof(name)) {
+                name[n] = '.';
+                name[n + 1] = '\0';
+            }
+            ctl_print_kv(v, name);
+        } else {
+            printf("%s: ", name);
+            print_scalar(v);
+            fputc('\n', stdout);
+        }
+    }
+}

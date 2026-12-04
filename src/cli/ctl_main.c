@@ -27,14 +27,22 @@ acp_to_utf8(const char *in, char *out, size_t out_len)
 }
 #endif
 
+static const ctl_command_t commands[] = {
+    {"version", ctl_cmd_version, "show the mqvpnctl and client endpoint versions"},
+    {"status", ctl_cmd_status, "show the connection state and paths"},
+    {"paths", ctl_cmd_paths, "list paths; \"paths show HANDLE|IFACE\" shows one"},
+    {"stats", ctl_cmd_stats, "show traffic counters; \"stats reorder|hybrid\" for more"},
+};
+
 static void
 usage(FILE *f)
 {
     fprintf(f, "Usage: mqvpnctl [--endpoint EP] [--timeout SEC] [--json] <command>\n"
                "\n"
-               "Commands:\n"
-               "  version    show the mqvpnctl and client endpoint versions\n"
-               "\n"
+               "Commands:\n");
+    for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++)
+        fprintf(f, "  %-9s %s\n", commands[i].name, commands[i].help);
+    fprintf(f, "\n"
                "Options:\n"
                "  --endpoint EP   management socket (default: $MQVPN_CLIENT_ENDPOINT or "
                "the OS default)\n"
@@ -64,7 +72,9 @@ int
 main(int argc, char **argv)
 {
     ctl_opts_t o = {0};
-    const char *cmd = NULL;
+    const ctl_command_t *cmd = NULL;
+    int npos = 0;
+    char **pos = argv; /* positionals are compacted into argv in place */
 
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
@@ -87,14 +97,16 @@ main(int argc, char **argv)
             } else {
                 o.timeout_ms_override *= 1000;
             }
-        } else if (a[0] == '-' || cmd) {
+        } else if (a[0] == '-') {
             usage(stderr);
             return 2;
         } else {
-            cmd = a;
+            pos[npos++] = argv[i];
         }
     }
-    if (!cmd || strcmp(cmd, "version") != 0) {
+    for (size_t i = 0; npos > 0 && i < sizeof(commands) / sizeof(commands[0]); i++)
+        if (strcmp(pos[0], commands[i].name) == 0) cmd = &commands[i];
+    if (!cmd) {
         usage(stderr);
         return 2;
     }
@@ -122,5 +134,10 @@ main(int argc, char **argv)
         return finish(2);
     }
     o.endpoint = ep;
-    return finish(ctl_cmd_version(&o));
+    int rc = cmd->fn(&o, npos - 1, pos + 1);
+    if (rc < 0) { /* the command rejected its arguments */
+        usage(stderr);
+        return 2;
+    }
+    return finish(rc);
 }
