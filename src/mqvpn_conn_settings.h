@@ -54,6 +54,9 @@ typedef struct {
     /* local reorder on: the PMTUD start size leaves room for its header
      * (MQVPN_REORDER_HDR_LEN), so IPv6 still gets 1280 */
     bool reorder;
+    /* local dedup on (client: redundant copies carry a sequence number): the
+     * PMTUD start size leaves room for its header (MQVPN_DEDUP_HDR_LEN) */
+    bool dedup;
     uint64_t recv_rate_bytes_per_sec; /* 0 = no cap. Client-only: the
         builder hard-zeroes it for servers (a server-side conn-level cap
         would throttle client uplink). */

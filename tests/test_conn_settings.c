@@ -7,6 +7,7 @@
  * documented values.
  */
 
+#include "dgram_ctx.h"
 #include "libmqvpn.h"
 #include "mqvpn_conn_settings.h"
 #include "mqvpn_internal.h"
@@ -346,6 +347,22 @@ test_pmtud_sizes(void)
         }
     }
     in.reorder = false;
+
+    /* dedup's header is 4 bytes, reorder's 7: the larger one on is left room */
+    in.path_mtu = 0;
+    in.dedup = true;
+    for (int server = 0; server <= 1; server++) {
+        in.is_server = server;
+        mqvpn_build_conn_settings(&in, &cs);
+        ASSERT_EQ(cs.max_pkt_out_size,
+                  (size_t)MQVPN_PMTUD_BASE_PKT_OUT_SIZE + MQVPN_DEDUP_HDR_LEN);
+        in.reorder = true;
+        mqvpn_build_conn_settings(&in, &cs);
+        ASSERT_EQ(cs.max_pkt_out_size,
+                  (size_t)MQVPN_PMTUD_BASE_PKT_OUT_SIZE + MQVPN_REORDER_HDR_LEN);
+        in.reorder = false;
+    }
+    in.dedup = false;
 
     in.pmtud = false;
     in.is_server = false;

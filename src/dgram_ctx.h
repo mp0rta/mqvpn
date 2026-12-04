@@ -5,6 +5,7 @@
 #define MQVPN_DGRAM_CTX_H
 
 #include <stddef.h>
+#include <stdint.h>
 #include <string.h>
 
 #include "reorder.h"
@@ -65,6 +66,30 @@ mqvpn_dgram_ext_overhead(int reorder_on, int dedup_on)
     size_t r = reorder_on ? MQVPN_REORDER_HDR_LEN : 0;
     size_t d = dedup_on ? MQVPN_DEDUP_HDR_LEN : 0;
     return r > d ? r : d;
+}
+
+/* A frame is [prefix (off - 1 bytes)][ctx byte][ext header (ext_len)][packet].
+ * Strip: move the prefix and ctx byte forward over the ext header and set the
+ * ctx byte to MQVPN_CTX_IP; *out / *out_len is the plain frame. The packet is
+ * not touched. (Here, not in dgram_frame.h, so reorder_gate.h stays free of
+ * xquic headers.) */
+static inline void
+mqvpn_dgram_strip_ext(uint8_t *frame, size_t len, size_t off, size_t ext_len,
+                      uint8_t **out, size_t *out_len)
+{
+    memmove(frame + ext_len, frame, off);
+    *out = frame + ext_len;
+    *out_len = len - ext_len;
+    (*out)[off - 1] = MQVPN_CTX_IP;
+}
+
+/* Undo a strip: move the prefix back and restore the ctx byte. The ext header
+ * bytes are not restored; the next send writes them. */
+static inline void
+mqvpn_dgram_unstrip_ext(uint8_t *frame, size_t off, size_t ext_len, uint8_t ctx)
+{
+    memmove(frame, frame + ext_len, off);
+    frame[off - 1] = ctx;
 }
 
 #endif /* MQVPN_DGRAM_CTX_H */

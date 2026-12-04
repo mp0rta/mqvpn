@@ -303,6 +303,17 @@ typedef int (*mqvpn_test_send_fn)(void *ud, uint64_t xqc_path_id, const uint8_t 
 MQVPN_INTERNAL int mqvpn_client_test_redundant_fixture(mqvpn_client_t *c, int n_paths,
                                                        size_t dgram_mss,
                                                        int reorder_peer);
+/* Dedup on the test connection: set whether the peer echoed mqvpn-dedup and
+ * decide as the tunnel would at the current datagram MSS (needs the fixture);
+ * an address of that family assigned (4 or 6); the decision (0/1, -1 without a
+ * connection); the next sequence number. */
+MQVPN_INTERNAL int mqvpn_client_test_set_dedup(mqvpn_client_t *c, int peer);
+MQVPN_INTERNAL int mqvpn_client_test_set_addr(mqvpn_client_t *c, int family);
+/* Runs the datagram queue's drain with the send stub (see _redundant_send). */
+MQVPN_INTERNAL int mqvpn_client_test_drain(mqvpn_client_t *c, mqvpn_test_send_fn send,
+                                           void *ud);
+MQVPN_INTERNAL int mqvpn_client_test_dedup_active(const mqvpn_client_t *c);
+MQVPN_INTERNAL uint32_t mqvpn_client_test_dedup_next_seq(const mqvpn_client_t *c);
 /* Drives the datagram MSS update callback on a test connection (masque
  * stream 4, TUN active) and returns the client's TUN MTU after it, or -1. */
 MQVPN_INTERNAL int mqvpn_client_test_mss_updated(mqvpn_client_t *c, size_t dgram_mss,
