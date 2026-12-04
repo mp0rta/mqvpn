@@ -22,7 +22,7 @@ static int g_failed = 0;
         }                                                                   \
     } while (0)
 
-static mgmt_core_t g_ep = {"9.9.9-test", NULL};
+static mgmt_core_t g_core = {"9.9.9-test", NULL};
 
 static int g_last_rc;
 static int g_last_err_code;
@@ -37,10 +37,10 @@ run_ex(const mgmt_method_t *tbl, size_t n, const char *line, mgmt_conn_state_t *
     memset(&g_line, 0, sizeof(g_line));
     g_last_err_code = 0;
     if (tbl)
-        g_last_rc = mgmt_dispatch_line_ex(tbl, n, &g_ep, conn, line, strlen(line),
+        g_last_rc = mgmt_dispatch_line_ex(tbl, n, &g_core, conn, line, strlen(line),
                                           &g_line, &g_last_err_code);
     else
-        g_last_rc = mgmt_dispatch_line(&g_ep, conn, line, strlen(line), &g_line,
+        g_last_rc = mgmt_dispatch_line(&g_core, conn, line, strlen(line), &g_line,
                                        &g_last_err_code);
     if (g_last_rc != 0 || !g_line.buf) return NULL;
     return yyjson_read(g_line.buf, g_line.len, YYJSON_READ_NOFLAG);
@@ -203,7 +203,7 @@ dispatch_hello_ok(void)
     CHECK(strcmp(yyjson_get_str(yyjson_obj_get(r, "endpoint_name")), "mqvpn-client") ==
           0);
     CHECK(strcmp(yyjson_get_str(yyjson_obj_get(r, "endpoint_version")),
-                 g_ep.endpoint_version) == 0);
+                 g_core.endpoint_version) == 0);
     yyjson_val *caps = yyjson_obj_get(r, "capabilities");
     CHECK(yyjson_is_arr(caps) &&
           yyjson_arr_size(caps) == 0 /* system.* rows add no capability */);
@@ -359,7 +359,7 @@ dispatch_handshake_required(void)
     yyjson_val *r = get(d, "result");
     CHECK(strcmp(yyjson_get_str(yyjson_obj_get(r, "cmp_version")), "1.0") == 0);
     CHECK(strcmp(yyjson_get_str(yyjson_obj_get(r, "endpoint_version")),
-                 g_ep.endpoint_version) == 0);
+                 g_core.endpoint_version) == 0);
     yyjson_doc_free(d);
 }
 
@@ -599,11 +599,11 @@ static int64_t g_pi_out;
 static int
 h_param(mgmt_call_t *c, yyjson_mut_val **result)
 {
-    int64_t req_flag = 0;
+    int req_flag;
     yyjson_val *f = yyjson_obj_get(c->params, "required");
     req_flag = f ? yyjson_get_bool(f) : 1;
     g_pi_out = -1;
-    g_pi_rc = mgmt_param_i64(c, "handle", (int)req_flag, &g_pi_out);
+    g_pi_rc = mgmt_param_i64(c, "handle", req_flag, &g_pi_out);
     if (g_pi_rc) return g_pi_rc;
     *result = yyjson_mut_obj(c->doc);
     return 0;
@@ -673,7 +673,7 @@ dispatch_never_crashes_fuzzish(void)
         mgmt_conn_state_t conn = {MGMT_ROLE_ADMIN, (i & 1)};
         mgmt_line_t out = {0};
         int ec = 0;
-        int rc = mgmt_dispatch_line(&g_ep, &conn, buf, len, &out, &ec);
+        int rc = mgmt_dispatch_line(&g_core, &conn, buf, len, &out, &ec);
         CHECK(rc == 0 || rc == 1);
         if (rc == 0) {
             CHECK(out.len > 0 && out.buf[out.len - 1] == '\n');
