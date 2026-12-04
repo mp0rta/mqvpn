@@ -140,7 +140,10 @@ mgmt_events_list(mgmt_call_t *c, yyjson_mut_val **result)
     if (!o || !arr) return CMP_E_INTERNAL_ERROR;
     uint64_t oldest = ev->latest > MGMT_EVENTS_RING ? ev->latest - MGMT_EVENTS_RING + 1
                                                     : (ev->latest ? 1 : 0);
-    uint64_t first = since >= oldest ? since + 1 : oldest;
+    /* since >= latest: nothing newer (and since + 1 could wrap) */
+    uint64_t first = since >= ev->latest ? ev->latest + 1
+                     : since >= oldest   ? since + 1
+                                         : oldest;
     int64_t out = 0;
     for (uint64_t s = first; ev->latest && s <= ev->latest && out < limit; s++) {
         const ev_entry_t *e = &ev->ring[(s - 1) % MGMT_EVENTS_RING];

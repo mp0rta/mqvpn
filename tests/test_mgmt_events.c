@@ -129,8 +129,9 @@ test_list_since_and_limit(void)
     } cases[] = {{"{}", 100, 1},
                  {"{\"since\":100}", 100, 101},
                  {"{\"since\":200,\"limit\":10}", 10, 201},
-                 {"{\"since\":250}", 0, 0}};
-    for (size_t i = 0; i < 4; i++) {
+                 {"{\"since\":250}", 0, 0},
+                 {"{\"since\":18446744073709551615}", 0, 0}};
+    for (size_t i = 0; i < 5; i++) {
         yyjson_doc *d = list(&core, cases[i].p);
         CHECK(d != NULL);
         if (!d) continue;
