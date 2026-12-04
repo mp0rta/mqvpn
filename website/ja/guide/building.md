@@ -99,7 +99,7 @@ Windows ではクライアントのみサポートされています。サーバ
 
 TUN デバイスは [Wintun](https://www.wintun.net/) によって提供されます。`wintun.dll` は Windows 実行時の**必須依存**です。
 
-mqvpn 実行前に、`wintun.dll` を必ず配置してください：
+mqvpn 実行前に、`wintun.dll` を必ず配置してください。
 
 1. Wintun 公式サイトから配布パッケージをダウンロードする
 2. 展開し、x64 用の `wintun.dll` を mqvpn 実行ファイルのあるディレクトリ（例: `build\Release\`）に配置する  
@@ -110,7 +110,7 @@ mqvpn 実行前に、`wintun.dll` を必ず配置してください：
 
 ### ビルド手順
 
-すべてのコマンドは Developer Command Prompt for VS 2022 から実行してください：
+すべてのコマンドは Developer Command Prompt for VS 2022 から実行してください。
 
 ```batch
 call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
@@ -230,7 +230,7 @@ iOS 対応はクライアントのみで開発中です。アプリと PacketTun
 ./ios/build-ios.sh mqvpn      # mqvpn コアのみ再ビルド
 ```
 
-このスクリプトは全ライブラリを `iphoneos`/arm64（デプロイメントターゲット 15.0）向けにビルドし、ハイブリッド TCP レーンを縮小版の[iOS lwIP プロファイル](./hybrid-mode#ios-ビルド)（`MQVPN_LWIP_IOS_PROFILE=ON`）付きで有効化、プロファイルが全翻訳単位に伝播したことを検証（`tests/check_profile_propagation.py`）した上で、アーカイブを `ios/build/` にステージングします（`libmqvpn.a`、`liblwip_core.a`、`libxquic-static.a`、`libssl.a`、`libcrypto.a`）。
+このスクリプトは全ライブラリを `iphoneos`/arm64（デプロイメントターゲット 15.0）向けにビルドし、ハイブリッド TCP レーンを縮小版の[iOS lwIP プロファイル](./hybrid-mode#ios-ビルド)（`MQVPN_LWIP_IOS_PROFILE=ON`）付きで有効化し、プロファイルが全翻訳単位に伝播したことを検証（`tests/check_profile_propagation.py`）した上で、アーカイブを `ios/build/` にステージングします（`libmqvpn.a`、`liblwip_core.a`、`libxquic-static.a`、`libssl.a`、`libcrypto.a`）。
 
 ### アプリと PacketTunnel 拡張のビルド
 
