@@ -64,8 +64,9 @@ struct platform_ctx {
     mqvpn_client_t *client;
 
     /* Management endpoint: what the session reports that the client cannot
-     * be asked for. obs survives client_ctx_reset(); cfg is the caller's
-     * config, borrowed for the run and read by the provider. */
+     * be asked for. obs and cfg survive client_ctx_reset(); cfg is the
+     * caller's config, borrowed for the run (set by mgmt_provider_posix_init)
+     * and read by the provider. */
     mgmt_obs_t obs;
     const struct mqvpn_client_cfg_s *cfg;
 
@@ -234,7 +235,8 @@ void platform_path_close_socket(platform_path_t *s);
 void platform_paths_close_all(platform_ctx_t *p);
 
 /* mgmt_provider_posix.c — fills *out so the management protocol core reads this
- * client; p and cfg must outlive the management endpoint. */
+ * client. Also stores cfg in p->cfg; p and cfg must outlive the management
+ * endpoint. */
 void mgmt_provider_posix_init(struct mgmt_provider *out, platform_ctx_t *p,
                               const struct mqvpn_client_cfg_s *cfg);
 

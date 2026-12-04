@@ -56,13 +56,15 @@ SERVER_SCHED="minrtt" # not the client's default (wlb), so "applied" is distingu
 SERVER_PID=""
 CLIENT_PID=""
 SANITIZER_FAIL=0
+CLIENT_N=0
+CLIENT_LOG=""
 PASS=0
 FAIL=0
 
 cleanup() {
     echo ""
     echo "Cleaning up..."
-    stop_and_check_sanitizer "$CLIENT_PID" "client" || SANITIZER_FAIL=1
+    stop_and_check_sanitizer "$CLIENT_PID" "client" "$CLIENT_LOG" || SANITIZER_FAIL=1
     stop_and_check_sanitizer "$SERVER_PID" "server" || SANITIZER_FAIL=1
     sleep 1
     ip netns del "$NS_SERVER" 2>/dev/null || true
@@ -146,7 +148,7 @@ dump_status() {
         python3 -m json.tool "$WORK_DIR/status.json" 2>&1 | sed 's/^/      /'
     fi
     echo "      --- client log (tail) ---"
-    tail -n 25 "${WORK_DIR}/client.log" 2>/dev/null | sed 's/^/      /'
+    tail -n 25 "$CLIENT_LOG" 2>/dev/null | sed 's/^/      /'
     echo "      --- server log (tail) ---"
     tail -n 25 "${WORK_DIR}/server.log" 2>/dev/null | sed "s/^/      /"
 }
@@ -163,7 +165,7 @@ check() {
 }
 
 write_client_config() {
-    local extra_iface="$1" address="$2" path_a="${3:-$VETH_A0}"
+    local extra_iface="$1" address="$2" path_a="${3-$VETH_A0}"
     cat >"${WORK_DIR}/client.conf" <<CONF
 [Server]
 Address = ${address}
@@ -177,7 +179,7 @@ LogLevel = info
 ${extra_iface}
 
 [Multipath]
-Path = ${path_a}
+${path_a:+Path = ${path_a}}
 Path = ${VETH_B0}
 
 [ClientManagement]
@@ -187,13 +189,15 @@ CONF
 }
 
 start_client() {
+    CLIENT_N=$((CLIENT_N + 1))
+    CLIENT_LOG="${WORK_DIR}/client${CLIENT_N}.log"
     ip netns exec "$NS_CLIENT" "$MQVPN" --config "${WORK_DIR}/client.conf" \
-        >"${WORK_DIR}/client.log" 2>&1 &
+        >"$CLIENT_LOG" 2>&1 &
     CLIENT_PID=$!
 }
 
 stop_client() {
-    stop_and_check_sanitizer "$CLIENT_PID" "client" || SANITIZER_FAIL=1
+    stop_and_check_sanitizer "$CLIENT_PID" "client" "$CLIENT_LOG" || SANITIZER_FAIL=1
     CLIENT_PID=""
 }
 
@@ -336,8 +340,8 @@ stop_client
 
 echo ""
 echo "=== S5: server unreachable ==="
-# Path A is gone since S2: use Path B for both slots of the list
-write_client_config "" "10.250.0.1:4433" "${VETH_B0}"
+# Path A is gone since S2: Path B only
+write_client_config "" "10.250.0.1:4433" ""
 start_client
 check "S5  status.get answers while connecting (starting or connecting)" 15 \
     "r['session']['state'] in ('starting','connecting')"

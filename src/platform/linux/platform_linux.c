@@ -489,15 +489,18 @@ on_signal(evutil_socket_t sig, short what, void *arg)
  *  Main entry point: linux_platform_run_client
  * ================================================================ */
 
-/* The tunnel-independent part of ctx: zeroed, with no fd open. eb and obs are kept. */
+/* The tunnel-independent part of ctx: zeroed, with no fd open. eb, obs and cfg are kept.
+ */
 static void
 client_ctx_reset(platform_ctx_t *ctx)
 {
     struct event_base *eb = ctx->eb;
     mgmt_obs_t obs = ctx->obs;
+    const struct mqvpn_client_cfg_s *cfg = ctx->cfg;
     memset(ctx, 0, sizeof(*ctx));
     ctx->eb = eb;
     ctx->obs = obs;
+    ctx->cfg = cfg;
     ctx->tun.fd = -1;
     ctx->nl_fd = -1;
 }
