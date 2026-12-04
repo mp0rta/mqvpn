@@ -42,6 +42,13 @@ parse_handle(const char *s, long long *out)
 static int
 show(const ctl_opts_t *o, const char *arg)
 {
+#ifdef _WIN32
+    /* argv is in the ANSI code page, the endpoint's names are UTF-8; a name that does
+     * not convert cannot match and is reported as not found */
+    char arg_utf8[CTL_ACP_UTF8_MAX];
+    if (ctl_acp_to_utf8(arg, arg_utf8, sizeof(arg_utf8)) != 0) arg_utf8[0] = '\0';
+    arg = arg_utf8;
+#endif
     long long h;
     ctl_reply_t r;
     int rc;
@@ -78,7 +85,11 @@ show(const ctl_opts_t *o, const char *arg)
     }
     if (!pick) {
         char msg[160];
-        snprintf(msg, sizeof(msg), "path \"%.100s\" not found", arg);
+        /* cut on a character boundary: a split character cannot be serialised */
+        int cut = (int)strnlen(arg, 100);
+        while (cut > 0 && ((unsigned char)arg[cut] & 0xC0) == 0x80)
+            cut--;
+        snprintf(msg, sizeof(msg), "path \"%.*s\" not found", cut, arg);
         /* synthesized the way the endpoint's PATH_NOT_FOUND reply looks */
         ctl_emit_error(o, CMP_E_PATH_NOT_FOUND, msg, NULL);
         rc = ctl_exit_code_for(CTL_RPC_E_REMOTE, 0, CMP_E_PATH_NOT_FOUND);

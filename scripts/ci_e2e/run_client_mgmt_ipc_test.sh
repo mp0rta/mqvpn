@@ -770,6 +770,17 @@ if start_host h24 "$FS" --fake-provider; then
     rc=$?
     if [ "$rc" -eq 6 ]; then pass "T27c paths show nosuch: exit 6"; else fail "T27c paths show nosuch" "exit=$rc" "output: $out"; fi
 
+    # 40 x 3-byte characters: the 100-byte cut in the error message falls inside one
+    LONGJA=
+    for _ in $(seq 40); do LONGJA+=$'\xe3\x81\x82'; done
+    out=$("$CTL" --endpoint "$FS" --json paths show "$LONGJA" 2>"$TMPD/err")
+    rc=$?
+    if [ "$rc" -eq 6 ]; then
+        json_check "T27d paths show <long non-ASCII> --json: exit 6, error.code 1009" "$out" 'd["error"]["code"] == 1009'
+    else
+        fail "T27d paths show <long non-ASCII> --json" "exit=$rc" "stdout: $out" "stderr: $(cat "$TMPD/err")"
+    fi
+
     for spec in "stats:rx_bytes" "stats hybrid:tcp_flows_total" "stats reorder:gap_timeout"; do
         args=${spec%%:*}
         key=${spec#*:}

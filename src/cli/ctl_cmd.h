@@ -6,6 +6,8 @@
 
 #include "ctl_rpc.h"
 
+#include "cmp_endpoint.h"
+
 typedef struct {
     const char *endpoint;
     int timeout_ms_override; /* 0 = per-stage defaults */
@@ -24,6 +26,14 @@ int ctl_cmd_version(const ctl_opts_t *o, int argc, char **argv);
 int ctl_cmd_status(const ctl_opts_t *o, int argc, char **argv);
 int ctl_cmd_paths(const ctl_opts_t *o, int argc, char **argv);
 int ctl_cmd_stats(const ctl_opts_t *o, int argc, char **argv);
+
+#ifdef _WIN32
+/* argv and getenv are in the ANSI code page; the endpoint code takes UTF-8.
+ * 0 = ok, -1 = invalid input or out does not fit (out_len >= CTL_ACP_UTF8_MAX is
+ * enough for any input that fits the conversion's wide buffer). */
+#  define CTL_ACP_UTF8_MAX (CMP_ENDPOINT_MAX * 3)
+int ctl_acp_to_utf8(const char *in, char *out, size_t out_len);
+#endif
 
 /* connect + hello + a check of the hello result's shape. 0 = ok (*s connected, *hello
  * released by the caller with ctl_reply_free). Non-zero = the exit code, the error is

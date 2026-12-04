@@ -14,9 +14,8 @@
 #ifdef _WIN32
 #  include <windows.h>
 
-/* argv and getenv are in the ANSI code page; the endpoint code takes UTF-8. */
-static int
-acp_to_utf8(const char *in, char *out, size_t out_len)
+int
+ctl_acp_to_utf8(const char *in, char *out, size_t out_len)
 {
     wchar_t w[CMP_ENDPOINT_MAX * 2];
     int n = MultiByteToWideChar(CP_ACP, MB_ERR_INVALID_CHARS, in, -1, w,
@@ -68,8 +67,8 @@ parse_timeout(const char *s)
     return (*s && !*end && v >= 1 && v <= 3600) ? (int)v : -1;
 }
 
-int
-main(int argc, char **argv)
+static int
+run(int argc, char **argv)
 {
     ctl_opts_t o = {0};
     const ctl_command_t *cmd = NULL;
@@ -114,9 +113,9 @@ main(int argc, char **argv)
     char ep[CMP_ENDPOINT_MAX];
     if (!o.endpoint) o.endpoint = getenv("MQVPN_CLIENT_ENDPOINT");
 #ifdef _WIN32
-    char ep_utf8[CMP_ENDPOINT_MAX * 3];
+    char ep_utf8[CTL_ACP_UTF8_MAX];
     if (o.endpoint && o.endpoint[0]) {
-        if (acp_to_utf8(o.endpoint, ep_utf8, sizeof(ep_utf8)) != 0) {
+        if (ctl_acp_to_utf8(o.endpoint, ep_utf8, sizeof(ep_utf8)) != 0) {
             ctl_emit_error(&o, CMP_E_INVALID_PARAMS,
                            "endpoint path is not valid in the console code page", NULL);
             return finish(2);
@@ -140,4 +139,19 @@ main(int argc, char **argv)
         return 2;
     }
     return finish(rc);
+}
+
+int
+main(int argc, char **argv)
+{
+#ifdef _WIN32
+    /* text output is UTF-8; --json bytes are unaffected */
+    UINT old_cp = GetConsoleOutputCP();
+    if (old_cp != 0 && old_cp != CP_UTF8) SetConsoleOutputCP(CP_UTF8);
+    int rc = run(argc, argv);
+    if (old_cp != 0) SetConsoleOutputCP(old_cp);
+    return rc;
+#else
+    return run(argc, argv);
+#endif
 }
