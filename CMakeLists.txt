@@ -489,6 +489,7 @@ add_library(mqvpn_mgmt STATIC
     src/mgmt/mgmt_system.c
     src/mgmt/mgmt_methods.c
     src/mgmt/mgmt_param.c
+    src/mgmt/mgmt_paths.c
     src/mgmt/mgmt_status.c
     src/mgmt/mgmt_error_map.c
 )
@@ -684,6 +685,8 @@ if(BUILD_TESTING)
     target_link_libraries(test_mgmt_dispatch mqvpn_mgmt)
     add_executable(test_mgmt_status tests/test_mgmt_status.c third_party/yyjson/yyjson.c)
     target_link_libraries(test_mgmt_status mqvpn_mgmt)
+    add_executable(test_mgmt_paths tests/test_mgmt_paths.c third_party/yyjson/yyjson.c)
+    target_link_libraries(test_mgmt_paths mqvpn_mgmt)
     add_executable(test_mgmt_conn tests/test_mgmt_conn.c src/platform/common/mgmt_conn.c
         src/log.c third_party/yyjson/yyjson.c)
     add_executable(mgmt_endpoint_host tests/mgmt_endpoint_host.c
@@ -700,7 +703,7 @@ if(BUILD_TESTING)
         endif()
     endforeach()
     target_link_libraries(mgmt_endpoint_host advapi32)
-    foreach(t test_cmp_error test_cmp_endpoint test_mgmt_dispatch test_mgmt_status test_mgmt_conn
+    foreach(t test_cmp_error test_cmp_endpoint test_mgmt_dispatch test_mgmt_status test_mgmt_paths test_mgmt_conn
               mgmt_endpoint_host mgmt_raw_client)
         target_include_directories(${t} PRIVATE
             ${CMAKE_SOURCE_DIR}/include ${CMAKE_SOURCE_DIR}/src
@@ -712,13 +715,13 @@ if(BUILD_TESTING)
         endif()
         set_target_properties(${t} PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/tests)
     endforeach()
-    foreach(t test_cmp_error test_cmp_endpoint test_mgmt_dispatch test_mgmt_status test_mgmt_conn)
+    foreach(t test_cmp_error test_cmp_endpoint test_mgmt_dispatch test_mgmt_status test_mgmt_paths test_mgmt_conn)
         add_test(NAME ${t} COMMAND ${t})
     endforeach()
     if(MSVC)
         # same gate as the product build; target-scoped options are not inherited
         foreach(t test_cert_identity test_cert_verify_win test_bind_winsock test_path_readd test_path_line test_clock_source
-                  test_cmp_error test_cmp_endpoint test_mgmt_dispatch test_mgmt_status test_mgmt_conn mgmt_endpoint_host mgmt_raw_client)
+                  test_cmp_error test_cmp_endpoint test_mgmt_dispatch test_mgmt_status test_mgmt_paths test_mgmt_conn mgmt_endpoint_host mgmt_raw_client)
             target_compile_options(${t} PRIVATE /WX /utf-8)
             target_compile_definitions(${t} PRIVATE _CRT_SECURE_NO_WARNINGS)
         endforeach()
@@ -1766,6 +1769,8 @@ if(NOT WIN32 AND BUILD_TESTING)
     target_link_libraries(test_mgmt_dispatch mqvpn_mgmt)
     add_executable(test_mgmt_status tests/test_mgmt_status.c third_party/yyjson/yyjson.c)
     target_link_libraries(test_mgmt_status mqvpn_mgmt)
+    add_executable(test_mgmt_paths tests/test_mgmt_paths.c third_party/yyjson/yyjson.c)
+    target_link_libraries(test_mgmt_paths mqvpn_mgmt)
     add_executable(test_mgmt_conn tests/test_mgmt_conn.c src/platform/common/mgmt_conn.c
         src/log.c third_party/yyjson/yyjson.c)
     target_link_libraries(test_mgmt_conn mqvpn_mgmt ${EVENT_LIB})
@@ -1775,7 +1780,7 @@ if(NOT WIN32 AND BUILD_TESTING)
         src/log.c third_party/yyjson/yyjson.c)
     target_link_libraries(mgmt_endpoint_host mqvpn_mgmt ${EVENT_LIB})
     add_executable(mgmt_raw_client tests/mgmt_raw_client.c src/cli/ctl_sock_posix.c)
-    foreach(t test_cmp_error test_cmp_endpoint test_ctl_rpc test_mgmt_dispatch test_mgmt_status test_mgmt_conn
+    foreach(t test_cmp_error test_cmp_endpoint test_ctl_rpc test_mgmt_dispatch test_mgmt_status test_mgmt_paths test_mgmt_conn
               test_mgmt_listen mgmt_endpoint_host mgmt_raw_client)
         target_include_directories(${t} PRIVATE
             ${EVENT_INCLUDE_DIR}
@@ -1785,7 +1790,7 @@ if(NOT WIN32 AND BUILD_TESTING)
             ${CMAKE_SOURCE_DIR}/src/cli ${CMAKE_SOURCE_DIR}/src/common/ipc)
         set_target_properties(${t} PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/tests)
     endforeach()
-    foreach(t test_cmp_error test_cmp_endpoint test_ctl_rpc test_mgmt_dispatch test_mgmt_status test_mgmt_conn
+    foreach(t test_cmp_error test_cmp_endpoint test_ctl_rpc test_mgmt_dispatch test_mgmt_status test_mgmt_paths test_mgmt_conn
               test_mgmt_listen)
         add_test(NAME ${t} COMMAND ${t})
     endforeach()

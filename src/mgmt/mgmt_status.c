@@ -197,19 +197,15 @@ mgmt_status_get(mgmt_call_t *c, yyjson_mut_val **result)
         OK_OR_OOM(yyjson_mut_obj_add_null(d, r, "traffic"));
     }
 
-    mqvpn_path_info_t pi[MQVPN_MAX_PATHS];
-    memset(pi, 0, sizeof(pi));
-    for (int i = 0; i < MQVPN_MAX_PATHS; i++)
-        pi[i].struct_size = sizeof(pi[i]);
-    int n = 0, active = 0, standby = 0;
-    if (p->paths && p->paths(p->ctx, pi, MQVPN_MAX_PATHS, &n) == MGMT_PROV_OK && n >= 0 &&
-        n <= MQVPN_MAX_PATHS) {
-        for (int i = 0; i < n; i++) {
-            active += pi[i].status == MQVPN_PATH_ACTIVE;
-            standby += pi[i].status == MQVPN_PATH_STANDBY;
-        }
-    } else {
-        n = 0;
+    /* one read feeds both the counts and the array; no client reads as no paths */
+    yyjson_mut_val *paths = NULL;
+    mgmt_path_counts_t cnt = {0, 0, 0};
+    int rc = mgmt_paths_build_counted(c, &sn, &paths, &cnt);
+    if (rc == CMP_E_UNAVAILABLE) {
+        paths = yyjson_mut_arr(d);
+        OK_OR_OOM(paths);
+    } else if (rc) {
+        return rc;
     }
     o = sub_obj(d, r, "multipath");
     OK_OR_OOM(o);
@@ -218,12 +214,11 @@ mgmt_status_get(mgmt_call_t *c, yyjson_mut_val **result)
               add_str_or_null(d, sch, "applied", sn.scheduler_applied));
     OK_OR_OOM(
         yyjson_mut_obj_add_strcpy(d, o, "congestion_control", sn.congestion_control) &&
-        yyjson_mut_obj_add_sint(d, o, "configured_path_count", n) &&
-        yyjson_mut_obj_add_sint(d, o, "active_path_count", active) &&
-        yyjson_mut_obj_add_sint(d, o, "standby_path_count", standby));
+        yyjson_mut_obj_add_sint(d, o, "configured_path_count", cnt.configured) &&
+        yyjson_mut_obj_add_sint(d, o, "active_path_count", cnt.active) &&
+        yyjson_mut_obj_add_sint(d, o, "standby_path_count", cnt.standby));
 
-    yyjson_mut_val *paths = yyjson_mut_arr(d);
-    OK_OR_OOM(paths && yyjson_mut_obj_add_val(d, r, "paths", paths));
+    OK_OR_OOM(yyjson_mut_obj_add_val(d, r, "paths", paths));
     *result = r;
     return 0;
 }

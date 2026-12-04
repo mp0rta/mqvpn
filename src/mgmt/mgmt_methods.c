@@ -32,6 +32,16 @@ static const mgmt_method_t k_table[] = {
      .requires_handshake = 1,
      .min_role = MGMT_ROLE_ADMIN,
      .fn = mgmt_status_get},
+    {.name = "path.list",
+     .capability = "paths",
+     .requires_handshake = 1,
+     .min_role = MGMT_ROLE_ADMIN,
+     .fn = mgmt_path_list},
+    {.name = "path.get",
+     .capability = "paths",
+     .requires_handshake = 1,
+     .min_role = MGMT_ROLE_ADMIN,
+     .fn = mgmt_path_get},
 };
 
 const mgmt_method_t *

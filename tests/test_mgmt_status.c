@@ -122,7 +122,7 @@ test_status_connected(void)
     CHECK(yyjson_get_sint(yyjson_obj_get(mp, "configured_path_count")) == 3);
     CHECK(yyjson_get_sint(yyjson_obj_get(mp, "active_path_count")) == 2);
     CHECK(yyjson_get_sint(yyjson_obj_get(mp, "standby_path_count")) == 1);
-    CHECK(yyjson_arr_size(path(r, "paths", NULL)) == 0);
+    CHECK(yyjson_arr_size(path(r, "paths", NULL)) == 3);
     puts(g_line.buf);
     yyjson_doc_free(d);
 }
@@ -327,7 +327,7 @@ test_status_capability_advertised(void)
     CHECK(d != NULL);
     if (d) {
         yyjson_val *caps = path(result_of(d), "capabilities", NULL);
-        CHECK(yyjson_arr_size(caps) == 1 &&
+        CHECK(yyjson_arr_size(caps) == 2 &&
               strcmp(yyjson_get_str(yyjson_arr_get_first(caps)), "status") == 0);
         yyjson_doc_free(d);
     }

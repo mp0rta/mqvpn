@@ -64,6 +64,18 @@ int mgmt_sys_ping(mgmt_call_t *c, yyjson_mut_val **result);
 int mgmt_status_get(mgmt_call_t *c, yyjson_mut_val **result);
 /* Add the six traffic counters to object o. false = out of memory. */
 bool mgmt_add_traffic(yyjson_mut_doc *d, yyjson_mut_val *o, const mqvpn_stats_t *st);
+
+typedef struct {
+    int configured, active, standby;
+} mgmt_path_counts_t;
+/* The paths, path_stats and snapshot.paths ops joined by handle into a JSON array.
+ * 0 = ok, else CMP_E_* (CMP_E_UNAVAILABLE when the paths op is not OK). The _counted
+ * form also returns the per-state counts from the same read; counts may be NULL. */
+int mgmt_paths_build(mgmt_call_t *c, const mgmt_snapshot_t *snap, yyjson_mut_val **arr);
+int mgmt_paths_build_counted(mgmt_call_t *c, const mgmt_snapshot_t *snap,
+                             yyjson_mut_val **arr, mgmt_path_counts_t *counts);
+int mgmt_path_list(mgmt_call_t *c, yyjson_mut_val **result);
+int mgmt_path_get(mgmt_call_t *c, yyjson_mut_val **result);
 /* ms since the epoch -> "2026-10-23T13:14:18.421Z"; len >= 32. */
 void mgmt_fmt_utc_ms(uint64_t ms, char *buf, size_t len);
 
