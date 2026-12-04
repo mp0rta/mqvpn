@@ -636,6 +636,13 @@ jobs:
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: sudo -E scripts/ci_e2e/run_reinjection_test.sh
 
+      # Redundant mode with dedup, judged by the receiver's counts (about 80 s).
+      - name: E2E redundant dedup test (netns)
+        env:
+          ASAN_OPTIONS: detect_leaks=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: sudo -E scripts/ci_e2e/run_redundant_dedup_test.sh
+
       - name: E2E UdpGso config test (netns)
         env:
           ASAN_OPTIONS: detect_leaks=1
