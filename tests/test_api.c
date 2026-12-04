@@ -4516,16 +4516,17 @@ TEST(dgram_queue_drops_leave_no_reorder_gap)
         ASSERT_EQ(mqvpn_client_test_redundant_send(c, pkt, sizeof(pkt), seq_send, &r),
                   MQVPN_OK);
     r.refuse = 1;
-    for (int k = 0; k < 400; k++)
+    /* past the queue's 4 MiB (the clock stands still: no packet gets old) */
+    for (int k = 0; k < 5000; k++)
         ASSERT_EQ(mqvpn_client_test_redundant_send(c, pkt, sizeof(pkt), seq_send, &r),
                   MQVPN_OK);
     int64_t dropped = mqvpn_client_test_dgram_fq_dropped(c);
-    ASSERT_EQ(dropped > 0 && dropped < 400, 1);
+    ASSERT_EQ(dropped > 0 && dropped < 5000, 1);
     r.refuse = 0;
     ASSERT_EQ(mqvpn_client_test_redundant_send(c, pkt, sizeof(pkt), seq_send, &r),
               MQVPN_OK);
     dropped = mqvpn_client_test_dgram_fq_dropped(c);
-    ASSERT_EQ(r.n, 5 + 400 + 1 - (int)dropped);
+    ASSERT_EQ(r.n, 5 + 5000 + 1 - (int)dropped);
     ASSERT_EQ(r.in_order, 1);
     rt_done(c);
 }

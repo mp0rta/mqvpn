@@ -2964,10 +2964,11 @@ TEST(client_reconnect_drops_dgram_queue)
     ASSERT_EQ(g_cli_tunnel_ready_called, 1);
     mqvpn_client_set_tun_active(lb.cli, 1, -1);
 
-    /* No pump: xquic's send queue fills, then the datagram queue. */
+    /* No pump: xquic's send queue fills, then the datagram queue (past its
+     * 4 MiB). */
     uint8_t pkt[1000];
     uplink_pkt(pkt);
-    for (int k = 0; k < 2000; k++)
+    for (int k = 0; k < 5000; k++)
         ASSERT_EQ(mqvpn_client_on_tun_packet(lb.cli, pkt, sizeof(pkt)), MQVPN_OK);
     ASSERT_EQ(mqvpn_client_test_dgram_fq_dropped(lb.cli) > 0, 1);
     mqvpn_interest_t in;
@@ -3010,11 +3011,12 @@ TEST(server_dgram_queue_drops_counted)
     uplink_pkt(pkt);
     memcpy(pkt + 16, pkt + 12, 4);
     memset(pkt + 12, 8, 4);
-    for (int k = 0; k < 2000; k++)
+    for (int k = 0; k < 5000; k++)
         ASSERT_EQ(mqvpn_server_on_tun_packet(lb.svr, pkt, sizeof(pkt)), MQVPN_OK);
     int64_t dropped = mqvpn_server_test_dgram_dropped(lb.svr, off);
-    /* 2000 sent, at most 256 in xquic and 262 (256 KiB) in the queue */
-    ASSERT_EQ(dropped >= 2000 - 256 - 262 && dropped < 2000, 1);
+    /* 5000 sent, at most 256 in xquic and 4194 (4 MiB) in the queue; more go
+     * if the loop takes longer than the queue's 40 ms */
+    ASSERT_EQ(dropped >= 5000 - 256 - 4194 && dropped < 5000, 1);
 
     loopback_teardown(&lb);
 }
@@ -3092,19 +3094,21 @@ TEST(server_queue_drops_leave_no_reorder_gap)
 
     uint8_t pkt[1000];
     downlink_udp_pkt(pkt);
-    for (int k = 0; k < 2000; k++)
+    for (int k = 0; k < 5000; k++)
         ASSERT_EQ(mqvpn_server_on_tun_packet(lb.svr, pkt, sizeof(pkt)), MQVPN_OK);
     int64_t dropped = mqvpn_server_test_dgram_dropped(lb.svr, off);
     ASSERT_EQ(dropped > 0, 1);
     mqvpn_stats_t st = {.struct_size = sizeof(st)};
     ASSERT_EQ(mqvpn_server_get_stats(lb.svr, &st), MQVPN_OK);
-    ASSERT_EQ((int64_t)st.dgram_sent < 2000 - dropped, 1); /* some wait */
+    ASSERT_EQ((int64_t)st.dgram_sent < 5000 - dropped, 1); /* some wait */
     ASSERT_EQ(mqvpn_server_test_reorder_next_seq(lb.svr, off, pkt, sizeof(pkt)),
               (int64_t)st.dgram_sent);
 
-    loopback_pump_until(&lb, done_never, 500); /* all sent */
-    ASSERT_EQ(mqvpn_server_get_stats(lb.svr, &st), MQVPN_OK);
-    ASSERT_EQ((int64_t)st.dgram_sent, 2000 - dropped);
+    for (int k = 0; k < 20 && (int64_t)st.dgram_sent < 5000 - dropped; k++) {
+        loopback_pump_until(&lb, done_never, 500); /* until all are sent */
+        ASSERT_EQ(mqvpn_server_get_stats(lb.svr, &st), MQVPN_OK);
+    }
+    ASSERT_EQ((int64_t)st.dgram_sent, 5000 - dropped);
     ASSERT_EQ(mqvpn_server_test_reorder_next_seq(lb.svr, off, pkt, sizeof(pkt)),
               (int64_t)st.dgram_sent);
     loopback_teardown(&lb);

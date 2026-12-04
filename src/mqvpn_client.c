@@ -919,7 +919,9 @@ mqvpn_client_test_set_dgram_fq(mqvpn_client_t *c, int on)
     if (!c || !c->conn) return -1;
     mqvpn_dgram_fq_free(c->conn->dgram_fq);
     c->conn->dgram_fq =
-        on ? mqvpn_dgram_fq_new(MQVPN_DGRAM_FQ_MAX_BYTES, MQVPN_DGRAM_FQ_QUANTUM) : NULL;
+        on ? mqvpn_dgram_fq_new(MQVPN_DGRAM_FQ_MAX_BYTES, MQVPN_DGRAM_FQ_MAX_WAIT_US,
+                                MQVPN_DGRAM_FQ_QUANTUM)
+           : NULL;
     return on && !c->conn->dgram_fq ? -1 : 0;
 }
 
@@ -3289,7 +3291,8 @@ cli_start_connection(mqvpn_client_t *c)
 
     c->conn = conn; /* ownership transfer — cleanup won't free */
 
-    conn->dgram_fq = mqvpn_dgram_fq_new(MQVPN_DGRAM_FQ_MAX_BYTES, MQVPN_DGRAM_FQ_QUANTUM);
+    conn->dgram_fq = mqvpn_dgram_fq_new(
+        MQVPN_DGRAM_FQ_MAX_BYTES, MQVPN_DGRAM_FQ_MAX_WAIT_US, MQVPN_DGRAM_FQ_QUANTUM);
     if (!conn->dgram_fq)
         LOG_W(c, "datagram queue alloc failed; dropping datagrams xquic cannot take");
 
@@ -4453,8 +4456,8 @@ tun_send_datagram(mqvpn_client_t *c, cli_conn_t *conn, const uint8_t *pkt, size_
          * so one dropped from the queue leaves no gap. */
         uint32_t key = flow_hash_pkt(pkt, (int)len, true);
         size_t stamp_off = do_stamp ? frame_written - len - MQVPN_REORDER_HDR_LEN : 0;
-        mqvpn_dgram_fq_enqueue(conn->dgram_fq, key, fh, stamp_off, frame_buf,
-                               frame_written);
+        mqvpn_dgram_fq_enqueue(conn->dgram_fq, client_now_us(c), key, fh, stamp_off,
+                               frame_buf, frame_written);
         if (frame_buf != stack_buf) free(frame_buf);
         uint64_t dropped = mqvpn_dgram_fq_dropped(conn->dgram_fq);
         if (dropped >= conn->dgram_fq_dropped_logged + 1024 ||
