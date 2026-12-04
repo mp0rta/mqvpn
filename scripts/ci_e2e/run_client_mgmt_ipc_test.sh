@@ -1085,7 +1085,7 @@ for l in lines:
     fi
 
     # the endpoint going away is exit 1
-    "$CTL" --endpoint "$EV" status --watch --interval 1 >"$TMPD/w.out" 2>"$TMPD/w.err" &
+    "$CTL" --endpoint "$EV" status --watch --interval 30 >"$TMPD/w.out" 2>"$TMPD/w.err" &
     CPID=$!
     PIDS+=("$CPID")
     for i in $(seq 1 100); do
