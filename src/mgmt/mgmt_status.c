@@ -39,12 +39,52 @@ mgmt_add_traffic(yyjson_mut_doc *d, yyjson_mut_val *o, const mqvpn_stats_t *st)
            yyjson_mut_obj_add_uint(d, o, "dgram_acked", st->dgram_acked);
 }
 
-/* "" -> null, else a copy of s. */
-static bool
-add_str_or_null(yyjson_mut_doc *d, yyjson_mut_val *o, const char *key, const char *s)
+/* Strict UTF-8 (RFC 3629): no overlongs, surrogates, > U+10FFFF or truncated tails. */
+bool
+mgmt_utf8_valid(const char *s)
 {
-    return *s ? yyjson_mut_obj_add_strcpy(d, o, key, s)
-              : yyjson_mut_obj_add_null(d, o, key);
+    const unsigned char *p = (const unsigned char *)s;
+    while (*p) {
+        if (*p < 0x80) {
+            p++;
+            continue;
+        }
+        int n;
+        unsigned char lo = 0x80, hi = 0xBF;
+        if (*p >= 0xC2 && *p <= 0xDF) {
+            n = 1;
+        } else if (*p >= 0xE0 && *p <= 0xEF) {
+            n = 2;
+            if (*p == 0xE0) lo = 0xA0;
+            if (*p == 0xED) hi = 0x9F;
+        } else if (*p >= 0xF0 && *p <= 0xF4) {
+            n = 3;
+            if (*p == 0xF0) lo = 0x90;
+            if (*p == 0xF4) hi = 0x8F;
+        } else {
+            return false;
+        }
+        p++;
+        for (int i = 0; i < n; i++, p++, lo = 0x80, hi = 0xBF)
+            if (*p < lo || *p > hi)
+                return false; /* also catches the NUL of a truncated tail */
+    }
+    return true;
+}
+
+/* A string that is not valid UTF-8 reads as "" (yyjson refuses to write it). */
+bool
+mgmt_add_str(yyjson_mut_doc *d, yyjson_mut_val *o, const char *key, const char *s)
+{
+    return yyjson_mut_obj_add_strcpy(d, o, key, mgmt_utf8_valid(s) ? s : "");
+}
+
+/* "" or invalid UTF-8 -> null, else a copy of s. */
+bool
+mgmt_add_str_or_null(yyjson_mut_doc *d, yyjson_mut_val *o, const char *key, const char *s)
+{
+    return *s && mgmt_utf8_valid(s) ? yyjson_mut_obj_add_strcpy(d, o, key, s)
+                                    : yyjson_mut_obj_add_null(d, o, key);
 }
 
 static bool
@@ -162,24 +202,24 @@ mgmt_status_get(mgmt_call_t *c, yyjson_mut_val **result)
         int code = mgmt_error_from_mqvpn(sn.last_error_code);
         const char *msg = *sn.last_error ? sn.last_error : cmp_error_message(code);
         OK_OR_OOM(yyjson_mut_obj_add_sint(d, e, "code", code) &&
-                  yyjson_mut_obj_add_strcpy(d, e, "message", msg ? msg : ""));
+                  mgmt_add_str(d, e, "message", msg ? msg : ""));
     }
 
     o = sub_obj(d, r, "server");
     OK_OR_OOM(o);
-    OK_OR_OOM(yyjson_mut_obj_add_strcpy(d, o, "host", sn.server_host) &&
+    OK_OR_OOM(mgmt_add_str(d, o, "host", sn.server_host) &&
               yyjson_mut_obj_add_sint(d, o, "port", sn.server_port) &&
-              add_str_or_null(d, o, "resolved_address", sn.server_resolved) &&
+              mgmt_add_str_or_null(d, o, "resolved_address", sn.server_resolved) &&
               yyjson_mut_obj_add_bool(d, o, "authenticated",
                                       st == MQVPN_STATE_TUNNEL_READY || connected));
 
     o = sub_obj(d, r, "tunnel");
     OK_OR_OOM(o);
-    OK_OR_OOM(yyjson_mut_obj_add_strcpy(d, o, "name", sn.tun_name) &&
+    OK_OR_OOM(mgmt_add_str(d, o, "name", sn.tun_name) &&
               yyjson_mut_obj_add_str(d, o, "state", sn.tun_up ? "up" : "down") &&
               yyjson_mut_obj_add_sint(d, o, "mtu", sn.tun_mtu) &&
-              add_str_or_null(d, o, "ipv4", sn.tun_ipv4) &&
-              add_str_or_null(d, o, "ipv6", sn.tun_ipv6) &&
+              mgmt_add_str_or_null(d, o, "ipv4", sn.tun_ipv4) &&
+              mgmt_add_str_or_null(d, o, "ipv6", sn.tun_ipv6) &&
               add_flag_pair(d, o, "routes", "managed", sn.routes_managed, "applied",
                             sn.routes_applied) &&
               add_flag_pair(d, o, "dns", "managed", sn.dns_managed, "applied",
@@ -210,13 +250,12 @@ mgmt_status_get(mgmt_call_t *c, yyjson_mut_val **result)
     o = sub_obj(d, r, "multipath");
     OK_OR_OOM(o);
     yyjson_mut_val *sch = sub_obj(d, o, "scheduler");
-    OK_OR_OOM(sch && add_str_or_null(d, sch, "requested", sn.scheduler_requested) &&
-              add_str_or_null(d, sch, "applied", sn.scheduler_applied));
-    OK_OR_OOM(
-        yyjson_mut_obj_add_strcpy(d, o, "congestion_control", sn.congestion_control) &&
-        yyjson_mut_obj_add_sint(d, o, "configured_path_count", cnt.configured) &&
-        yyjson_mut_obj_add_sint(d, o, "active_path_count", cnt.active) &&
-        yyjson_mut_obj_add_sint(d, o, "standby_path_count", cnt.standby));
+    OK_OR_OOM(sch && mgmt_add_str_or_null(d, sch, "requested", sn.scheduler_requested) &&
+              mgmt_add_str_or_null(d, sch, "applied", sn.scheduler_applied));
+    OK_OR_OOM(mgmt_add_str(d, o, "congestion_control", sn.congestion_control) &&
+              yyjson_mut_obj_add_sint(d, o, "configured_path_count", cnt.configured) &&
+              yyjson_mut_obj_add_sint(d, o, "active_path_count", cnt.active) &&
+              yyjson_mut_obj_add_sint(d, o, "standby_path_count", cnt.standby));
 
     OK_OR_OOM(yyjson_mut_obj_add_val(d, r, "paths", paths));
     *result = r;

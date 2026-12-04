@@ -62,6 +62,14 @@ int mgmt_sys_ping(mgmt_call_t *c, yyjson_mut_val **result);
 
 /* domain handlers and the helpers they share */
 int mgmt_status_get(mgmt_call_t *c, yyjson_mut_val **result);
+/* Provider and libmqvpn strings go into JSON only through these: yyjson refuses to write
+ * invalid UTF-8, which would fail the whole reply. */
+bool mgmt_utf8_valid(const char *s);
+/* Invalid UTF-8 is added as "". */
+bool mgmt_add_str(yyjson_mut_doc *d, yyjson_mut_val *o, const char *key, const char *s);
+/* "" or invalid UTF-8 is added as null. */
+bool mgmt_add_str_or_null(yyjson_mut_doc *d, yyjson_mut_val *o, const char *key,
+                          const char *s);
 /* Add the six traffic counters to object o. false = out of memory. */
 bool mgmt_add_traffic(yyjson_mut_doc *d, yyjson_mut_val *o, const mqvpn_stats_t *st);
 

@@ -357,6 +357,87 @@ test_status_counts(void)
     yyjson_doc_free(d);
 }
 
+static void
+test_invalid_utf8_names(void)
+{
+    puts("test_invalid_utf8_names");
+    static const char *const bad[] = {"\xff\xfe", "\xe3\x82", "\x83\x43"};
+    for (size_t b = 0; b < sizeof(bad) / sizeof(bad[0]); b++) {
+        /* (a) bad snapshot iface, no raw name to fall back on; (b) bad raw name only */
+        for (int via_snap = 0; via_snap < 2; via_snap++) {
+            mgmt_fake_t f;
+            fake_init(&f);
+            f.n_paths = 1;
+            set_path(&f, 0, 4, via_snap ? "" : bad[b], MQVPN_PATH_ACTIVE);
+            f.path_stats[0].stats.srtt_us = 7000;
+            if (via_snap) {
+                f.snap.n_paths = 1;
+                f.snap.paths[0].handle = 4;
+                strcpy(f.snap.paths[0].iface, bad[b]);
+                strcpy(f.snap.paths[0].local_address, bad[b]);
+            }
+            mgmt_core_t core = {"t", mgmt_fake_provider(&f)};
+            yyjson_doc *d = call(&core, "path.list", NULL);
+            CHECK(d != NULL && result_of(d) != NULL);
+            if (!d || !result_of(d)) continue;
+            yyjson_val *row = row_by_handle(yyjson_obj_get(result_of(d), "paths"), 4);
+            CHECK(row != NULL);
+            if (row) {
+                CHECK(strcmp(yyjson_get_str(yyjson_obj_get(row, "interface")), "") == 0);
+                CHECK(yyjson_is_null(yyjson_obj_get(row, "local_address")));
+                CHECK(strcmp(yyjson_get_str(yyjson_obj_get(row, "state")), "active") ==
+                      0);
+                CHECK(yyjson_get_real(yyjson_obj_get(row, "srtt_ms")) == 7.0);
+                CHECK(strcmp(yyjson_get_str(yyjson_obj_get(row, "remote_address")),
+                             "203.0.113.10:443") == 0);
+            }
+            yyjson_doc_free(d);
+        }
+    }
+    /* a bad snapshot iface falls back to a valid raw name */
+    mgmt_fake_t f;
+    fake_init(&f);
+    f.n_paths = 1;
+    set_path(&f, 0, 4, "eth9", MQVPN_PATH_ACTIVE);
+    f.snap.n_paths = 1;
+    f.snap.paths[0].handle = 4;
+    strcpy(f.snap.paths[0].iface, "\xff");
+    mgmt_core_t core = {"t", mgmt_fake_provider(&f)};
+    yyjson_doc *d = call(&core, "path.get", "{\"handle\":4}");
+    CHECK(d != NULL && result_of(d) != NULL);
+    if (d && result_of(d))
+        CHECK(strcmp(yyjson_get_str(yyjson_obj_get(result_of(d), "interface")), "eth9") ==
+              0);
+    yyjson_doc_free(d);
+    /* a bad resolved address reads as no remote */
+    strcpy(f.snap.server_resolved, "\xff");
+    d = call(&core, "path.get", "{\"handle\":4}");
+    CHECK(d != NULL && result_of(d) != NULL);
+    if (d && result_of(d))
+        CHECK(yyjson_is_null(yyjson_obj_get(result_of(d), "remote_address")));
+    yyjson_doc_free(d);
+}
+
+static void
+test_utf8_valid(void)
+{
+    puts("test_utf8_valid");
+    CHECK(mgmt_utf8_valid(""));
+    CHECK(mgmt_utf8_valid("eth0"));
+    CHECK(mgmt_utf8_valid("\xc3\xa9"));          /* U+00E9 */
+    CHECK(mgmt_utf8_valid("\xe3\x82\xa4"));      /* U+30A4 */
+    CHECK(mgmt_utf8_valid("\xf0\x9f\x98\x80"));  /* U+1F600 */
+    CHECK(mgmt_utf8_valid("\xf4\x8f\xbf\xbf"));  /* U+10FFFF */
+    CHECK(!mgmt_utf8_valid("\xc0\xaf"));         /* overlong */
+    CHECK(!mgmt_utf8_valid("\xe0\x80\xaf"));     /* overlong */
+    CHECK(!mgmt_utf8_valid("\xed\xa0\x80"));     /* surrogate */
+    CHECK(!mgmt_utf8_valid("\xf4\x90\x80\x80")); /* > U+10FFFF */
+    CHECK(!mgmt_utf8_valid("\x80"));             /* lone continuation */
+    CHECK(!mgmt_utf8_valid("\xff"));
+    CHECK(!mgmt_utf8_valid("ab\xe3\x82"));   /* truncated tail */
+    CHECK(!mgmt_utf8_valid("\xf0\x9f\x98")); /* truncated 4-byte */
+}
+
 int
 main(void)
 {
@@ -370,6 +451,8 @@ main(void)
     test_list_no_client();
     test_status_size_8_paths();
     test_status_counts();
+    test_invalid_utf8_names();
+    test_utf8_valid();
     free(g_line.buf);
     return g_failed ? 1 : 0;
 }

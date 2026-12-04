@@ -415,6 +415,48 @@ test_fmt_utc_ms(void)
     CHECK(strcmp(b, "2000-02-29T23:59:59.000Z") == 0);
 }
 
+static void
+test_status_invalid_utf8(void)
+{
+    puts("test_status_invalid_utf8");
+    static const char *const bad[] = {"\xff\xfe", "\xe3\x82", "\x83\x43"};
+    for (size_t b = 0; b < sizeof(bad) / sizeof(bad[0]); b++) {
+        mgmt_fake_t f;
+        fake_init(&f);
+        strcpy(f.snap.tun_name, bad[b]);
+        strcpy(f.snap.server_host, bad[b]);
+        strcpy(f.snap.server_resolved, bad[b]);
+        strcpy(f.snap.tun_ipv4, bad[b]);
+        strcpy(f.snap.scheduler_applied, bad[b]);
+        strcpy(f.snap.congestion_control, bad[b]);
+        f.snap.last_error_code = MQVPN_ERR_CLOSED;
+        strcpy(f.snap.last_error, bad[b]);
+        mgmt_core_t core = {"9.9.9-test", mgmt_fake_provider(&f)};
+        yyjson_doc *d = status_req(&core);
+        CHECK(d != NULL && result_of(d) != NULL);
+        if (!d || !result_of(d)) continue;
+        yyjson_val *r = result_of(d);
+        CHECK(strcmp(yyjson_get_str(path(r, "tunnel", "name")), "") == 0);
+        CHECK(strcmp(yyjson_get_str(path(r, "server", "host")), "") == 0);
+        CHECK(yyjson_is_null(path(r, "server", "resolved_address")));
+        CHECK(yyjson_is_null(path(r, "tunnel", "ipv4")));
+        CHECK(yyjson_is_null(path(path(r, "multipath", NULL), "scheduler", "applied")));
+        CHECK(strcmp(yyjson_get_str(path(r, "multipath", "congestion_control")), "") ==
+              0);
+        CHECK(strcmp(
+                  yyjson_get_str(path(path(r, "session", NULL), "last_error", "message")),
+                  "") == 0);
+        /* everything else is intact */
+        CHECK(strcmp(yyjson_get_str(path(r, "session", "state")), "connected") == 0);
+        CHECK(yyjson_get_sint(path(r, "server", "port")) == 443);
+        CHECK(yyjson_get_sint(path(r, "tunnel", "mtu")) == 1382);
+        CHECK(strcmp(yyjson_get_str(
+                         path(path(r, "multipath", NULL), "scheduler", "requested")),
+                     "wlb") == 0);
+        yyjson_doc_free(d);
+    }
+}
+
 int
 main(void)
 {
@@ -432,6 +474,7 @@ main(void)
     test_status_sparse_snapshot();
     test_status_state_names();
     test_fmt_utc_ms();
+    test_status_invalid_utf8();
     free(g_line.buf);
     return g_failed ? 1 : 0;
 }

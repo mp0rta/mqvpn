@@ -88,13 +88,12 @@ path_object(yyjson_mut_doc *d, const mqvpn_path_info_t *pi,
     char name[sizeof(pi->name) + 1];
     memcpy(name, pi->name, sizeof(pi->name));
     name[sizeof(pi->name)] = '\0';
-    OK_OR_NULL(yyjson_mut_obj_add_strcpy(d, o, "interface",
-                                         sp && *sp->iface ? sp->iface : name));
+    OK_OR_NULL(
+        mgmt_add_str(d, o, "interface",
+                     sp && *sp->iface && mgmt_utf8_valid(sp->iface) ? sp->iface : name));
     OK_OR_NULL(yyjson_mut_obj_add_str(d, o, "state", state_name(pi->status)));
-    OK_OR_NULL(sp && *sp->local_address
-                   ? yyjson_mut_obj_add_strcpy(d, o, "local_address", sp->local_address)
-                   : yyjson_mut_obj_add_null(d, o, "local_address"));
-    if (*sn->server_resolved) {
+    OK_OR_NULL(mgmt_add_str_or_null(d, o, "local_address", sp ? sp->local_address : ""));
+    if (*sn->server_resolved && mgmt_utf8_valid(sn->server_resolved)) {
         char ra[96];
         snprintf(ra, sizeof(ra), strchr(sn->server_resolved, ':') ? "[%s]:%d" : "%s:%d",
                  sn->server_resolved, sn->server_port);
