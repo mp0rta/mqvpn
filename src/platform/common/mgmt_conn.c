@@ -5,6 +5,7 @@
 #include "cmp_error.h"
 #include "cmp_proto.h"
 #include "log.h"
+#include "mgmt_events.h"
 
 #include <event2/buffer.h>
 #include <event2/bufferevent.h>
@@ -132,7 +133,8 @@ conn_destroy(mgmt_conn_t *c)
     if (c->deadline) event_free(c->deadline);
     wq_remove(c);
     ln_unlink(&c->all);
-    bufferevent_free(c->bev); /* BEV_OPT_CLOSE_ON_FREE closes the fd */
+    mgmt_conn_closed(c->l->ep->core, &c->st); /* before the connection state goes */
+    bufferevent_free(c->bev);                 /* BEV_OPT_CLOSE_ON_FREE closes the fd */
     c->l->cnt.open--;
     free(c);
 }
@@ -241,6 +243,26 @@ conn_read_cb(struct bufferevent *bev, void *arg)
     conn_check_input(arg);
 }
 
+/* One notification at a time, and only once the output is empty: a reply (or an earlier
+ * notification) is never overtaken, and a stalled reader holds one line here, the rest in
+ * its bounded stream queue. A failed write drops the line: this runs under wake, where
+ * destroying a connection is not allowed. */
+static void
+conn_pump(mgmt_conn_t *c)
+{
+    mgmt_line_t line = {NULL, 0};
+    if (c->draining || evbuffer_get_length(bufferevent_get_output(c->bev)) != 0) return;
+    if (!mgmt_stream_pop(&c->st, &line)) return;
+    (void)bufferevent_write(c->bev, line.buf, line.len);
+    free(line.buf);
+}
+
+static void
+conn_wake(void *arg)
+{
+    conn_pump(arg);
+}
+
 static void
 conn_write_cb(struct bufferevent *bev, void *arg)
 {
@@ -254,9 +276,13 @@ conn_write_cb(struct bufferevent *bev, void *arg)
         }
         return;
     }
-    if (ln_linked(&c->wq)) return; /* a request is queued: reads stay off */
+    if (ln_linked(&c->wq)) { /* a request is queued: reads stay off */
+        conn_pump(c);
+        return;
+    }
     bufferevent_enable(bev, EV_READ);
     conn_check_input(c);
+    conn_pump(c);
 }
 
 static void
@@ -333,6 +359,8 @@ accept_cb(struct evconnlistener *lev, evutil_socket_t fd, struct sockaddr *sa, i
     }
     c->l = l;
     c->st.role = l->role;
+    c->st.wake = conn_wake;
+    c->st.wake_arg = c;
     ln_init(&c->all);
     ln_init(&c->wq);
     c->bev = bufferevent_socket_new(ep->eb, fd, BEV_OPT_CLOSE_ON_FREE);
