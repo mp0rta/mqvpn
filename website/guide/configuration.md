@@ -434,7 +434,7 @@ In JSON, the section is an `"advanced"` object with snake_case keys (`recv_rate_
 
 ### `[ClientManagement]` (client only)
 
-Lets the `mqvpnctl` tool talk to a running client over a local socket. Off by default; turn it on per deployment. On Windows both `mqvpn` and `mqvpnctl` run from an elevated (Administrator) prompt: the socket allows only SYSTEM and Administrators. Currently `mqvpnctl version` is the only command; status and path commands are planned.
+Lets the `mqvpnctl` tool talk to a running client over a local socket. Off by default; turn it on per deployment. On Windows both `mqvpn` and `mqvpnctl` run from an elevated (Administrator) prompt: the socket allows only SYSTEM and Administrators. The commands are `version`, `status`, `paths` and `stats`; see [mqvpnctl](./mqvpnctl).
 
 | Key | Description | Default |
 |---|---|---|

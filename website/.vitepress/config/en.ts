@@ -36,6 +36,7 @@ export const en: LocaleSpecificConfig<DefaultTheme.Config> & { label: string; la
             { text: 'Configuration', link: '/guide/configuration' },
             { text: 'Multipath', link: '/guide/multipath' },
             { text: 'Hybrid Mode', link: '/guide/hybrid-mode' },
+            { text: 'mqvpnctl', link: '/guide/mqvpnctl' },
             { text: 'Architecture', link: '/guide/architecture' },
           ],
         },
