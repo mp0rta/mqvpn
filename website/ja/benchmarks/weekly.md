@@ -199,7 +199,7 @@ const filteredUdpSweepRows = computed(() => {
 
 ## Backup FEC スケジューラ（ロスのあるプライマリ）
 
-<p class="section-desc">プライマリパスに <code>tc netem</code> でパケットロスを注入した 2-path トポロジで、<code>wlb</code> と <code>backup_fec</code> のスループットを比較。スタンバイパスはクリーン。各セルあたり 30 秒 × 3 回の TCP DL ランの中央値。<em>実験的機能 — 詳細は<a href="../guide/multipath#backup-fec-experimental">マルチパスガイド</a>。</em></p>
+<p class="section-desc">プライマリパスに <code>tc netem</code> でパケットロスを注入した 2-path トポロジで、<code>wlb</code> と <code>backup_fec</code> のスループットを比較。スタンバイパスはクリーン。各セルあたり 30 秒 × 3 回の TCP DL ランの中央値。<em>実験的機能です。詳細は<a href="../guide/multipath#backup-fec-experimental">マルチパスガイド</a>にあります。</em></p>
 
 <div v-if="backupFecRows.length === 0">データなし。</div>
 <table v-else>

@@ -19,7 +19,7 @@ hero:
 features:
   - icon: 🔄
     title: レジリエントなマルチパス接続
-    details: パスの切り替わりにも接続を維持しながら、複数パスを束ねて安定性の向上と帯域の有効活用を実現します。
+    details: パスが切り替わっても接続を維持し、複数パスを束ねて安定性を高め、帯域を有効に使います。
   - icon: 🖥️
     title: マルチプラットフォーム
     details: Linux（クライアント・サーバー）、Windows（クライアント）、macOS（クライアント）、Android/Kotlin、iOS（開発中）に対応。
