@@ -49,6 +49,9 @@ typedef struct {
                           * establishes the CONNECT-IP tunnel — a rejected
                           * duplicate or unrelated request must not mutate the
                           * live tunnel's negotiated stamping. */
+    /* mqvpn-reorder present with a value this build does not speak; logged by
+     * the request that establishes the tunnel. */
+    int has_other_reorder_value;
 } svr_req_headers_t;
 
 /* Test hook (mqvpn_server.c). */

@@ -228,6 +228,13 @@ else
     fail=1
 fi
 
+if grep -q "server did not accept mqvpn-reorder" "$CLIENT_LOG"; then
+    echo "FAIL: client logged 'server did not accept mqvpn-reorder' although it was negotiated"
+    fail=1
+else
+    echo "PASS: no 'not accepted' line when reorder is negotiated"
+fi
+
 mtu_on="$(extract_client_mtu "$CLIENT_LOG")"
 if [ -n "$mtu_on" ]; then
     echo "INFO: client TUN MTU with reorder ON = $mtu_on"
