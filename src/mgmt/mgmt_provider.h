@@ -52,7 +52,7 @@ typedef struct {
     char server_host[256];
     int server_port;
     char server_resolved[64]; /* "" = not resolved */
-    char tun_name[32];
+    char tun_name[256];       /* a Windows adapter name is up to 255 characters */
     int tun_up;
     int tun_mtu;
     char tun_ipv4[64]; /* "" = none */

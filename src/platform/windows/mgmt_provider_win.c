@@ -82,8 +82,9 @@ prov_reorder_stats(void *ctx, mgmt_reorder_stats_t *out)
     return MGMT_PROV_OK;
 }
 
-/* An ANSI-code-page string (adapter names come from argv and Wintun) as UTF-8;
- * "" when it is not valid in that code page or does not fit dst. */
+/* An ANSI-code-page string (adapter names come from the configuration, command line or
+ * file, and are only passed to Wintun) as UTF-8; "" when it is not valid in that code
+ * page or does not fit dst. */
 static void
 acp_to_utf8(const char *src, char *dst, size_t dstlen)
 {

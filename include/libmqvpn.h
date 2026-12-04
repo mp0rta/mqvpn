@@ -1153,6 +1153,8 @@ MQVPN_API int mqvpn_client_get_paths(const mqvpn_client_t *client, mqvpn_path_in
 typedef struct {
     uint32_t struct_size;
     mqvpn_path_handle_t handle; /* equals the handle mqvpn_client_get_paths() reports */
+    /* stats stays the last member (it grows by appending): new per-path fields go
+     * into mqvpn_path_stats_t, not here. */
     mqvpn_path_stats_t
         stats; /* all zero (struct_size aside) while xquic has no live path */
 } mqvpn_client_path_stats_t;

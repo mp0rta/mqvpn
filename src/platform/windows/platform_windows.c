@@ -21,7 +21,6 @@
 #  include "net_mon.h"
 #  include "cert_verify.h"
 #  include "log.h"
-#  include "mgmt_provider.h"
 #  include "mgmt_runtime.h"
 #  include "platform/path_line.h"
 #  include "mqvpn_internal.h" /* mqvpn_config_apply_hybrid (INI [Hybrid] bridge) */

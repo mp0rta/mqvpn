@@ -16,7 +16,7 @@
 #  include "libmqvpn.h"
 #  include "mqvpn_bind_winsock.h"
 #  include "tun_wintun.h"
-#  include "../common/mgmt_obs.h" /* relative: matches the posix header */
+#  include "../common/mgmt_obs.h"
 
 #  include <winsock2.h>
 #  include <ws2tcpip.h>
