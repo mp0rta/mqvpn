@@ -123,8 +123,8 @@ add_flag_pair(yyjson_mut_doc *d, yyjson_mut_val *parent, const char *key, const 
 }
 
 /* mqvpn_client_state_t -> schema name (NULL = out of range). */
-static const char *
-session_state_name(mqvpn_client_state_t s)
+const char *
+mgmt_session_state_name(mqvpn_client_state_t s)
 {
     static const char *const names[MQVPN_STATE__COUNT] = {
         [MQVPN_STATE_IDLE] = "starting",
@@ -157,7 +157,7 @@ mgmt_status_get(mgmt_call_t *c, yyjson_mut_val **result)
     mqvpn_client_state_t st = MQVPN_STATE_IDLE;
     if (p->client_state && p->client_state(p->ctx, &st) != MGMT_PROV_OK)
         st = MQVPN_STATE_IDLE;
-    const char *state = session_state_name(st);
+    const char *state = mgmt_session_state_name(st);
     if (!state) return CMP_E_INTERNAL_ERROR;
 
     yyjson_mut_doc *d = c->doc;

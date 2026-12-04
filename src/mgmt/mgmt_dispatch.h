@@ -100,6 +100,9 @@ int mgmt_path_get(mgmt_call_t *c, yyjson_mut_val **result);
 int mgmt_stats_get(mgmt_call_t *c, yyjson_mut_val **result);
 int mgmt_stats_hybrid(mgmt_call_t *c, yyjson_mut_val **result);
 int mgmt_stats_reorder(mgmt_call_t *c, yyjson_mut_val **result);
+/* Schema names of a session state (NULL = out of range) and a path state. */
+const char *mgmt_session_state_name(mqvpn_client_state_t s);
+const char *mgmt_path_state_name(mqvpn_path_status_t s);
 /* ms since the epoch -> "2026-10-23T13:14:18.421Z"; len >= 32. */
 void mgmt_fmt_utc_ms(uint64_t ms, char *buf, size_t len);
 

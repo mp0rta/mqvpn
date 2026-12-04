@@ -20,6 +20,12 @@
 #   S4   server back: connected, reconnect_count 1, last_error null
 #   S5   server unreachable: status.get answers before the first connection
 #
+# Event log (events.list through mgmt_raw_client until mqvpnctl has a command):
+#   S1e  client.started, session.connecting, session.connected in order; two path.active
+#   S2e  the removed interface's path.closed
+#   S3e  session.reconnecting with last_error 1012, then session.reconnect_scheduled
+#   S4e  a second session.connected; sequences are 1.. without gaps
+#
 # Usage: sudo ./run_client_mgmt_status_test.sh [path-to-mqvpn-binary]
 #        (mqvpnctl is looked up next to the binary)
 
@@ -35,8 +41,13 @@ if [ ! -f "$MQVPN" ]; then
 fi
 MQVPN="$(realpath "$MQVPN")"
 CTL="$(dirname "$MQVPN")/mqvpnctl"
+RAW="$(dirname "$MQVPN")/tests/mgmt_raw_client"
 if [ ! -x "$CTL" ]; then
     echo "error: mqvpnctl not found at $CTL (build it first)"
+    exit 1
+fi
+if [ ! -x "$RAW" ]; then
+    echo "error: mgmt_raw_client not found at $RAW (build it first)"
     exit 1
 fi
 
@@ -162,6 +173,48 @@ check() {
     fi
 }
 
+# events_get: the event log (events.list, limit 100) to $WORK_DIR/events.json
+# as the list of records. Returns non-zero when the raw client or the reply fails.
+events_get() {
+    local req out
+    req='{"jsonrpc":"2.0","id":1,"method":"system.hello","params":{"cmp_versions":["1.0"]}}'
+    req+=$'\n''{"jsonrpc":"2.0","id":2,"method":"events.list","params":{"limit":100}}'$'\n'
+    out=$("$RAW" "$SOCK" --lines 2 --timeout-ms 3000 --payload "$req" 2>/dev/null) || return 1
+    printf '%s\n' "$out" >"$WORK_DIR/events.raw"
+    python3 -c '
+import json, sys
+lines = open(sys.argv[1]).read().splitlines()
+json.dump(json.loads(lines[1])["result"]["events"], open(sys.argv[2], "w"))
+' "$WORK_DIR/events.raw" "$WORK_DIR/events.json" 2>/dev/null
+}
+
+# check_events <name> <python body over ev = the records; sets ok = True/False>:
+# PASS when ok holds. subseq(list) = the types occur in this order (not
+# necessarily adjacent).
+check_events() {
+    local name="$1" body="$2" v
+    if ! events_get; then
+        fail "$name" "events.list did not answer"
+        return
+    fi
+    v=$(python3 -c '
+import json, sys
+ev = json.load(open(sys.argv[1]))
+types = [e["type"] for e in ev]
+def subseq(want):
+    it = iter(types)
+    return all(any(t == w for t in it) for w in want)
+ok = False
+exec(sys.argv[2])
+print(ok)
+' "$WORK_DIR/events.json" "$body" 2>&1)
+    if [ "$v" = "True" ]; then
+        pass "$name"
+    else
+        fail "$name" "result: $v" "types: $(python3 -c 'import json,sys; print([e["type"] for e in json.load(open(sys.argv[1]))])' "$WORK_DIR/events.json" 2>&1)"
+    fi
+}
+
 write_client_config() {
     local extra_iface="$1" address="$2" path_a="${3-$VETH_A0}"
     cat >"${WORK_DIR}/client.conf" <<CONF
@@ -278,6 +331,9 @@ if status_get; then
     echo "--- S1 status.get ---"
     python3 -m json.tool "$WORK_DIR/status.json"
 fi
+# the first path goes active before the session is connected, the second after it
+check_events "S1e client.started, connecting, connected in order, two path.active" '
+ok = subseq(["client.started", "session.connecting", "session.connected"]) and types.count("path.active") == 2'
 # The pre-shared key must not appear anywhere in a reply (substring on purpose).
 # A case pattern, not a pipe into grep -q, and the failure never prints the key.
 if status_get; then
@@ -347,13 +403,22 @@ else
         python3 -m json.tool "$WORK_DIR/status.json"
     fi
 
+    check_events "S3e session.reconnecting (last_error 1012) then session.reconnect_scheduled" '
+r = [e for e in ev if e["type"] == "session.reconnecting"]
+ok = bool(r) and r[0]["data"]["last_error"]["code"] == 1012 and subseq(["session.reconnecting", "session.reconnect_scheduled"])'
+
     start_server
     check "S4  server back: connected, reconnect_count 1, last_error null" 60 \
         "r['session']['state']=='connected' and r['session']['reconnect_count']==1 and r['session']['last_error'] is None and r['session']['next_retry_at'] is None"
 
+    check_events "S4e second session.connected, sequences 1.. without gaps" '
+ok = types.count("session.connected") == 2 and [e["sequence"] for e in ev] == list(range(1, len(ev) + 1))'
+
     ip netns exec "$NS_CLIENT" ip link del "$VETH_A0"
     check "S2  removed path stays listed: closed, interface kept" 10 \
         "any(p['interface']=='${VETH_A0}' and p['state']=='closed' for p in r['paths'])"
+    check_events "S2e path.closed for ${VETH_A0}" "
+ok = any(e['type'] == 'path.closed' and e['data']['interface'] == '${VETH_A0}' for e in ev)"
 fi
 stop_client
 

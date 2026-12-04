@@ -18,6 +18,8 @@
 
 #include <stdint.h>
 
+struct mgmt_events;
+
 typedef struct {
     uint64_t started_mono_ms, connected_mono_ms, next_retry_mono_ms;
     /* wall clock at the same events, kept so repeated reads report one value */
@@ -26,6 +28,7 @@ typedef struct {
     int established_once;
     int32_t last_error_code; /* mqvpn_error_t, 0 = none */
     int has_server_scheduler, server_scheduler;
+    struct mgmt_events *events; /* NULL = events are not recorded */
 } mgmt_obs_t;
 
 void mgmt_obs_on_state(mgmt_obs_t *o, mqvpn_client_state_t old_s,
@@ -33,6 +36,10 @@ void mgmt_obs_on_state(mgmt_obs_t *o, mqvpn_client_state_t old_s,
 void mgmt_obs_on_closed(mgmt_obs_t *o, mqvpn_error_t reason);
 void mgmt_obs_on_reconnect_scheduled(mgmt_obs_t *o, int delay_sec, uint64_t mono_ms,
                                      uint64_t wall_ms);
+/* Path status change; iface_utf8 may be NULL or not valid UTF-8 (reported as ""). */
+void mgmt_obs_on_path_event(mgmt_obs_t *o, mqvpn_path_handle_t handle,
+                            mqvpn_path_status_t status, const char *iface_utf8,
+                            uint64_t wall_ms);
 void mgmt_obs_on_tunnel_info(mgmt_obs_t *o, const mqvpn_tunnel_info_t *info);
 
 /* What a snapshot reports, from one monotonic and one wall reading taken

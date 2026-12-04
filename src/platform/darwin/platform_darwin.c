@@ -31,6 +31,7 @@
 #  include "route_mon.h"
 #  include "vpn_client.h"
 #  include "log.h"
+#  include "mgmt_events.h"
 #  include "mgmt_runtime.h"
 #  include "platform/path_line.h"
 #  include "mqvpn_internal.h" /* mqvpn_config_apply_reorder (INI reorder bridge) */
@@ -312,6 +313,7 @@ cb_path_event(mqvpn_path_handle_t path, mqvpn_path_status_t status, void *user_c
     char line[PLATFORM_PATH_LINE_MAX];
     platform_fmt_path_line(line, sizeof(line), path, iface, status);
     LOG_INF("%s", line);
+    mgmt_obs_on_path_event(&p->obs, path, status, iface, mgmt_obs_now_ms());
 }
 
 static void
@@ -832,10 +834,15 @@ darwin_platform_run_client(const mqvpn_client_cfg_t *cfg)
      * loop runs, so it opens only once the loop is about to run; a failure is
      * logged and the VPN carries on without it. */
     ctx.obs.started_mono_ms = mgmt_obs_mono_ms();
+    if (cfg->client_mgmt_enabled) {
+        ctx.obs.events = mgmt_events_new(); /* NULL: events.* answer UNAVAILABLE */
+        mgmt_events_emit(ctx.obs.events, mgmt_obs_now_ms(), MGMT_SEV_INFO,
+                         "client.started", "Client started", NULL, NULL);
+    }
     mgmt_provider_posix_init(&prov, &ctx, cfg);
 
     if (client_session_start(&ctx, cfg) == 0) {
-        mgmt_runtime_start(&mgmt, ctx.eb, cfg, &prov);
+        mgmt_runtime_start(&mgmt, ctx.eb, cfg, &prov, ctx.obs.events);
         LOG_INF("entering event loop...");
         event_base_dispatch(ctx.eb);
         rc = ctx.fatal_error ? 1 : 0;
@@ -847,6 +854,9 @@ darwin_platform_run_client(const mqvpn_client_cfg_t *cfg)
             LOG_ERR("exiting: tunnel setup failed");
     }
     mgmt_runtime_stop(&mgmt); /* before the client goes: the provider reads it */
+    mgmt_events_free(
+        ctx.obs.events); /* after the endpoint: its connections hold streams */
+    ctx.obs.events = NULL;
     if (ctx.client)
         (void)client_session_stop(&ctx); /* exiting either way */
     else

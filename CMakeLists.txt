@@ -700,7 +700,9 @@ if(BUILD_TESTING)
     target_link_libraries(test_mgmt_stats mqvpn_mgmt)
     add_executable(test_mgmt_events tests/test_mgmt_events.c third_party/yyjson/yyjson.c)
     target_link_libraries(test_mgmt_events mqvpn_mgmt)
-    add_executable(test_mgmt_obs tests/test_mgmt_obs.c src/platform/common/mgmt_obs.c)
+    add_executable(test_mgmt_obs tests/test_mgmt_obs.c src/platform/common/mgmt_obs.c
+        src/mqvpn_util.c third_party/yyjson/yyjson.c)
+    target_link_libraries(test_mgmt_obs mqvpn_mgmt)
     add_executable(test_mgmt_conn tests/test_mgmt_conn.c src/platform/common/mgmt_conn.c
         src/log.c third_party/yyjson/yyjson.c)
     add_executable(mgmt_endpoint_host tests/mgmt_endpoint_host.c
@@ -1789,7 +1791,9 @@ if(NOT WIN32 AND BUILD_TESTING)
     target_link_libraries(test_mgmt_stats mqvpn_mgmt)
     add_executable(test_mgmt_events tests/test_mgmt_events.c third_party/yyjson/yyjson.c)
     target_link_libraries(test_mgmt_events mqvpn_mgmt)
-    add_executable(test_mgmt_obs tests/test_mgmt_obs.c src/platform/common/mgmt_obs.c)
+    add_executable(test_mgmt_obs tests/test_mgmt_obs.c src/platform/common/mgmt_obs.c
+        src/mqvpn_util.c third_party/yyjson/yyjson.c)
+    target_link_libraries(test_mgmt_obs mqvpn_mgmt)
     add_executable(test_mgmt_conn tests/test_mgmt_conn.c src/platform/common/mgmt_conn.c
         src/log.c third_party/yyjson/yyjson.c)
     target_link_libraries(test_mgmt_conn mqvpn_mgmt ${EVENT_LIB})

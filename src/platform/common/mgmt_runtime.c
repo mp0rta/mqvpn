@@ -10,7 +10,8 @@
 
 int
 mgmt_runtime_start(mgmt_runtime_t *rt, struct event_base *eb,
-                   const mqvpn_client_cfg_t *cfg, const mgmt_provider_t *provider)
+                   const mqvpn_client_cfg_t *cfg, const mgmt_provider_t *provider,
+                   struct mgmt_events *events)
 {
     char err[256] = {0};
     mgmt_conn_limits_t limits;
@@ -35,6 +36,7 @@ mgmt_runtime_start(mgmt_runtime_t *rt, struct event_base *eb,
 
     rt->core.endpoint_version = mqvpn_version_string();
     rt->core.provider = provider;
+    rt->core.events = events;
     mgmt_conn_limits_default(&limits);
     rt->endpoint = mgmt_endpoint_new(eb, &rt->core, &limits);
     if (!rt->endpoint ||

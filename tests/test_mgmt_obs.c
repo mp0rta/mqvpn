@@ -3,9 +3,12 @@
 
 #undef NDEBUG
 #include "mgmt_obs.h"
+#include "mgmt_dispatch.h"
+#include "mgmt_events.h"
 
 #include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static int g_failed = 0;
@@ -173,6 +176,179 @@ test_instants_stable_and_follow_steps(void)
     }
 }
 
+/* Read the whole ring through events.list; caller frees the doc. */
+static yyjson_doc *
+read_events(mgmt_events_t *ev, yyjson_val **evs)
+{
+    static mgmt_line_t line;
+    mgmt_core_t core = {.endpoint_version = "t", .events = ev};
+    mgmt_conn_state_t conn = {.role = MGMT_ROLE_ADMIN, .handshake_done = 1};
+    const char *req = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"events.list\"}";
+    int ec = 0;
+    free(line.buf);
+    memset(&line, 0, sizeof(line));
+    *evs = NULL;
+    if (mgmt_dispatch_line(&core, &conn, req, strlen(req), &line, &ec) != 0) return NULL;
+    yyjson_doc *d = yyjson_read(line.buf, line.len, YYJSON_READ_NOFLAG);
+    if (d)
+        *evs = yyjson_obj_get(yyjson_obj_get(yyjson_doc_get_root(d), "result"), "events");
+    return d;
+}
+
+static const char *
+str_of(yyjson_val *o, const char *k)
+{
+    return yyjson_get_str(yyjson_obj_get(o, k));
+}
+
+static void
+test_state_events(void)
+{
+    mgmt_events_t *ev = mgmt_events_new();
+    mgmt_obs_t o;
+    memset(&o, 0, sizeof(o));
+    o.events = ev;
+    mgmt_obs_on_state(&o, MQVPN_STATE_IDLE, MQVPN_STATE_CONNECTING, 1, 1000);
+    mgmt_obs_on_state(&o, MQVPN_STATE_CONNECTING, MQVPN_STATE_AUTHENTICATING, 2, 1000);
+    mgmt_obs_on_state(&o, MQVPN_STATE_AUTHENTICATING, MQVPN_STATE_TUNNEL_READY, 3, 1000);
+    mgmt_obs_on_state(&o, MQVPN_STATE_TUNNEL_READY, MQVPN_STATE_ESTABLISHED, 4, 1000);
+    yyjson_val *evs;
+    yyjson_doc *d = read_events(ev, &evs);
+    CHECK(d && yyjson_arr_size(evs) == 4);
+    static const char *const type[] = {"session.connecting", "session.authenticating",
+                                       "session.tunnel_ready", "session.connected"};
+    static const char *const prev[] = {"starting", "connecting", "authenticating",
+                                       "tunnel_ready"};
+    for (size_t i = 0; d && i < 4 && i < yyjson_arr_size(evs); i++) {
+        yyjson_val *e = yyjson_arr_get(evs, i);
+        yyjson_val *data = yyjson_obj_get(e, "data");
+        CHECK(strcmp(str_of(e, "type"), type[i]) == 0);
+        CHECK(strcmp(str_of(e, "severity"), "info") == 0);
+        CHECK(strcmp(str_of(data, "state"), type[i] + 8) == 0);
+        CHECK(strcmp(str_of(data, "previous_state"), prev[i]) == 0);
+        CHECK(yyjson_obj_get(data, "last_error") == NULL);
+    }
+    yyjson_doc_free(d);
+    mgmt_events_free(ev);
+}
+
+static void
+test_reconnecting_carries_last_error(void)
+{
+    mgmt_events_t *ev = mgmt_events_new();
+    mgmt_obs_t o;
+    memset(&o, 0, sizeof(o));
+    o.events = ev;
+    mgmt_obs_on_closed(&o, MQVPN_ERR_CLOSED);
+    mgmt_obs_on_state(&o, MQVPN_STATE_ESTABLISHED, MQVPN_STATE_RECONNECTING, 10, 20000);
+    mgmt_obs_on_reconnect_scheduled(&o, 5, 10, 20000);
+    yyjson_val *evs;
+    yyjson_doc *d = read_events(ev, &evs);
+    CHECK(d && yyjson_arr_size(evs) == 2);
+    if (d && yyjson_arr_size(evs) == 2) {
+        yyjson_val *e = yyjson_arr_get(evs, 0);
+        yyjson_val *le = yyjson_obj_get(yyjson_obj_get(e, "data"), "last_error");
+        CHECK(strcmp(str_of(e, "type"), "session.reconnecting") == 0);
+        CHECK(strcmp(str_of(e, "severity"), "warning") == 0);
+        CHECK(yyjson_get_sint(yyjson_obj_get(le, "code")) == 1012);
+        CHECK(strcmp(str_of(le, "message"), mqvpn_error_string(MQVPN_ERR_CLOSED)) == 0);
+        e = yyjson_arr_get(evs, 1);
+        yyjson_val *data = yyjson_obj_get(e, "data");
+        char ts[32];
+        mgmt_fmt_utc_ms(20000 + 5000, ts, sizeof(ts));
+        CHECK(strcmp(str_of(e, "type"), "session.reconnect_scheduled") == 0);
+        CHECK(strcmp(str_of(e, "severity"), "info") == 0);
+        CHECK(yyjson_get_uint(yyjson_obj_get(data, "delay_seconds")) == 5);
+        CHECK(strcmp(str_of(data, "next_retry_at"), ts) == 0);
+    }
+    yyjson_doc_free(d);
+    mgmt_events_free(ev);
+}
+
+static void
+test_closed_severity(void)
+{
+    mgmt_events_t *ev = mgmt_events_new();
+    mgmt_obs_t o;
+    memset(&o, 0, sizeof(o));
+    o.events = ev;
+    mgmt_obs_on_state(&o, MQVPN_STATE_CONNECTING, MQVPN_STATE_CLOSED, 1, 1000);
+    mgmt_obs_on_closed(&o, MQVPN_ERR_AUTH);
+    mgmt_obs_on_state(&o, MQVPN_STATE_CONNECTING, MQVPN_STATE_CLOSED, 2, 1000);
+    yyjson_val *evs;
+    yyjson_doc *d = read_events(ev, &evs);
+    CHECK(d && yyjson_arr_size(evs) == 2);
+    if (d && yyjson_arr_size(evs) == 2) {
+        yyjson_val *e = yyjson_arr_get(evs, 0);
+        CHECK(strcmp(str_of(e, "type"), "session.closed") == 0);
+        CHECK(strcmp(str_of(e, "severity"), "info") == 0);
+        yyjson_val *le = yyjson_obj_get(yyjson_obj_get(e, "data"), "last_error");
+        CHECK(le && yyjson_is_null(le));
+        e = yyjson_arr_get(evs, 1);
+        CHECK(strcmp(str_of(e, "severity"), "error") == 0);
+        le = yyjson_obj_get(yyjson_obj_get(e, "data"), "last_error");
+        CHECK(yyjson_get_sint(yyjson_obj_get(le, "code")) == 1007);
+    }
+    yyjson_doc_free(d);
+    mgmt_events_free(ev);
+}
+
+static void
+test_path_events(void)
+{
+    mgmt_events_t *ev = mgmt_events_new();
+    mgmt_obs_t o;
+    memset(&o, 0, sizeof(o));
+    o.events = ev;
+    mgmt_obs_on_path_event(&o, 3, MQVPN_PATH_ACTIVE, "wlan0", 1000);
+    mgmt_obs_on_path_event(&o, 3, MQVPN_PATH_DEGRADED, "wlan0", 1000);
+    mgmt_obs_on_path_event(&o, 3, MQVPN_PATH_CLOSED, "wlan0", 1000);
+    mgmt_obs_on_path_event(&o, 4, MQVPN_PATH_ACTIVE,
+                           "bad\xff"
+                           "name",
+                           1000);
+    mgmt_obs_on_path_event(&o, 5, MQVPN_PATH_ACTIVE, NULL, 1000);
+    yyjson_val *evs;
+    yyjson_doc *d = read_events(ev, &evs);
+    CHECK(d && yyjson_arr_size(evs) == 5);
+    if (d && yyjson_arr_size(evs) == 5) {
+        static const char *const type[] = {"path.active", "path.degraded", "path.closed"};
+        static const char *const sev[] = {"info", "warning", "warning"};
+        for (size_t i = 0; i < 3; i++) {
+            yyjson_val *e = yyjson_arr_get(evs, i);
+            yyjson_val *data = yyjson_obj_get(e, "data");
+            CHECK(strcmp(str_of(e, "type"), type[i]) == 0);
+            CHECK(strcmp(str_of(e, "severity"), sev[i]) == 0);
+            CHECK(yyjson_obj_size(data) == 3);
+            CHECK(yyjson_get_uint(yyjson_obj_get(data, "handle")) == 3);
+            CHECK(strcmp(str_of(data, "interface"), "wlan0") == 0);
+            CHECK(strcmp(str_of(data, "state"), type[i] + 5) == 0);
+        }
+        CHECK(strcmp(str_of(yyjson_obj_get(yyjson_arr_get(evs, 3), "data"), "interface"),
+                     "") == 0);
+        CHECK(strcmp(str_of(yyjson_obj_get(yyjson_arr_get(evs, 4), "data"), "interface"),
+                     "") == 0);
+    }
+    yyjson_doc_free(d);
+    mgmt_events_free(ev);
+}
+
+static void
+test_no_ring(void)
+{
+    mgmt_obs_t o;
+    memset(&o, 0, sizeof(o));
+    mgmt_obs_on_state(&o, MQVPN_STATE_IDLE, MQVPN_STATE_CONNECTING, 1, 1000);
+    mgmt_obs_on_state(&o, MQVPN_STATE_CONNECTING, MQVPN_STATE_ESTABLISHED, 2, 1000);
+    mgmt_obs_on_closed(&o, MQVPN_ERR_CLOSED);
+    mgmt_obs_on_state(&o, MQVPN_STATE_ESTABLISHED, MQVPN_STATE_RECONNECTING, 3, 1000);
+    mgmt_obs_on_reconnect_scheduled(&o, 5, 3, 1000);
+    mgmt_obs_on_path_event(&o, 1, MQVPN_PATH_ACTIVE, "eth0", 1000);
+    mgmt_obs_on_state(&o, MQVPN_STATE_RECONNECTING, MQVPN_STATE_ESTABLISHED, 4, 1000);
+    CHECK(o.reconnect_count == 1);
+    CHECK(o.next_retry_wall_ms == 0);
+}
+
 int
 main(void)
 {
@@ -184,6 +360,11 @@ main(void)
     test_now_ms_is_epoch();
     test_mono_ms_counts();
     test_instants_stable_and_follow_steps();
+    test_state_events();
+    test_reconnecting_carries_last_error();
+    test_closed_severity();
+    test_path_events();
+    test_no_ring();
     if (g_failed) {
         fprintf(stderr, "%d check(s) failed\n", g_failed);
         return 1;
