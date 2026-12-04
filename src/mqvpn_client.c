@@ -149,6 +149,9 @@ struct cli_conn_s {
     mqvpn_reorder_tx_t *reorder_tx;
     mqvpn_reorder_rx_t *reorder_rx;
     int peer_reorder_supported;
+    /* mqvpn-dedup: this request advertised it; the deciding 200 echoed it. */
+    int dedup_advertised;
+    int peer_dedup_supported;
     /* Server's mqvpn-scheduler echo from the deciding 200 (0 = none reported). */
     int has_peer_sched;
     int peer_sched;
@@ -802,6 +805,23 @@ mqvpn_client_test_conn_peer_reorder(const mqvpn_client_t *c)
 {
     if (!c || !c->conn) return -1;
     return c->conn->peer_reorder_supported;
+}
+
+MQVPN_INTERNAL
+int
+mqvpn_client_test_set_dedup_advertised(mqvpn_client_t *c, int v)
+{
+    if (!c || !c->conn) return -1;
+    c->conn->dedup_advertised = v;
+    return 0;
+}
+
+MQVPN_INTERNAL
+int
+mqvpn_client_test_conn_peer_dedup(const mqvpn_client_t *c)
+{
+    if (!c || !c->conn) return -1;
+    return c->conn->peer_dedup_supported;
 }
 
 MQVPN_INTERNAL
@@ -1590,7 +1610,7 @@ cli_masque_start_tunnel(cli_conn_t *conn)
 
     char auth_value[300];
 
-    xqc_http_header_t hdrs[9] = {
+    xqc_http_header_t hdrs[10] = {
         {.name = {.iov_base = ":method", .iov_len = 7},
          .value = {.iov_base = "CONNECT", .iov_len = 7},
          .flags = 0},
@@ -1626,6 +1646,19 @@ cli_masque_start_tunnel(cli_conn_t *conn)
         hdrs[hdr_count].flags = 0;
         hdr_count++;
     }
+    /* Advertise dedup only when this client sends redundant copies. */
+    conn->dedup_advertised =
+        c->config.redundant && c->config.redundant_dedup && conn->redundant_tx != NULL;
+    if (conn->dedup_advertised) {
+        hdrs[hdr_count].name =
+            (struct iovec){.iov_base = MQVPN_DEDUP_HDR_NAME,
+                           .iov_len = sizeof(MQVPN_DEDUP_HDR_NAME) - 1};
+        hdrs[hdr_count].value =
+            (struct iovec){.iov_base = MQVPN_DEDUP_HDR_VALUE,
+                           .iov_len = sizeof(MQVPN_DEDUP_HDR_VALUE) - 1};
+        hdrs[hdr_count].flags = 0;
+        hdr_count++;
+    }
     if (c->config.request_server_scheduler) {
         const char *sn = mqvpn_sched_to_name(c->config.scheduler);
         hdrs[hdr_count].name =
@@ -1637,7 +1670,7 @@ cli_masque_start_tunnel(cli_conn_t *conn)
         hdr_count++;
         c->hold_extra_paths = 1;
     }
-    xqc_http_headers_t headers = {.headers = hdrs, .count = hdr_count, .capacity = 9};
+    xqc_http_headers_t headers = {.headers = hdrs, .count = hdr_count, .capacity = 10};
 
     ssize_t ret = xqc_h3_request_send_headers(req, &headers, 0);
     if (ret < 0) {
@@ -2079,6 +2112,7 @@ cli_connect_ip_scan_headers(cli_conn_t *conn, const xqc_http_headers_t *headers)
     int final_seen = conn->tunnel_ok || conn->tunnel_notified;
     int decided_200 = 0;  /* THIS section carried the deciding 200 */
     int reorder_echo = 0; /* THIS section carried the mqvpn-reorder echo */
+    int dedup_echo = 0;   /* THIS section carried the mqvpn-dedup echo */
     int sched_echo = -1;  /* THIS section's mqvpn-scheduler value, -1 = none/invalid */
 
     for (int i = 0; i < (int)headers->count; i++) {
@@ -2117,6 +2151,10 @@ cli_connect_ip_scan_headers(cli_conn_t *conn, const xqc_http_headers_t *headers)
                                        h->value.iov_base, h->value.iov_len)) {
             reorder_echo = 1;
         }
+        if (mqvpn_dedup_header_match(h->name.iov_base, h->name.iov_len, h->value.iov_base,
+                                     h->value.iov_len)) {
+            dedup_echo = 1;
+        }
         if (h->name.iov_len == sizeof(MQVPN_SCHED_HDR_NAME) - 1 &&
             memcmp(h->name.iov_base, MQVPN_SCHED_HDR_NAME, h->name.iov_len) == 0) {
             sched_echo = mqvpn_sched_from_name_n(h->value.iov_base, h->value.iov_len);
@@ -2135,6 +2173,18 @@ cli_connect_ip_scan_headers(cli_conn_t *conn, const xqc_http_headers_t *headers)
         /* Reorder off on the server, or a server that speaks another format. */
         LOG_I(c, "server did not accept mqvpn-reorder; reorder is off for this "
                  "connection");
+    }
+    /* Same rule for the dedup echo; the log is once per establishment. */
+    if (decided_200) {
+        /* An echo nobody asked for is ignored: a server must not switch a client
+         * that did not advertise (RedundantDedup off) to Context ID 4. */
+        if (dedup_echo && conn->dedup_advertised) {
+            conn->peer_dedup_supported = 1;
+            LOG_I(c, "peer advertised mqvpn-dedup; redundant copies carry a sequence "
+                     "number");
+        } else if (!dedup_echo && conn->dedup_advertised) {
+            LOG_I(c, "server did not accept mqvpn-dedup; copies reach the application");
+        }
     }
     /* Same rule for the scheduler echo: deciding 200 section only. */
     if (decided_200 && sched_echo >= 0) {
@@ -2165,7 +2215,7 @@ cli_tun_mtu(cli_conn_t *conn, int mtu)
     int reorder_on =
         c->config.reorder.mode != MQVPN_REORDER_OFF && conn->peer_reorder_supported;
     if (reorder_on) {
-        mtu -= (int)mqvpn_dgram_ext_overhead(reorder_on);
+        mtu -= (int)mqvpn_dgram_ext_overhead(reorder_on, 0);
         if (conn->addr6_assigned && mtu < IPV6_MIN_MTU) mtu = IPV6_MIN_MTU;
     }
     return mtu;
@@ -2185,8 +2235,8 @@ static int
 cli_check_ipv6_mtu(cli_conn_t *conn, int mtu)
 {
     mqvpn_client_t *c = conn->client;
-    mtu -= (int)mqvpn_dgram_ext_overhead(c->config.reorder.mode != MQVPN_REORDER_OFF &&
-                                         conn->peer_reorder_supported);
+    mtu -= (int)mqvpn_dgram_ext_overhead(
+        c->config.reorder.mode != MQVPN_REORDER_OFF && conn->peer_reorder_supported, 0);
     if (!conn->addr6_assigned || mtu >= IPV6_MIN_MTU) return 0;
     LOG_E(c, "IPv6 requires an inner MTU of at least 1280 (available=%d)", mtu);
     cli_fail_conn(conn, MQVPN_ERR_INVALID_ARG);

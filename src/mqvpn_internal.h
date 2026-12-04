@@ -379,6 +379,8 @@ MQVPN_INTERNAL int mqvpn_client_test_set_shutting_down(mqvpn_client_t *c, int v)
 MQVPN_INTERNAL int mqvpn_client_test_scan_headers(mqvpn_client_t *c, const char **names,
                                                   const char **values, int n);
 MQVPN_INTERNAL int mqvpn_client_test_conn_peer_reorder(const mqvpn_client_t *c);
+MQVPN_INTERNAL int mqvpn_client_test_conn_peer_dedup(const mqvpn_client_t *c);
+MQVPN_INTERNAL int mqvpn_client_test_set_dedup_advertised(mqvpn_client_t *c, int v);
 MQVPN_INTERNAL int mqvpn_client_test_request_close_connect_ip(mqvpn_client_t *c);
 MQVPN_INTERNAL int mqvpn_client_test_conn_peer_sched(mqvpn_client_t *c, int *out_sched);
 MQVPN_INTERNAL void mqvpn_client_test_set_hold_extra_paths(mqvpn_client_t *c, int v);
@@ -525,5 +527,20 @@ typedef struct {
 MQVPN_INTERNAL int mqvpn_server_get_client_sched(const mqvpn_server_t *s,
                                                  mqvpn_internal_client_sched_t *out,
                                                  int max);
+
+/* Per-client duplicate-copy counters of the receive-side dedup (the server
+ * drops redundant copies on Context ID 4). Side channel: the public
+ * mqvpn_client_info_t cannot grow (fixed array stride). */
+typedef struct {
+    uint64_t dedup_dropped; /* duplicate copies dropped */
+    uint64_t dedup_too_old; /* packets behind the window, dropped unchecked */
+} mqvpn_internal_client_dedup_t;
+
+/* Same session-iteration order and tunnel_established guard as
+ * mqvpn_server_get_client_info() (index-aligned within one control-command
+ * handler). Fills out[0..*n); returns 0, or -1 on bad arguments. */
+MQVPN_INTERNAL int mqvpn_server_get_client_dedup(const mqvpn_server_t *s,
+                                                 mqvpn_internal_client_dedup_t *out,
+                                                 int max, int *n);
 
 #endif /* MQVPN_INTERNAL_H */

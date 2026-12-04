@@ -111,6 +111,7 @@ typedef struct {
     int status;          /* :status captured from the response, -1 = not yet seen */
     int closed;          /* h3_request_close_notify fired */
     char sched_echo[16]; /* mqvpn-scheduler value from the response, "" = absent */
+    int dedup_echo;      /* response carried the mqvpn-dedup echo */
 } cli_req_ctx_t;
 
 static cli_req_ctx_t g_req1 = {.status = -1};
@@ -132,6 +133,7 @@ static xqc_h3_conn_t *g_cli_h3_conn = NULL;
  * Nth assigned IP" as parsing capsules would be. */
 static uint8_t g_assigned_ip[4];
 static uint8_t g_assigned_ip2[4];
+static uint8_t g_last_assigned_ip[4]; /* the most recent on_client_connected */
 static int g_client_connected_calls = 0;
 static int g_client_disconnected_calls = 0;
 /* Times the server's tun_output callback fired — the qsid-fence phase's core
@@ -260,12 +262,12 @@ cli_h3_conn_handshake_finished(xqc_h3_conn_t *h3_conn, void *user_data)
  * configured, so no authorization header is sent, and reorder is off by
  * default server-side, so no mqvpn-reorder header either. */
 static int
-cli_send_connect_ip(xqc_h3_request_t *req, int svr_port, const char *sched)
+cli_send_connect_ip(xqc_h3_request_t *req, int svr_port, const char *sched, int dedup)
 {
     char authority[64];
     snprintf(authority, sizeof(authority), "127.0.0.1:%d", svr_port);
 
-    xqc_http_header_t hdrs[7] = {
+    xqc_http_header_t hdrs[8] = {
         {.name = {.iov_base = ":method", .iov_len = 7},
          .value = {.iov_base = "CONNECT", .iov_len = 7},
          .flags = 0},
@@ -292,7 +294,15 @@ cli_send_connect_ip(xqc_h3_request_t *req, int svr_port, const char *sched)
             .value = {.iov_base = (void *)sched, .iov_len = strlen(sched)},
             .flags = 0};
     }
-    xqc_http_headers_t headers = {.headers = hdrs, .count = n_hdrs, .capacity = 7};
+    if (dedup) {
+        hdrs[n_hdrs++] =
+            (xqc_http_header_t){.name = {.iov_base = MQVPN_DEDUP_HDR_NAME,
+                                         .iov_len = sizeof(MQVPN_DEDUP_HDR_NAME) - 1},
+                                .value = {.iov_base = MQVPN_DEDUP_HDR_VALUE,
+                                          .iov_len = sizeof(MQVPN_DEDUP_HDR_VALUE) - 1},
+                                .flags = 0};
+    }
+    xqc_http_headers_t headers = {.headers = hdrs, .count = n_hdrs, .capacity = 8};
 
     /* fin=0: a real connect-ip tunnel keeps the stream open for capsules
      * (and would carry DATAGRAMs); the rejected duplicate never gets a
@@ -330,6 +340,9 @@ cli_h3_request_read(xqc_h3_request_t *h3_request, xqc_request_notify_flag_t flag
                             (v[0] - '0') * 100 + (v[1] - '0') * 10 + (v[2] - '0');
                     }
                 }
+                if (ctx && mqvpn_dedup_header_match(h->name.iov_base, h->name.iov_len,
+                                                    h->value.iov_base, h->value.iov_len))
+                    ctx->dedup_echo = 1;
                 if (h->name.iov_len == 15 &&
                     memcmp(h->name.iov_base, "mqvpn-scheduler", 15) == 0 && ctx &&
                     h->value.iov_len < sizeof(ctx->sched_echo)) {
@@ -383,6 +396,7 @@ svr_on_client_connected(const mqvpn_tunnel_info_t *info, uint32_t session_id,
     } else if (g_client_connected_calls == 1) {
         memcpy(g_assigned_ip2, info->assigned_ip, 4);
     }
+    memcpy(g_last_assigned_ip, info->assigned_ip, 4);
     g_client_connected_calls++;
 }
 
@@ -516,6 +530,134 @@ pump_until(mqvpn_server_t *svr, void *svr_tctx, int svr_fd, struct sockaddr_in *
         poll(pfds, 2, 5);
     }
     return pump_cond(ctx);
+}
+
+
+/* ─── mqvpn-dedup across a same-connection re-establishment ─── */
+
+typedef struct {
+    mqvpn_server_t *svr;
+    void *tctx;
+    int svr_fd;
+    struct sockaddr_in *cli_addr;
+    int cli_fd;
+    int port;
+} env_t;
+
+static cli_req_ctx_t g_dedup_ctx[3];
+
+/* One connect-ip request on the shared connection; pumps until the tunnel is
+ * up (a response and a session). */
+static xqc_h3_request_t *
+send_req(const env_t *e, cli_req_ctx_t *ctx, int dedup)
+{
+    memset(ctx, 0, sizeof(*ctx));
+    ctx->status = -1;
+    xqc_h3_request_t *r = xqc_h3_request_create(g_cli_engine, &g_cli_cid, NULL, ctx);
+    if (!r || cli_send_connect_ip(r, e->port, NULL, dedup) != 0) return NULL;
+    pump_cond_ctx_t c = {.svr = e->svr,
+                         .min_clients = 1,
+                         .eq_clients = -1,
+                         .req = ctx,
+                         .counter = NULL,
+                         .counter_target = 0};
+    pump_until(e->svr, e->tctx, e->svr_fd, e->cli_addr, e->cli_fd, PUMP_BUDGET_ITERS, &c);
+    return r;
+}
+
+static void
+close_req_wait_empty(const env_t *e, xqc_h3_request_t *r)
+{
+    xqc_h3_request_close(r);
+    pump_cond_ctx_t c = {.svr = e->svr,
+                         .min_clients = -1,
+                         .eq_clients = 0,
+                         .req = NULL,
+                         .counter = NULL,
+                         .counter_target = 0};
+    pump_until(e->svr, e->tctx, e->svr_fd, e->cli_addr, e->cli_fd, PUMP_BUDGET_ITERS, &c);
+}
+
+/* One Context ID 4 frame [seq32][IPv4 packet from the newest tunnel address]
+ * into the server's session; returns how many packets reached the TUN. */
+static int
+inject_ctx4(mqvpn_server_t *svr, uint32_t seq)
+{
+    uint8_t buf[4 + 40] = {0};
+    buf[0] = (uint8_t)(seq >> 24);
+    buf[1] = (uint8_t)(seq >> 16);
+    buf[2] = (uint8_t)(seq >> 8);
+    buf[3] = (uint8_t)seq;
+    uint8_t *p = buf + 4;
+    p[0] = 0x45;
+    p[3] = 40;
+    p[8] = 64;
+    p[9] = 17;
+    memcpy(p + 12, g_last_assigned_ip, 4);
+    p[16] = 8;
+    p[17] = 8;
+    p[18] = 8;
+    p[19] = 9;
+    int before = g_tun_output_calls;
+    if (mqvpn_server_test_dgram_read(svr, g_last_assigned_ip[3], MQVPN_CTX_DEDUP, buf,
+                                     sizeof(buf)) != 0)
+        return -100;
+    return g_tun_output_calls - before;
+}
+
+static int
+check(int ok, const char *what)
+{
+    printf("  %-70s %s\n", what, ok ? "PASS" : "FAIL");
+    return ok ? 0 : 1;
+}
+
+static int
+counters_are(mqvpn_server_t *svr, uint64_t dropped, uint64_t too_old)
+{
+    mqvpn_internal_client_dedup_t d[2];
+    int n = 0;
+    return mqvpn_server_get_client_dedup(svr, d, 2, &n) == 0 && n == 1 &&
+           d[0].dedup_dropped == dropped && d[0].dedup_too_old == too_old;
+}
+
+/* The window and the counters belong to one tunnel. The tunnel stream closes
+ * and a new CONNECT-IP follows on the same QUIC connection (the server's
+ * connection state survives): the new tunnel starts with an empty window and
+ * zero counters when it advertises again, and has neither (no echo, Context
+ * ID 4 dropped) when it does not. */
+static int
+dedup_same_connection_phases(const env_t *e, xqc_h3_request_t *prev)
+{
+    int rc = 0;
+    close_req_wait_empty(e, prev);
+
+    xqc_h3_request_t *r = send_req(e, &g_dedup_ctx[0], 1);
+    rc |= check(r && g_dedup_ctx[0].status == 200 && g_dedup_ctx[0].dedup_echo == 1,
+                "tunnel 1 advertises mqvpn-dedup: 200 with echo");
+    if (!r) return 1;
+    rc |= check(inject_ctx4(e->svr, 5) == 1, "tunnel 1: seq 5 passes");
+    rc |= check(inject_ctx4(e->svr, 5) == 0, "tunnel 1: copy of seq 5 dropped");
+    rc |= check(inject_ctx4(e->svr, 2000000) == 1, "tunnel 1: seq 2000000 passes");
+    rc |= check(inject_ctx4(e->svr, 5) == 0, "tunnel 1: seq 5 now behind the window");
+    rc |= check(counters_are(e->svr, 1, 1), "tunnel 1: counters dropped=1 too_old=1");
+
+    close_req_wait_empty(e, r);
+    r = send_req(e, &g_dedup_ctx[1], 1);
+    rc |= check(r && g_dedup_ctx[1].status == 200 && g_dedup_ctx[1].dedup_echo == 1,
+                "tunnel 2 (same connection) advertises again: 200 with echo");
+    if (!r) return 1;
+    rc |= check(counters_are(e->svr, 0, 0), "tunnel 2: counters are 0");
+    rc |= check(inject_ctx4(e->svr, 5) == 1, "tunnel 2: seq 5 passes again");
+
+    close_req_wait_empty(e, r);
+    r = send_req(e, &g_dedup_ctx[2], 0);
+    rc |= check(r && g_dedup_ctx[2].status == 200 && g_dedup_ctx[2].dedup_echo == 0,
+                "tunnel 3 (same connection) does not advertise: 200, no echo");
+    if (!r) return 1;
+    rc |= check(inject_ctx4(e->svr, 5) == 0, "tunnel 3: Context ID 4 not forwarded");
+    rc |= check(counters_are(e->svr, 0, 0), "tunnel 3: counters are 0");
+    return rc;
 }
 
 int
@@ -690,7 +832,8 @@ main(void)
         rc = 1;
     } else {
         req1 = xqc_h3_request_create(g_cli_engine, &g_cli_cid, NULL, &g_req1);
-        if (!req1 || cli_send_connect_ip(req1, ntohs(svr_addr.sin_port), "minrtt") != 0) {
+        if (!req1 ||
+            cli_send_connect_ip(req1, ntohs(svr_addr.sin_port), "minrtt", 0) != 0) {
             printf("FAIL: send request #1\n");
             rc = 1;
         } else {
@@ -751,7 +894,7 @@ main(void)
     if (rc == 0) {
         xqc_h3_request_t *req2 =
             xqc_h3_request_create(g_cli_engine, &g_cli_cid, NULL, &g_req2);
-        if (!req2 || cli_send_connect_ip(req2, ntohs(svr_addr.sin_port), NULL) != 0) {
+        if (!req2 || cli_send_connect_ip(req2, ntohs(svr_addr.sin_port), NULL, 0) != 0) {
             printf("FAIL: send request #2\n");
             rc = 1;
         }
@@ -867,7 +1010,7 @@ main(void)
     uint64_t req3_stream_id = 0;
     if (rc == 0) {
         req3 = xqc_h3_request_create(g_cli_engine, &g_cli_cid, NULL, &g_req3);
-        if (!req3 || cli_send_connect_ip(req3, ntohs(svr_addr.sin_port), "wlb") != 0) {
+        if (!req3 || cli_send_connect_ip(req3, ntohs(svr_addr.sin_port), "wlb", 0) != 0) {
             printf("FAIL: send request #3\n");
             rc = 1;
         } else {
@@ -1025,6 +1168,13 @@ main(void)
                 }
             }
         }
+    }
+
+
+    /* 10b. mqvpn-dedup state does not outlive its tunnel on one connection. */
+    if (rc == 0) {
+        env_t env = {svr, svr_tctx, svr_fd, &cli_addr, cli_fd, ntohs(svr_addr.sin_port)};
+        rc |= dedup_same_connection_phases(&env, req3);
     }
 
     /* 11. Route a TUN packet at the FIRST assigned IP, then destroy the

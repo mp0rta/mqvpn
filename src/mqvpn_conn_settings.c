@@ -156,7 +156,7 @@ mqvpn_build_conn_settings(const mqvpn_conn_settings_input_t *in, xqc_conn_settin
         size_t cap =
             in->path_mtu > 0 ? out->max_pkt_out_size : MQVPN_XQC_MAX_PKT_OUT_SIZE;
         size_t base =
-            MQVPN_PMTUD_BASE_PKT_OUT_SIZE + mqvpn_dgram_ext_overhead(in->reorder);
+            MQVPN_PMTUD_BASE_PKT_OUT_SIZE + mqvpn_dgram_ext_overhead(in->reorder, 0);
 
         out->enable_pmtud = 0x3;
         out->probing_pkt_out_size = cap;

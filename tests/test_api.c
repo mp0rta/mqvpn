@@ -3056,6 +3056,97 @@ TEST(reorder_echo_in_deciding_200_section_sets_flag)
     mqvpn_client_destroy(c);
 }
 
+TEST(dedup_echo_in_deciding_200_section_sets_flag)
+{
+    mqvpn_client_t *c = make_test_client_with_closed_cb();
+    ASSERT_EQ(mqvpn_client_test_conn_alloc(c), 0);
+    ASSERT_EQ(mqvpn_client_test_set_dedup_advertised(c, 1), 0);
+    const char *n1[] = {"mqvpn-dedup", ":status"};
+    const char *v1[] = {"v1", "200"};
+    ASSERT_EQ(mqvpn_client_test_scan_headers(c, n1, v1, 2), 0);
+    ASSERT_EQ(mqvpn_client_test_conn_peer_dedup(c), 1);
+    ASSERT_EQ(mqvpn_client_test_conn_free(c), 0);
+    mqvpn_client_destroy(c);
+}
+
+TEST(dedup_echo_ignored_outside_deciding_200_section)
+{
+    mqvpn_client_t *c = make_test_client_with_closed_cb();
+    ASSERT_EQ(mqvpn_client_test_conn_alloc(c), 0);
+    ASSERT_EQ(mqvpn_client_test_set_dedup_advertised(c, 1), 0);
+    const char *n1[] = {":status", "mqvpn-dedup"};
+    const char *v1[] = {"103", "v1"};
+    ASSERT_EQ(mqvpn_client_test_scan_headers(c, n1, v1, 2), 0);
+    const char *n2[] = {":status"};
+    const char *v2[] = {"200"};
+    ASSERT_EQ(mqvpn_client_test_scan_headers(c, n2, v2, 1), 0);
+    ASSERT_EQ(mqvpn_client_test_conn_tunnel_ok(c), 1);
+    ASSERT_EQ(mqvpn_client_test_conn_peer_dedup(c), 0);
+    ASSERT_EQ(mqvpn_client_test_conn_free(c), 0);
+    mqvpn_client_destroy(c);
+}
+
+TEST(dedup_echo_wrong_value_rejected)
+{
+    mqvpn_client_t *c = make_test_client_with_closed_cb();
+    ASSERT_EQ(mqvpn_client_test_conn_alloc(c), 0);
+    ASSERT_EQ(mqvpn_client_test_set_dedup_advertised(c, 1), 0);
+    const char *n1[] = {"mqvpn-dedup", ":status"};
+    const char *v1[] = {"v2", "200"};
+    ASSERT_EQ(mqvpn_client_test_scan_headers(c, n1, v1, 2), 0);
+    ASSERT_EQ(mqvpn_client_test_conn_tunnel_ok(c), 1);
+    ASSERT_EQ(mqvpn_client_test_conn_peer_dedup(c), 0);
+    ASSERT_EQ(mqvpn_client_test_conn_free(c), 0);
+    mqvpn_client_destroy(c);
+}
+
+static mqvpn_client_t *
+make_dedup_log_client(void)
+{
+    g_log_n = 0;
+    mqvpn_config_t *cfg = mqvpn_config_new();
+    mqvpn_config_set_server(cfg, "1.2.3.4", 443);
+    mqvpn_client_callbacks_t cbs = MQVPN_CLIENT_CALLBACKS_INIT;
+    cbs.tun_output = dummy_tun_output;
+    cbs.tunnel_config_ready = dummy_config_ready;
+    cbs.log = mock_log;
+    mqvpn_client_t *c = mqvpn_client_new(cfg, &cbs, NULL);
+    mqvpn_config_free(cfg);
+    return c;
+}
+
+TEST(dedup_echo_not_advertised_ignored)
+{
+    mqvpn_client_t *c = make_dedup_log_client();
+    ASSERT_EQ(mqvpn_client_test_conn_alloc(c), 0);
+    const char *n1[] = {"mqvpn-dedup", ":status"};
+    const char *v1[] = {"v1", "200"};
+    ASSERT_EQ(mqvpn_client_test_scan_headers(c, n1, v1, 2), 0);
+    ASSERT_EQ(mqvpn_client_test_conn_tunnel_ok(c), 1);
+    ASSERT_EQ(mqvpn_client_test_conn_peer_dedup(c), 0);
+    ASSERT_EQ(mock_log_count_containing("mqvpn-dedup"), 0);
+    ASSERT_EQ(mqvpn_client_test_conn_free(c), 0);
+    mqvpn_client_destroy(c);
+}
+
+TEST(dedup_advertised_not_accepted_logged_once)
+{
+    mqvpn_client_t *c = make_dedup_log_client();
+    ASSERT_EQ(mqvpn_client_test_conn_alloc(c), 0);
+    ASSERT_EQ(mqvpn_client_test_set_dedup_advertised(c, 1), 0);
+    const char *n1[] = {":status"};
+    const char *v1[] = {"200"};
+    ASSERT_EQ(mqvpn_client_test_scan_headers(c, n1, v1, 1), 0);
+    ASSERT_EQ(mqvpn_client_test_conn_tunnel_ok(c), 1);
+    ASSERT_EQ(mqvpn_client_test_conn_peer_dedup(c), 0);
+    ASSERT_EQ(mock_log_count_containing(
+                  "server did not accept mqvpn-dedup; copies reach the application"),
+              1);
+    ASSERT_EQ(mock_log_count_containing("peer advertised mqvpn-dedup"), 0);
+    ASSERT_EQ(mqvpn_client_test_conn_free(c), 0);
+    mqvpn_client_destroy(c);
+}
+
 TEST(echo_v1_rejected)
 {
     mqvpn_client_t *c = make_test_client_with_closed_cb();
@@ -5083,6 +5174,18 @@ TEST(client_ctx2_short_dropped)
         0);
 }
 
+TEST(client_ctx4_dropped)
+{
+    /* the client never receives Context ID 4 */
+    uint8_t buf[MQVPN_DEDUP_HDR_LEN + 40] = {0};
+    uint8_t pkt[40];
+    rt_udp_pkt(pkt, sizeof(pkt), 5000);
+    memcpy(buf + MQVPN_DEDUP_HDR_LEN, pkt, sizeof(pkt));
+    ASSERT_EQ(
+        dgram_to_connected_client(1, 1, MQVPN_CTX_DEDUP, buf, sizeof(buf), NULL, NULL),
+        0);
+}
+
 /* ── Main ── */
 
 int
@@ -5264,6 +5367,11 @@ main(void)
     run_headers_interim_1xx_not_a_failure();
     run_headers_malformed_status_length_latches_failure();
     run_reorder_echo_ignored_outside_deciding_200_section();
+    run_dedup_echo_in_deciding_200_section_sets_flag();
+    run_dedup_echo_ignored_outside_deciding_200_section();
+    run_dedup_echo_wrong_value_rejected();
+    run_dedup_echo_not_advertised_ignored();
+    run_dedup_advertised_not_accepted_logged_once();
     run_echo_v1_rejected();
     run_reorder_echo_in_deciding_200_section_sets_flag();
     run_mss_update_reserves_reorder_header();
@@ -5352,6 +5460,7 @@ main(void)
     run_client_ctx2_reorder_off_dropped();
     run_client_ctx0_non_ip_dropped();
     run_client_ctx2_short_dropped();
+    run_client_ctx4_dropped();
     run_set_server_addr_learns_dialed_address();
     run_set_server_addr_reads_only_what_it_is_given();
 

@@ -57,7 +57,9 @@
                                mqvpn_internal_client_reinject_t,
                                mqvpn_server_get_client_reinject,
                                mqvpn_internal_client_sched_t,
-                               mqvpn_server_get_client_sched */
+                               mqvpn_server_get_client_sched,
+                               mqvpn_internal_client_dedup_t,
+                               mqvpn_server_get_client_dedup */
 
 #include <stdlib.h>
 #include <string.h>
@@ -299,6 +301,12 @@ ctrl_cmd_get_status(yyjson_val *req, char *resp, size_t resp_len, ctrl_socket_t 
     int n_sched = mqvpn_server_get_client_sched(server, sched, MQVPN_ADDR_POOL_MAX);
     if (n_sched < 0) n_sched = 0;
 
+    /* Same index alignment, see mqvpn_server_get_client_dedup(). */
+    mqvpn_internal_client_dedup_t dedup[MQVPN_ADDR_POOL_MAX];
+    int n_dedup = 0;
+    if (mqvpn_server_get_client_dedup(server, dedup, MQVPN_ADDR_POOL_MAX, &n_dedup) != 0)
+        n_dedup = 0;
+
     uint64_t now = 0;
     struct timeval tv;
     if (gettimeofday(&tv, NULL) == 0)
@@ -330,6 +338,10 @@ ctrl_cmd_get_status(yyjson_val *req, char *resp, size_t resp_len, ctrl_socket_t 
         ok &= yyjson_mut_obj_add_uint(doc, jc, "connected_sec", conn_sec);
         ok &= yyjson_mut_obj_add_uint(doc, jc, "bytes_tx", ci->bytes_tx);
         ok &= yyjson_mut_obj_add_uint(doc, jc, "bytes_rx", ci->bytes_rx);
+        ok &= yyjson_mut_obj_add_uint(doc, jc, "dedup_dropped",
+                                      i < n_dedup ? dedup[i].dedup_dropped : 0);
+        ok &= yyjson_mut_obj_add_uint(doc, jc, "dedup_too_old",
+                                      i < n_dedup ? dedup[i].dedup_too_old : 0);
         ok &= yyjson_mut_obj_add_int(doc, jc, "n_paths", ci->n_paths);
         yyjson_mut_val *jpaths = yyjson_mut_obj_add_arr(doc, jc, "paths");
         ok &= jpaths != NULL;

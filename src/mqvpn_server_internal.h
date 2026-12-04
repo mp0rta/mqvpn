@@ -52,6 +52,7 @@ typedef struct {
     /* mqvpn-reorder present with a value this build does not speak; logged by
      * the request that establishes the tunnel. */
     int has_other_reorder_value;
+    int has_dedup_hdr; /* request advertised mqvpn-dedup */
 } svr_req_headers_t;
 
 /* Test hook (mqvpn_server.c). */
