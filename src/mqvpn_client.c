@@ -41,6 +41,7 @@
 #include <xquic/xquic.h>
 #include <xquic/xqc_http3.h>
 
+#include "dgram_ctx.h"
 #include "dgram_frame.h"
 #include "flow_sched.h"
 #include "hybrid/classifier.h"
@@ -2155,8 +2156,10 @@ cli_tun_mtu(cli_conn_t *conn, int mtu)
 {
     mqvpn_client_t *c = conn->client;
     mtu = apply_mtu_cap(c->config.tun_mtu, mtu, c);
-    if (c->config.reorder.mode != MQVPN_REORDER_OFF && conn->peer_reorder_supported) {
-        mtu -= MQVPN_REORDER_HDR_LEN;
+    int reorder_on =
+        c->config.reorder.mode != MQVPN_REORDER_OFF && conn->peer_reorder_supported;
+    if (reorder_on) {
+        mtu -= (int)mqvpn_dgram_ext_overhead(reorder_on);
         if (conn->addr6_assigned && mtu < IPV6_MIN_MTU) mtu = IPV6_MIN_MTU;
     }
     return mtu;
@@ -2176,8 +2179,8 @@ static int
 cli_check_ipv6_mtu(cli_conn_t *conn, int mtu)
 {
     mqvpn_client_t *c = conn->client;
-    if (c->config.reorder.mode != MQVPN_REORDER_OFF && conn->peer_reorder_supported)
-        mtu -= MQVPN_REORDER_HDR_LEN;
+    mtu -= (int)mqvpn_dgram_ext_overhead(c->config.reorder.mode != MQVPN_REORDER_OFF &&
+                                         conn->peer_reorder_supported);
     if (!conn->addr6_assigned || mtu >= IPV6_MIN_MTU) return 0;
     LOG_E(c, "IPv6 requires an inner MTU of at least 1280 (available=%d)", mtu);
     cli_fail_conn(conn, MQVPN_ERR_INVALID_ARG);

@@ -8,6 +8,7 @@
  * Build: see CMakeLists.txt (test_reorder_common target)
  */
 #include "reorder.h"
+#include "dgram_ctx.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -609,6 +610,14 @@ test_should_advertise(void)
                   "no advertise when disabled");
 }
 
+static void
+test_ext_overhead_values(void)
+{
+    ASSERT_EQ_INT(mqvpn_dgram_ext_overhead(0), 0, "no extension, no overhead");
+    ASSERT_EQ_INT(mqvpn_dgram_ext_overhead(1), MQVPN_REORDER_HDR_LEN,
+                  "reorder on takes the reorder header");
+}
+
 int
 main(void)
 {
@@ -646,6 +655,7 @@ main(void)
     test_header_match_ok();
     test_header_match_rejects();
     test_should_advertise();
+    test_ext_overhead_values();
 
     fprintf(stderr, "test_reorder_common: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
