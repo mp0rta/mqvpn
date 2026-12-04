@@ -69,7 +69,7 @@ stream_free(mgmt_events_t *ev, mgmt_stream_t *st)
             *pp = st->next;
             break;
         }
-    if (st->conn) st->conn->stream = NULL;
+    if (st->conn) st->conn->stream = NULL; /* NULL once the conn may be gone */
     queue_clear(st);
     free(st);
 }
@@ -78,8 +78,10 @@ void
 mgmt_events_free(mgmt_events_t *ev)
 {
     if (!ev) return;
-    while (ev->streams)
+    while (ev->streams) {
+        ev->streams->conn = NULL; /* the conn may already be freed */
         stream_free(ev, ev->streams);
+    }
     for (size_t i = 0; i < MGMT_EVENTS_RING; i++)
         free(ev->ring[i].json);
     free(ev);

@@ -651,6 +651,20 @@ test_two_subscribers(void)
     mgmt_events_free(ev);
 }
 
+static void
+test_events_free_leaves_conn_alone(void)
+{
+    puts("test_events_free_leaves_conn_alone");
+    mgmt_events_t *ev = mgmt_events_new();
+    mgmt_core_t core = {.endpoint_version = "t", .events = ev};
+    mgmt_conn_state_t *conn = malloc(sizeof(*conn));
+    *conn = (mgmt_conn_state_t){.role = MGMT_ROLE_ADMIN, .handshake_done = 1};
+    CHECK(subscribe(&core, conn, "{}") != 0);
+    emit_n(ev, 2);
+    free(conn); /* the documented order was broken: the stream outlives its conn */
+    mgmt_events_free(ev);
+}
+
 int
 main(void)
 {
@@ -672,6 +686,7 @@ main(void)
     test_cancel();
     test_conn_closed_releases();
     test_two_subscribers();
+    test_events_free_leaves_conn_alone();
     free(g_line.buf);
     if (g_failed) {
         fprintf(stderr, "%d check(s) failed\n", g_failed);
