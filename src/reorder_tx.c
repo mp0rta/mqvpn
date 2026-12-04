@@ -214,7 +214,8 @@ mqvpn_reorder_tx_peek(mqvpn_reorder_tx_t *tx, const uint8_t *pkt, size_t len,
     }
 
     /* §9 MTU guard: header-inclusive size must fit the DATAGRAM payload.
-     * Compare 8+len against max_inner_without_reorder (NO double -8). */
+     * Compare HDR_LEN+len against max_inner_without_reorder (the header is subtracted
+     * once). */
     if ((uint64_t)MQVPN_REORDER_HDR_LEN + len > (uint64_t)max_inner_without_reorder) {
         out->action = MQVPN_REORDER_TX_DROP_MTU;
         out->flow = flow;
@@ -227,7 +228,7 @@ mqvpn_reorder_tx_peek(mqvpn_reorder_tx_t *tx, const uint8_t *pkt, size_t len,
     if (flow->reset_marks_left > 0) {
         flags |= MQVPN_REORDER_FLAG_RESET;
     }
-    mqvpn_reorder_wire_encode(out->hdr, MQVPN_REORDER_TYPE_V1, flags, flow->next_seq);
+    mqvpn_reorder_wire_encode(out->hdr, flags, flow->next_seq);
     out->action = MQVPN_REORDER_TX_STAMP;
     out->flow = flow;
     return out->action;

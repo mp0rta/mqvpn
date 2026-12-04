@@ -310,9 +310,9 @@ MQVPN_INTERNAL int mqvpn_client_test_mss_updated(mqvpn_client_t *c, size_t dgram
  * connection (masque stream 4, TUN active as given). Returns 0, or -1. */
 MQVPN_INTERNAL int mqvpn_client_test_dgram_read(mqvpn_client_t *c, const uint8_t *data,
                                                 size_t len, int tun_active);
-MQVPN_INTERNAL int mqvpn_client_test_reorder_peek_hdr(mqvpn_client_t *c,
-                                                      const uint8_t *pkt, size_t len,
-                                                      uint8_t hdr_out[8]);
+MQVPN_INTERNAL int
+mqvpn_client_test_reorder_peek_hdr(mqvpn_client_t *c, const uint8_t *pkt, size_t len,
+                                   uint8_t hdr_out[MQVPN_REORDER_HDR_LEN]);
 MQVPN_INTERNAL int mqvpn_client_test_redundant_send(mqvpn_client_t *c, const uint8_t *pkt,
                                                     size_t len, mqvpn_test_send_fn send,
                                                     void *ud);

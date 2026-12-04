@@ -192,14 +192,14 @@ mock_deliver(const uint8_t *pkt, size_t len, void *ctx)
     }
 }
 
-/* Build a de-framed reorder datagram into buf: [hdr8][inner IPv4/UDP].
+/* Build a de-framed reorder datagram into buf: [hdr7][inner IPv4/UDP].
  * `tag` is stamped into the IPv4 identification field so the recorder can
  * verify delivery order. `payload` = inner UDP payload bytes. Returns total. */
 static size_t
 build_reorder_dgram(uint8_t *buf, uint8_t flags, uint64_t seq, uint16_t tag,
                     uint16_t sport, uint16_t dport, size_t payload)
 {
-    mqvpn_reorder_wire_encode(buf, MQVPN_REORDER_TYPE_V1, flags, seq);
+    mqvpn_reorder_wire_encode(buf, flags, seq);
     uint8_t *ip = buf + MQVPN_REORDER_HDR_LEN;
     size_t inner = 28 + payload;
     memset(ip, 0, inner);
@@ -297,6 +297,37 @@ test_rx_inorder_passthrough_order(void)
         }
     }
     ASSERT_TRUE(ordered, "delivered in order 1..5");
+    mqvpn_reorder_rx_free(rx);
+}
+
+static void
+test_rx_unknown_flag_bits_ignored(void)
+{
+    recorder_t rec = {0};
+    mqvpn_reorder_config_t c = rx_cfg();
+    mqvpn_reorder_rx_t *rx = mqvpn_reorder_rx_new(&c, 0x1, mock_deliver, &rec);
+    uint8_t buf[256];
+
+    size_t n = build_reorder_dgram(buf, 0, 0, 1, 5000, 443, 100);
+    mqvpn_reorder_rx_on_packet(rx, buf, n, 1);
+    n = build_reorder_dgram(buf, 0x80, 1, 2, 5000, 443, 100);
+    mqvpn_reorder_rx_on_packet(rx, buf, n, 2);
+    ASSERT_EQ_INT(rec.n, 2, "rx_unknown_flag_bits_ignored: both delivered");
+    ASSERT_TRUE(rec.tags[0] == 1 && rec.tags[1] == 2,
+                "rx_unknown_flag_bits_ignored: in order");
+    mqvpn_reorder_rx_free(rx);
+}
+
+static void
+test_rx_short_payload_dropped(void)
+{
+    recorder_t rec = {0};
+    mqvpn_reorder_config_t c = rx_cfg();
+    mqvpn_reorder_rx_t *rx = mqvpn_reorder_rx_new(&c, 0x1, mock_deliver, &rec);
+    uint8_t buf[MQVPN_REORDER_HDR_LEN - 1] = {0};
+
+    mqvpn_reorder_rx_on_packet(rx, buf, sizeof(buf), 1);
+    ASSERT_EQ_INT(rec.n, 0, "rx_short_payload_dropped");
     mqvpn_reorder_rx_free(rx);
 }
 
@@ -2421,6 +2452,8 @@ main(void)
 
     /* Task 3.2: dispatch + process */
     test_rx_inorder_passthrough_order();
+    test_rx_unknown_flag_bits_ignored();
+    test_rx_short_payload_dropped();
     test_rx_cold_start_first_observed();
     test_rx_buffer_then_fill();
     test_rx_late_drop();

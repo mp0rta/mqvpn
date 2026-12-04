@@ -1194,13 +1194,10 @@ void
 mqvpn_reorder_rx_on_packet(mqvpn_reorder_rx_t *rx, const uint8_t *payload, size_t len,
                            uint64_t now_us)
 {
-    uint8_t type = 0, flags = 0;
+    uint8_t flags = 0;
     uint64_t seq = 0;
-    if (mqvpn_reorder_wire_decode(payload, len, &type, &flags, &seq) != 0) {
+    if (mqvpn_reorder_wire_decode(payload, len, &flags, &seq) != 0) {
         return; /* datagram shorter than header (§21) */
-    }
-    if (type != MQVPN_REORDER_TYPE_V1) {
-        return; /* not a reorder datagram (caller should route RAW elsewhere) */
     }
     const uint8_t *inner = payload + MQVPN_REORDER_HDR_LEN;
     size_t inner_len = len - MQVPN_REORDER_HDR_LEN;

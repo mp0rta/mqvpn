@@ -22,6 +22,7 @@
 #include "mqvpn_internal.h"
 #include "dgram_ctx.h"
 #include "dgram_frame.h"
+#include "reorder_gate.h"
 
 /* ── Test infrastructure ── */
 
@@ -2865,7 +2866,7 @@ TEST(reorder_echo_ignored_outside_deciding_200_section)
      * echo smuggled into an interim response, followed by a 200 WITHOUT the
      * echo, must not enable TX stamping. */
     const char *n1[] = {":status", "mqvpn-reorder"};
-    const char *v1[] = {"103", "v1"};
+    const char *v1[] = {"103", "v2"};
     ASSERT_EQ(mqvpn_client_test_scan_headers(c, n1, v1, 2), 0);
     ASSERT_EQ(mqvpn_client_test_conn_peer_reorder(c), 0);
 
@@ -2887,10 +2888,26 @@ TEST(reorder_echo_in_deciding_200_section_sets_flag)
     /* Happy path pin: echo in the same section as the deciding 200 (order
      * independent — echo may precede :status). */
     const char *n1[] = {"mqvpn-reorder", ":status"};
-    const char *v1[] = {"v1", "200"};
+    const char *v1[] = {"v2", "200"};
     ASSERT_EQ(mqvpn_client_test_scan_headers(c, n1, v1, 2), 0);
     ASSERT_EQ(mqvpn_client_test_conn_tunnel_ok(c), 1);
     ASSERT_EQ(mqvpn_client_test_conn_peer_reorder(c), 1);
+
+    ASSERT_EQ(mqvpn_client_test_conn_free(c), 0);
+    mqvpn_client_destroy(c);
+}
+
+TEST(echo_v1_rejected)
+{
+    mqvpn_client_t *c = make_test_client_with_closed_cb();
+    ASSERT_EQ(mqvpn_client_test_conn_alloc(c), 0);
+
+    /* The retired v1 value in the deciding 200 does not enable stamping. */
+    const char *n1[] = {"mqvpn-reorder", ":status"};
+    const char *v1[] = {"v1", "200"};
+    ASSERT_EQ(mqvpn_client_test_scan_headers(c, n1, v1, 2), 0);
+    ASSERT_EQ(mqvpn_client_test_conn_tunnel_ok(c), 1);
+    ASSERT_EQ(mqvpn_client_test_conn_peer_reorder(c), 0);
 
     ASSERT_EQ(mqvpn_client_test_conn_free(c), 0);
     mqvpn_client_destroy(c);
@@ -4233,7 +4250,7 @@ TEST(mss_update_reserves_reorder_header)
     ASSERT_EQ(mtu[0][0] > 1300, 1);
     ASSERT_EQ(mtu[0][1], mtu[0][0]); /* not configured: no header */
     ASSERT_EQ(mtu[1][0], mtu[0][0]); /* not negotiated: no header */
-    ASSERT_EQ(mtu[1][1], mtu[0][0] - 8);
+    ASSERT_EQ(mtu[1][1], mtu[0][0] - MQVPN_REORDER_HDR_LEN);
 }
 
 static void
@@ -4494,13 +4511,13 @@ static int
 seq_send(void *ud, uint64_t path, const uint8_t *frame, size_t len, uint64_t *id)
 {
     seq_rec_t *r = ud;
-    uint8_t type = 0, flags = 0;
+    uint8_t flags = 0;
     uint64_t seq = UINT64_MAX;
     (void)path;
     if (r->refuse) return -XQC_EAGAIN;
-    /* quarter stream ID 1 and context ID 0: one byte each */
-    mqvpn_reorder_wire_decode(frame + 2, len - 2, &type, &flags, &seq);
-    if (type != MQVPN_REORDER_TYPE_V1 || seq != r->next) r->in_order = 0;
+    /* quarter stream ID 1 and context ID 2: one byte each */
+    mqvpn_reorder_wire_decode(frame + 2, len - 2, &flags, &seq);
+    if (frame[1] != MQVPN_CTX_REORDER || seq != r->next) r->in_order = 0;
     r->next = seq + 1;
     r->n++;
     *id = (uint64_t)r->n;
@@ -4617,6 +4634,39 @@ TEST(set_server_addr_reads_only_what_it_is_given)
     mqvpn_client_destroy(c);
 }
 
+/* A queued stamped frame that falls back to RAW is sent as the frame a plain
+ * packet would have had, whatever the quarter stream ID's length. */
+TEST(frame_raw_fallback_matches_plain_frame)
+{
+    static const uint64_t streams[] = {RT_STREAM_ID, 1ULL << 61};
+    uint8_t pkt[200];
+    rt_udp_pkt(pkt, sizeof(pkt), 4200);
+    for (size_t k = 0; k < 2; k++) {
+        uint8_t hdr[MQVPN_REORDER_HDR_LEN] = {1, 2, 3, 4, 5, 6, 7};
+        uint8_t stamped[2048], plain[2048];
+        size_t sw = 0, pw = 0;
+        ASSERT_EQ(mqvpn_dgram_frame(stamped, sizeof(stamped), streams[k],
+                                    MQVPN_CTX_REORDER, hdr, sizeof(hdr), pkt, sizeof(pkt),
+                                    &sw),
+                  XQC_OK);
+        ASSERT_EQ(mqvpn_dgram_frame(plain, sizeof(plain), streams[k], MQVPN_CTX_IP, NULL,
+                                    0, pkt, sizeof(pkt), &pw),
+                  XQC_OK);
+        size_t off = sw - sizeof(pkt) - sizeof(hdr);
+        mqvpn_reorder_config_t cfg;
+        mqvpn_reorder_config_default(&cfg);
+        cfg.mode = MQVPN_REORDER_ON;
+        mqvpn_reorder_tx_peek_t peek = {0};
+        uint8_t *out = NULL;
+        size_t out_len = 0;
+        ASSERT_EQ(mqvpn_rgate_restamp(NULL, 1, cfg.mode, stamped, sw, off, 1, 1400, &peek,
+                                      &out, &out_len),
+                  MQVPN_RGATE_RAW);
+        ASSERT_EQ(out_len, pw);
+        ASSERT_EQ(memcmp(out, plain, pw), 0);
+    }
+}
+
 TEST(dgram_frame_rejects_bad_params)
 {
     uint8_t out[64], pkt[4] = {0}, ext[1] = {0};
@@ -4640,7 +4690,9 @@ TEST(redundant_lane_raw_with_reorder)
     uint16_t ports[] = {4200};
     mqvpn_client_t *c = rt_client(ports, 1, 1, 1);
     rt_stub_t s;
-    uint8_t pkt[2000], probe[200], ref[2048], h0[8], h1[8], h2[8];
+    uint8_t pkt[2000], probe[200], ref[2048];
+    uint8_t h0[MQVPN_REORDER_HDR_LEN], h1[MQVPN_REORDER_HDR_LEN],
+        h2[MQVPN_REORDER_HDR_LEN];
     size_t refw = 0;
     int do_stamp = -1, redundant = -1;
     size_t raw_max = xqc_h3_ext_masque_udp_mss(1400, RT_STREAM_ID, MQVPN_CTX_IP);
@@ -4669,7 +4721,7 @@ TEST(redundant_lane_raw_with_reorder)
     }
     ASSERT_EQ(mqvpn_client_test_reorder_peek_hdr(c, probe, sizeof(probe), h2),
               0 /* STAMP */);
-    ASSERT_EQ(memcmp(h0, h2, 8), 0);
+    ASSERT_EQ(memcmp(h0, h2, MQVPN_REORDER_HDR_LEN), 0);
 
     /* (b) non-matching port: normal reorder path, stamped and committed. */
     uint8_t other[200];
@@ -4681,17 +4733,28 @@ TEST(redundant_lane_raw_with_reorder)
               MQVPN_OK);
     ASSERT_EQ(s.n, 1);
     ASSERT_EQ(s.path[0], UINT64_MAX);
-    uint8_t stamped[8 + 200];
-    memcpy(stamped, h1, 8);
-    memcpy(stamped + 8, other, sizeof(other));
+    uint8_t stamped[MQVPN_REORDER_HDR_LEN + 200];
+    memcpy(stamped, h1, MQVPN_REORDER_HDR_LEN);
+    memcpy(stamped + MQVPN_REORDER_HDR_LEN, other, sizeof(other));
     ASSERT_EQ(xqc_h3_ext_masque_frame_udp(ref, sizeof(ref), &refw, RT_STREAM_ID,
-                                          MQVPN_CTX_IP, stamped, sizeof(stamped)),
+                                          MQVPN_CTX_REORDER, stamped, sizeof(stamped)),
               XQC_OK);
     ASSERT_EQ(s.frame_len[0], refw);
     ASSERT_EQ(memcmp(s.frame[0], ref, refw), 0);
     ASSERT_EQ(mqvpn_client_test_reorder_peek_hdr(c, other, sizeof(other), h2),
               0 /* STAMP */);
-    ASSERT_NE(memcmp(h1, h2, 8), 0);
+    ASSERT_NE(memcmp(h1, h2, MQVPN_REORDER_HDR_LEN), 0);
+
+    /* (b2) the largest stamped inner packet is raw_max - HDR_LEN. */
+    rt_udp_pkt(pkt, raw_max - MQVPN_REORDER_HDR_LEN, 4201);
+    ASSERT_EQ(mqvpn_client_test_decide_lane(c, pkt, raw_max - MQVPN_REORDER_HDR_LEN,
+                                            &do_stamp, &redundant),
+              0 /* TUN_INGRESS_PROCEED */);
+    ASSERT_EQ(do_stamp, 1);
+    rt_udp_pkt(pkt, raw_max - MQVPN_REORDER_HDR_LEN + 1, 4201);
+    ASSERT_EQ(mqvpn_client_test_decide_lane(c, pkt, raw_max - MQVPN_REORDER_HDR_LEN + 1,
+                                            &do_stamp, &redundant),
+              1 /* TUN_INGRESS_DROP */);
 
     /* (c) matching but over the RAW limit: dropped (PTB). */
     rt_udp_pkt(pkt, raw_max + 1, 4200);
@@ -4762,6 +4825,103 @@ TEST(client_ctx0_delivered)
     ASSERT_EQ(dgram_to_client(RT_STREAM_ID, MQVPN_CTX_IP, pkt, sizeof(pkt)), 1);
     ASSERT_EQ(g_dgram_tun_len, sizeof(want));
     ASSERT_EQ(memcmp(g_dgram_tun_buf, want, sizeof(want)), 0);
+}
+
+/* One datagram to a client that went through a real connect() (so it holds
+ * the Reorder engines when Reorder is on); returns how many times tun_output
+ * ran. */
+static int
+dgram_to_connected_client(int reorder_on, int tun_active, uint64_t ctx_id,
+                          const uint8_t *payload, size_t len,
+                          mqvpn_reorder_stats_t *before, mqvpn_reorder_stats_t *after)
+{
+    g_log_n = 0;
+    mqvpn_config_t *cfg = mqvpn_config_new();
+    mqvpn_config_set_server(cfg, "127.0.0.1", 1);
+    if (reorder_on) mqvpn_config_set_reorder_enabled(cfg, MQVPN_REORDER_ON);
+    mqvpn_client_callbacks_t cbs = MQVPN_CLIENT_CALLBACKS_INIT;
+    cbs.tun_output = count_tun_output;
+    cbs.tunnel_config_ready = dummy_config_ready;
+    cbs.log = mock_log;
+    mqvpn_client_t *c = mqvpn_client_new(cfg, &cbs, NULL);
+    mqvpn_config_free(cfg);
+    ASSERT_NOT_NULL(c);
+    fake_transport_t *t = next_fake();
+    t->mode = FAKE_ACCEPT_ALL;
+    struct sockaddr_in sa = {0};
+    sa.sin_family = AF_INET;
+    sa.sin_port = htons(1);
+    sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    mqvpn_client_set_server_addr(c, (struct sockaddr *)&sa, sizeof(sa));
+    ASSERT_NE(mqvpn_client_add_path(c, NULL, fake_path_ops(), t, NULL),
+              (mqvpn_path_handle_t)-1);
+    ASSERT_EQ(mqvpn_client_connect(c), MQVPN_OK);
+
+    uint8_t frame[256];
+    size_t fw = 0;
+    ASSERT_EQ(xqc_h3_ext_masque_frame_udp(frame, sizeof(frame), &fw, RT_STREAM_ID, ctx_id,
+                                          payload, len),
+              XQC_OK);
+    g_dgram_tun_calls = 0;
+    if (before) ASSERT_EQ(mqvpn_client_get_reorder_stats(c, before), 0);
+    ASSERT_EQ(mqvpn_client_test_dgram_read(c, frame, fw, tun_active), 0);
+    if (after) ASSERT_EQ(mqvpn_client_get_reorder_stats(c, after), 0);
+    int n = g_dgram_tun_calls;
+    mqvpn_client_destroy(c);
+    return n;
+}
+
+/* [flags][seq48][UDP packet] for Context ID 2 */
+static size_t
+reorder_payload(uint8_t *buf, uint64_t seq)
+{
+    uint8_t pkt[40];
+    rt_udp_pkt(pkt, sizeof(pkt), 5000);
+    mqvpn_reorder_wire_encode(buf, 0, seq);
+    memcpy(buf + MQVPN_REORDER_HDR_LEN, pkt, sizeof(pkt));
+    return MQVPN_REORDER_HDR_LEN + sizeof(pkt);
+}
+
+TEST(client_ctx2_registered_delivered)
+{
+    uint8_t buf[64];
+    size_t n = reorder_payload(buf, 0);
+    ASSERT_EQ(dgram_to_connected_client(1, 1, MQVPN_CTX_REORDER, buf, n, NULL, NULL), 1);
+}
+
+TEST(client_ctx2_before_tunnel_dropped)
+{
+    uint8_t buf[64];
+    size_t n = reorder_payload(buf, 0);
+    ASSERT_EQ(dgram_to_connected_client(1, 0, MQVPN_CTX_REORDER, buf, n, NULL, NULL), 0);
+}
+
+TEST(client_ctx2_reorder_off_dropped)
+{
+    uint8_t buf[64];
+    size_t n = reorder_payload(buf, 0);
+    ASSERT_EQ(dgram_to_connected_client(0, 1, MQVPN_CTX_REORDER, buf, n, NULL, NULL), 0);
+}
+
+TEST(client_ctx0_non_ip_dropped)
+{
+    /* an old v1 frame: type 0x01, flags, seq48, then the packet */
+    uint8_t buf[64] = {0x01, 0, 0, 0, 0, 0, 0, 0};
+    uint8_t pkt[40];
+    rt_udp_pkt(pkt, sizeof(pkt), 5000);
+    memcpy(buf + 8, pkt, sizeof(pkt));
+    mqvpn_reorder_stats_t b, a;
+    ASSERT_EQ(dgram_to_connected_client(1, 1, MQVPN_CTX_IP, buf, 8 + sizeof(pkt), &b, &a),
+              0);
+    ASSERT_EQ(memcmp(&a, &b, sizeof(a)), 0);
+}
+
+TEST(client_ctx2_short_dropped)
+{
+    uint8_t buf[MQVPN_REORDER_HDR_LEN - 1] = {0};
+    ASSERT_EQ(
+        dgram_to_connected_client(1, 1, MQVPN_CTX_REORDER, buf, sizeof(buf), NULL, NULL),
+        0);
 }
 
 /* ── Main ── */
@@ -4942,6 +5102,7 @@ main(void)
     run_headers_interim_1xx_not_a_failure();
     run_headers_malformed_status_length_latches_failure();
     run_reorder_echo_ignored_outside_deciding_200_section();
+    run_echo_v1_rejected();
     run_reorder_echo_in_deciding_200_section_sets_flag();
     run_mss_update_reserves_reorder_header();
     run_scan_headers_sched_echo_on_200();
@@ -5019,10 +5180,16 @@ main(void)
     run_redundant_tables_full_fall_back();
     run_dgram_queue_drops_leave_no_reorder_gap();
     run_dgram_frame_rejects_bad_params();
+    run_frame_raw_fallback_matches_plain_frame();
     run_redundant_lane_raw_with_reorder();
     run_client_unknown_ctx_dropped();
     run_client_wrong_qsid_dropped();
     run_client_ctx0_delivered();
+    run_client_ctx2_registered_delivered();
+    run_client_ctx2_before_tunnel_dropped();
+    run_client_ctx2_reorder_off_dropped();
+    run_client_ctx0_non_ip_dropped();
+    run_client_ctx2_short_dropped();
     run_set_server_addr_learns_dialed_address();
     run_set_server_addr_reads_only_what_it_is_given();
 

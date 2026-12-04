@@ -927,8 +927,7 @@ main(void)
     if (rc == 0) {
         uint8_t inner_pkt[40];
         memset(inner_pkt, 0, sizeof(inner_pkt));
-        inner_pkt[0] = 0x45; /* IPv4, IHL=5 — classified RAW by
-                              * mqvpn_reorder_classify_byte (nibble 4). */
+        inner_pkt[0] = 0x45; /* IPv4, IHL=5 */
         inner_pkt[3] = 40;   /* total length */
         inner_pkt[8] = 64;   /* TTL > 1, so forward_inner_ip forwards rather
                               * than ICMP Time-Exceeded-ing it. */
@@ -960,7 +959,7 @@ main(void)
             frame_live, sizeof(frame_live), &fw_live, req3_stream_id, MQVPN_CTX_IP,
             inner_live, sizeof(inner_live));
 
-        /* A Context ID other than 0 on the LIVE stream (4: one-byte, 64:
+        /* A Context ID unknown to the server on the LIVE stream (4: one-byte, 64:
          * two-byte varint) carries a valid packet but must be dropped
          * (RFC 9484 §6), so the exactly-one-delivery assertion below also
          * covers it. */

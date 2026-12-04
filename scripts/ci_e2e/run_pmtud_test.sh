@@ -18,7 +18,7 @@
 # With --ipv6 the underlay between client and server is IPv6.
 #
 # With --inner-ipv6-reorder the tunnel also carries IPv6 and both ends turn
-# on reorder, whose 8-byte header the start size must leave room for: the
+# on reorder, whose 7-byte header the start size must leave room for: the
 # tunnel comes up, and in step 4 the link shrinks to the start size, the
 # smallest an IPv6 tunnel can use, instead of below it.
 #
@@ -78,14 +78,14 @@ MID_MTU=1450
 SHRUNK_MTU=1400
 SMALL_MTU=$((1340 + OVERHEAD - 78)) # below the start size (1358 / 1378)
 TUNNEL_IP6="fd00:abcd::1"
-REORDER_HDR=8
+REORDER_HDR=7
 INNER_HDR=$((INNER6 * REORDER_HDR)) # what reorder takes from the TUN MTU
 # the link that carries packets of the start size and no larger: a TUN MTU
 # of 1280 plus the reorder header
 BASE_MTU=$((1280 + REORDER_HDR + OVERHEAD))
 if [ "$INNER6" -eq 1 ]; then
     # every step is 40 bytes or more: a full packet without an ACK is 16
-    # bytes below the largest, and 8 more when its flow carries no reorder
+    # bytes below the largest, and 7 more when its flow carries no reorder
     # header (no [ReorderRule] here), so it still fits a link shrunk by less
     SHRUNK_MTU=$((BASE_MTU + 40))
     MID_MTU=$((SHRUNK_MTU + 50))
