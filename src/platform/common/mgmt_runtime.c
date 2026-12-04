@@ -33,11 +33,10 @@ mgmt_runtime_start(mgmt_runtime_t *rt, struct event_base *eb,
         return -1;
     }
 
-    rt->ctx.endpoint_version = mqvpn_version_string();
-    rt->ctx.capabilities = NULL;
-    rt->ctx.n_capabilities = 0;
+    rt->core.endpoint_version = mqvpn_version_string();
+    rt->core.provider = NULL;
     mgmt_conn_limits_default(&limits);
-    rt->endpoint = mgmt_endpoint_new(eb, &rt->ctx, &limits);
+    rt->endpoint = mgmt_endpoint_new(eb, &rt->core, &limits);
     if (!rt->endpoint ||
         !mgmt_endpoint_add_listener(rt->endpoint, mgmt_listen_fd(rt->listener),
                                     MGMT_ROLE_ADMIN, rt->path)) {

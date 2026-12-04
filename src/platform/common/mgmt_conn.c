@@ -86,7 +86,7 @@ struct mgmt_listener {
 
 struct mgmt_endpoint {
     struct event_base *eb;
-    mgmt_endpoint_ctx_t ctx;
+    mgmt_core_t *core; /* not owned */
     mgmt_conn_limits_t lim;
     struct event *resume;
     struct event *backoff; /* one-shot: listeners stay disabled after an accept error */
@@ -383,7 +383,7 @@ dispatch_one(mgmt_conn_t *c)
     if (n && buf[n - 1] == '\r') n--;
     was_done = c->st.handshake_done;
     c->l->cnt.dispatched++;
-    rc = mgmt_dispatch_line(&ep->ctx, &c->st, buf, n, &out, &err);
+    rc = mgmt_dispatch_line(ep->core, &c->st, buf, n, &out, &err);
     free(buf);
     if (err == CMP_E_INVALID_REQUEST || err == CMP_E_PARSE_ERROR ||
         err == CMP_E_INVALID_PARAMS) {
@@ -461,13 +461,13 @@ resume_cb(evutil_socket_t fd, short what, void *arg)
 }
 
 mgmt_endpoint_t *
-mgmt_endpoint_new(struct event_base *eb, const mgmt_endpoint_ctx_t *ctx,
+mgmt_endpoint_new(struct event_base *eb, mgmt_core_t *core,
                   const mgmt_conn_limits_t *limits)
 {
     mgmt_endpoint_t *ep = calloc(1, sizeof(*ep));
     if (!ep) return NULL;
     ep->eb = eb;
-    ep->ctx = *ctx;
+    ep->core = core;
     ep->lim = *limits;
     /* a 0 budget would re-arm the 0 ms resume timer forever */
     if (ep->lim.request_budget_per_loop < 1) ep->lim.request_budget_per_loop = 1;

@@ -19,7 +19,7 @@ struct mqvpn_client_cfg_s;
 typedef struct {
     mgmt_listen_t *listener;
     mgmt_endpoint_t *endpoint;
-    mgmt_endpoint_ctx_t ctx; /* the endpoint refers to endpoint_version */
+    mgmt_core_t core; /* the endpoint keeps a pointer to it */
     char path[CMP_ENDPOINT_MAX];
 } mgmt_runtime_t;
 

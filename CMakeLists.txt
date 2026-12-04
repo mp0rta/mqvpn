@@ -487,6 +487,8 @@ add_library(mqvpn_mgmt STATIC
     src/mgmt/mgmt_rpc.c
     src/mgmt/mgmt_dispatch.c
     src/mgmt/mgmt_system.c
+    src/mgmt/mgmt_methods.c
+    src/mgmt/mgmt_param.c
 )
 target_include_directories(mqvpn_mgmt PUBLIC
     ${CMAKE_SOURCE_DIR}/include ${CMAKE_SOURCE_DIR}/src
@@ -1791,5 +1793,14 @@ if(NOT ANDROID_CROSS_COMPILE)
     get_target_property(_ctl_libs mqvpnctl LINK_LIBRARIES)
     if(_ctl_libs MATCHES "mqvpn_lib|xquic|event")
         message(FATAL_ERROR "mqvpnctl must not link libmqvpn, xquic or libevent: ${_ctl_libs}")
+    endif()
+endif()
+
+# Same gate for the protocol core (LINK_LIBRARIES is the direct list; a
+# target_link_libraries(mqvpn_mgmt ...) anywhere above is already visible here).
+if(TARGET mqvpn_mgmt)
+    get_target_property(_mgmt_libs mqvpn_mgmt LINK_LIBRARIES)
+    if(_mgmt_libs MATCHES "mqvpn_lib|xquic|event")
+        message(FATAL_ERROR "mqvpn_mgmt must not link libmqvpn, xquic or libevent: ${_mgmt_libs}")
     endif()
 endif()

@@ -139,10 +139,10 @@ main(int argc, char **argv)
         return 1;
     }
 
+    mgmt_core_t core = {.endpoint_version = version}; /* outlives the endpoint */
     mgmt_endpoint_t *ep = NULL;
     struct event *lev = NULL;
     if (!no_accept) {
-        mgmt_endpoint_ctx_t ctx = {.endpoint_version = version};
         mgmt_conn_limits_t lim;
         mgmt_conn_limits_default(&lim);
         if (budget >= 0) lim.request_budget_per_loop = (uint32_t)budget;
@@ -158,7 +158,7 @@ main(int argc, char **argv)
                 return 1;
             }
         } else {
-            ep = mgmt_endpoint_new(g_eb, &ctx, &lim);
+            ep = mgmt_endpoint_new(g_eb, &core, &lim);
             if (!ep || !mgmt_endpoint_add_listener(ep, mgmt_listen_fd(l), MGMT_ROLE_ADMIN,
                                                    path)) {
                 fprintf(stderr, "mgmt_endpoint_host: cannot start the endpoint\n");
