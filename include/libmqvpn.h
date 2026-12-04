@@ -733,6 +733,11 @@ MQVPN_API int mqvpn_config_set_reinjection_deadline_params(mqvpn_config_t *cfg,
 #define MQVPN_REDUNDANT_MAX_PORTS 16
 MQVPN_API int mqvpn_config_set_redundant(mqvpn_config_t *cfg, int enabled,
                                          const uint16_t *ports, size_t n_ports);
+
+/* Duplicate removal for redundant mode (client and server; default on): the
+ * server forwards only the first copy of each packet. Returns
+ * MQVPN_ERR_INVALID_ARG for a NULL cfg. */
+MQVPN_API int mqvpn_config_set_redundant_dedup(mqvpn_config_t *cfg, int enabled);
 MQVPN_API int mqvpn_config_set_log_level(mqvpn_config_t *cfg, mqvpn_log_level_t level);
 MQVPN_API int mqvpn_config_set_multipath(mqvpn_config_t *cfg, int enable);
 MQVPN_API int mqvpn_config_set_reconnect(mqvpn_config_t *cfg, int enable,

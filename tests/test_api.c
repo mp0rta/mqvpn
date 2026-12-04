@@ -770,6 +770,20 @@ TEST(config_set_redundant_validates)
     mqvpn_config_free(cfg);
 }
 
+TEST(config_redundant_dedup)
+{
+    mqvpn_config_t *cfg = mqvpn_config_new();
+    ASSERT_EQ(cfg->redundant_dedup, 1);
+    ASSERT_EQ(mqvpn_config_set_redundant_dedup(NULL, 1), MQVPN_ERR_INVALID_ARG);
+    ASSERT_EQ(mqvpn_config_set_redundant_dedup(cfg, 0), MQVPN_OK);
+    ASSERT_EQ(cfg->redundant_dedup, 0);
+    ASSERT_EQ(mqvpn_config_set_redundant_dedup(cfg, 5), MQVPN_OK);
+    ASSERT_EQ(cfg->redundant_dedup, 1);
+    ASSERT_EQ(mqvpn_config_load_json(cfg, "{\"redundant_dedup\":false}"), MQVPN_OK);
+    ASSERT_EQ(cfg->redundant_dedup, 0);
+    mqvpn_config_free(cfg);
+}
+
 TEST(config_json_redundant)
 {
     mqvpn_config_t *cfg = mqvpn_config_new();
@@ -5092,6 +5106,7 @@ main(void)
     run_config_load_json();
     run_config_set_redundant_validates();
     run_config_json_redundant();
+    run_config_redundant_dedup();
     run_config_load_json_pin();
     run_config_load_json_duplicate_users_last_wins();
     run_config_load_json_invalid_users();

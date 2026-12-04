@@ -46,6 +46,7 @@ typedef struct mqvpn_client_cfg_s {
     int reinj_hard_deadline_ms;        /* deadline mode */
     int reinj_deadline_lower_bound_ms; /* deadline mode */
     int redundant;                     /* send UDP on every path */
+    int redundant_dedup;               /* drop duplicate copies */
     uint16_t redundant_ports[MQVPN_REDUNDANT_MAX_PORTS]; /* empty = all UDP */
     int n_redundant_ports;
     mqvpn_reorder_config_t

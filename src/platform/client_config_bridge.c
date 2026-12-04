@@ -66,6 +66,8 @@ mqvpn_platform_apply_client_config(mqvpn_config_t *lib_cfg, const mqvpn_client_c
     SET("redundant settings",
         mqvpn_config_set_redundant(lib_cfg, cfg->redundant, cfg->redundant_ports,
                                    (size_t)cfg->n_redundant_ports));
+    SET("redundant_dedup",
+        mqvpn_config_set_redundant_dedup(lib_cfg, cfg->redundant_dedup));
     SET("init_max_path_id",
         mqvpn_config_set_init_max_path_id(lib_cfg, cfg->init_max_path_id));
     SET("bbr2_fast_convergence",

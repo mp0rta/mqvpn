@@ -147,7 +147,8 @@ top-level keys in JSON: `mtu` (`MTU`), `path_mtu` (`PathMTU`), `pmtud`
 (`Reinjection`), `reinjection_srtt_factor_pct` (`ReinjectionSrttFactorPct`),
 `reinjection_hard_deadline_ms` (`ReinjectionHardDeadlineMs`),
 `reinjection_deadline_lower_bound_ms` (`ReinjectionDeadlineLowerBoundMs`),
-`redundant` (`Redundant`) and `redundant_ports` (`RedundantPorts`).
+`redundant` (`Redundant`), `redundant_ports` (`RedundantPorts`) and
+`redundant_dedup` (`RedundantDedup`).
 
 ## Multi-User Authentication
 
@@ -246,6 +247,7 @@ In JSON, use `auth_key` on both client and server (as in the examples above).
 | `ReinjectionDeadlineLowerBoundMs` | `deadline` mode: lower clamp; values above the hard deadline are clamped down to it (`1`–`60000`) | `20` |
 | `Redundant` | Client only. When `true`, copies of outgoing UDP packets are sent over more than one path at once, which helps live streams keep going when a path drops. That traffic uses up to twice the data with two paths, three times with three. Every connection should be fast enough to carry that traffic on its own (recommended); if your connections are often slower, leave it off. See [Redundant mode](./multipath#redundant-mode). | `false` |
 | `RedundantPorts` | Client only. Comma-separated destination ports (at most 16 entries) to duplicate when `Redundant = true`; empty duplicates all UDP. With `Redundant = true`, an invalid list stops the client at startup. | empty |
+| `RedundantDedup` | With `Redundant = true`, the server forwards only the first copy of each packet. Needs this version on both ends; otherwise copies reach the application as before. Set `false` on either end to let copies through. | `true` |
 
 A server of this version tells each connected client which scheduler it uses for that client, even when `AllowClientScheduler` is `false`. A client that sets `RequestServerScheduler` logs `server scheduler: <name> (requested <name>)` after it connects.
 

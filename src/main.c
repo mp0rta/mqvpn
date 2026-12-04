@@ -803,6 +803,7 @@ build_client_cfg(const mqvpn_file_config_t *f, const struct eff_settings *eff,
         .reinj_hard_deadline_ms = f->reinjection_hard_deadline_ms,
         .reinj_deadline_lower_bound_ms = f->reinjection_deadline_lower_bound_ms,
         .redundant = f->redundant,
+        .redundant_dedup = f->redundant_dedup,
         .n_redundant_ports = eff->n_redundant_ports,
         /* INI [Reorder]/[ReorderRule]; always valid (mqvpn_config_defaults
          * seeds mode OFF even with no [Reorder] section). No CLI flags in v1. */
@@ -923,6 +924,7 @@ build_server_cfg(const mqvpn_file_config_t *f, const struct eff_settings *eff,
         .reinj_srtt_factor_pct = f->reinjection_srtt_factor_pct,
         .reinj_hard_deadline_ms = f->reinjection_hard_deadline_ms,
         .reinj_deadline_lower_bound_ms = f->reinjection_deadline_lower_bound_ms,
+        .redundant_dedup = f->redundant_dedup,
         /* INI [Reorder]/[ReorderRule]; always valid (mqvpn_config_defaults
          * seeds mode OFF even with no [Reorder] section). No CLI flags in v1. */
         .reorder = f->reorder,

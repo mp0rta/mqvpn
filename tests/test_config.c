@@ -2771,6 +2771,24 @@ test_json_bool_strict(void)
 #define PARITY_PIN "I7FvtHlDziB1xdZGyn_LS3mEDKTQoCGvgGp4_4HRzvM"
 
 static void
+test_redundant_dedup_default_true(void)
+{
+    mqvpn_file_config_t c;
+    mqvpn_config_defaults(&c);
+    ASSERT_EQ_INT(c.redundant_dedup, 1, "defaults redundant_dedup");
+
+    mqvpn_config_defaults(&c);
+    char *path = write_tmp("[Multipath]\n");
+    ASSERT_EQ_INT(mqvpn_config_load(&c, path), 0, "empty ini");
+    unlink(path);
+    ASSERT_EQ_INT(c.redundant_dedup, 1, "empty ini redundant_dedup");
+
+    mqvpn_config_defaults(&c);
+    ASSERT_EQ_INT(mqvpn_config_load_json_filecfg(&c, "{}"), 0, "empty json");
+    ASSERT_EQ_INT(c.redundant_dedup, 1, "empty json redundant_dedup");
+}
+
+static void
 test_ini_json_scalar_parity(void)
 {
     /* Every scalar key, non-default value. Complex keys (DNS/User/Path/
@@ -2817,6 +2835,7 @@ test_ini_json_scalar_parity(void)
                       "ReinjectionHardDeadlineMs = 300\n"
                       "ReinjectionDeadlineLowerBoundMs = 10\n"
                       "Redundant = true\n"
+                      "RedundantDedup = false\n"
                       "Bbr2FastConvergence = false\n"
                       "Bbr2RttvarCompensation = false\n"
                       "[Reorder]\n"
@@ -2886,6 +2905,7 @@ test_ini_json_scalar_parity(void)
                        "\"reinjection_hard_deadline_ms\":300,"
                        "\"reinjection_deadline_lower_bound_ms\":10,"
                        "\"redundant\":true,"
+                       "\"redundant_dedup\":false,"
                        "\"bbr2_fast_convergence\":false,"
                        "\"bbr2_rttvar_compensation\":false,"
                        "\"reorder\":{"
@@ -2956,6 +2976,8 @@ test_ini_json_scalar_parity(void)
                   "parity reinjection_deadline_lower_bound_ms");
     ASSERT_EQ_INT(a.redundant, 1, "parity ini redundant");
     ASSERT_EQ_INT(b.redundant, 1, "parity json redundant");
+    ASSERT_EQ_INT(a.redundant_dedup, 0, "parity ini redundant_dedup");
+    ASSERT_EQ_INT(b.redundant_dedup, 0, "parity json redundant_dedup");
     ASSERT_EQ_STR(a.auth_key, b.auth_key, "parity auth_key");
     ASSERT_EQ_STR(a.server_auth_key, b.server_auth_key, "parity server_auth_key");
     ASSERT_EQ_INT(a.reorder.mode, b.reorder.mode, "parity reorder mode");
@@ -3464,6 +3486,7 @@ main(void)
     test_client_mgmt_socket_mode();
     test_client_mgmt_long_values_rejected();
     test_ini_json_scalar_parity();
+    test_redundant_dedup_default_true();
     test_redundant_ports_ini_json();
     test_redundant_ini_bool();
     test_json_bool_strict();
