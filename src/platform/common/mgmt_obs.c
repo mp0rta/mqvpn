@@ -9,24 +9,25 @@
 #  include <windows.h>
 #else
 #  include <sys/time.h>
+#  include <time.h>
 #endif
 
 void
 mgmt_obs_on_state(mgmt_obs_t *o, mqvpn_client_state_t old_s, mqvpn_client_state_t new_s,
-                  uint64_t now_ms)
+                  uint64_t mono_ms)
 {
     if (new_s == MQVPN_STATE_ESTABLISHED) {
-        o->connected_at_ms = now_ms;
+        o->connected_mono_ms = mono_ms;
         o->last_error_code = 0;
         if (o->established_once) o->reconnect_count++;
         o->established_once = 1;
     } else if (old_s == MQVPN_STATE_ESTABLISHED) {
-        o->connected_at_ms = 0;
+        o->connected_mono_ms = 0;
     }
     /* no tunnel while down: the server's scheduler is unknown */
     if (new_s == MQVPN_STATE_RECONNECTING || new_s == MQVPN_STATE_CLOSED)
         o->has_server_scheduler = 0;
-    if (new_s != MQVPN_STATE_RECONNECTING) o->next_retry_at_ms = 0;
+    if (new_s != MQVPN_STATE_RECONNECTING) o->next_retry_mono_ms = 0;
 }
 
 void
@@ -36,9 +37,9 @@ mgmt_obs_on_closed(mgmt_obs_t *o, mqvpn_error_t reason)
 }
 
 void
-mgmt_obs_on_reconnect_scheduled(mgmt_obs_t *o, int delay_sec, uint64_t now_ms)
+mgmt_obs_on_reconnect_scheduled(mgmt_obs_t *o, int delay_sec, uint64_t mono_ms)
 {
-    o->next_retry_at_ms = now_ms + (uint64_t)delay_sec * 1000u;
+    o->next_retry_mono_ms = mono_ms + (uint64_t)delay_sec * 1000u;
 }
 
 void
@@ -50,6 +51,22 @@ mgmt_obs_on_tunnel_info(mgmt_obs_t *o, const mqvpn_tunnel_info_t *info)
         o->has_server_scheduler = info->has_server_scheduler;
         o->server_scheduler = info->server_scheduler;
     }
+}
+
+uint64_t
+mgmt_obs_mono_ms(void)
+{
+#ifdef _WIN32
+    return GetTickCount64(); /* counts sleep and hibernate; never steps */
+#else
+    struct timespec ts;
+#  ifdef CLOCK_BOOTTIME
+    clock_gettime(CLOCK_BOOTTIME, &ts);
+#  else
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+#  endif
+    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+#endif
 }
 
 uint64_t

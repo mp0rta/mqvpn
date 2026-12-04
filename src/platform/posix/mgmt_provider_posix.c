@@ -116,14 +116,15 @@ prov_snapshot(void *ctx, mgmt_snapshot_t *out)
 
     out->pid = (int64_t)getpid();
     out->now_ms = mgmt_obs_now_ms();
-    out->started_at_ms = o->started_at_ms;
-    out->connected_at_ms = o->connected_at_ms;
+    out->mono_now_ms = mgmt_obs_mono_ms();
+    out->started_mono_ms = o->started_mono_ms;
+    out->connected_mono_ms = o->connected_mono_ms;
     out->reconnect_count = o->reconnect_count;
     out->last_error_code = o->last_error_code;
     if (o->last_error_code)
         snprintf(out->last_error, sizeof(out->last_error), "%s",
                  mqvpn_error_string((mqvpn_error_t)o->last_error_code));
-    out->next_retry_at_ms = o->next_retry_at_ms;
+    out->next_retry_mono_ms = o->next_retry_mono_ms;
 
     snprintf(out->scheduler_requested, sizeof(out->scheduler_requested), "%s",
              mqvpn_sched_to_name((mqvpn_scheduler_t)cfg->scheduler));

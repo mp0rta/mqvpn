@@ -5,7 +5,9 @@
  * mgmt_obs.h — what the management endpoint reports about the session and
  * cannot read back from libmqvpn: when it connected, how often it
  * reconnected, the last error, the retry deadline. Fed from the platform's
- * existing callbacks; times are passed in so it can be tested.
+ * existing callbacks; times are passed in so it can be tested. Every time it
+ * stores is a reading of mgmt_obs_mono_ms(), so no step of the wall clock
+ * can change a duration; the provider converts at snapshot time.
  */
 #ifndef MQVPN_MGMT_OBS_H
 #define MQVPN_MGMT_OBS_H
@@ -15,7 +17,7 @@
 #include <stdint.h>
 
 typedef struct {
-    uint64_t started_at_ms, connected_at_ms, next_retry_at_ms;
+    uint64_t started_mono_ms, connected_mono_ms, next_retry_mono_ms;
     uint32_t reconnect_count;
     int established_once;
     int32_t last_error_code; /* mqvpn_error_t, 0 = none */
@@ -23,12 +25,17 @@ typedef struct {
 } mgmt_obs_t;
 
 void mgmt_obs_on_state(mgmt_obs_t *o, mqvpn_client_state_t old_s,
-                       mqvpn_client_state_t new_s, uint64_t now_ms);
+                       mqvpn_client_state_t new_s, uint64_t mono_ms);
 void mgmt_obs_on_closed(mgmt_obs_t *o, mqvpn_error_t reason);
-void mgmt_obs_on_reconnect_scheduled(mgmt_obs_t *o, int delay_sec, uint64_t now_ms);
+void mgmt_obs_on_reconnect_scheduled(mgmt_obs_t *o, int delay_sec, uint64_t mono_ms);
 void mgmt_obs_on_tunnel_info(mgmt_obs_t *o, const mqvpn_tunnel_info_t *info);
 
-/* UTC epoch milliseconds. */
+/* Milliseconds on a clock that never steps and keeps counting through suspend
+ * (CLOCK_BOOTTIME; QueryInterruptTime or GetTickCount64 on Windows). Origin
+ * unspecified; compare only with other readings. */
+uint64_t mgmt_obs_mono_ms(void);
+
+/* UTC epoch milliseconds (the wall clock; it can step). */
 uint64_t mgmt_obs_now_ms(void);
 
 #endif /* MQVPN_MGMT_OBS_H */

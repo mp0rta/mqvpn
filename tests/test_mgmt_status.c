@@ -64,7 +64,8 @@ fake_init(mgmt_fake_t *f)
     f->state = MQVPN_STATE_ESTABLISHED;
     f->snap.pid = 1234;
     f->snap.now_ms = 1761219245000ULL - 100000;
-    f->snap.started_at_ms = f->snap.now_ms - 8200000;
+    f->snap.mono_now_ms = 500000000;
+    f->snap.started_mono_ms = f->snap.mono_now_ms - 8200000;
     strcpy(f->snap.scheduler_requested, "wlb");
     strcpy(f->snap.scheduler_applied, "wlb");
     strcpy(f->snap.congestion_control, "bbr2");
@@ -95,7 +96,7 @@ test_status_connected(void)
     puts("test_status_connected");
     mgmt_fake_t f;
     fake_init(&f);
-    f.snap.connected_at_ms = f.snap.now_ms - 6138000;
+    f.snap.connected_mono_ms = f.snap.mono_now_ms - 6138000;
     mgmt_core_t core = {"9.9.9-test", mgmt_fake_provider(&f)};
     yyjson_doc *d = status_req(&core);
     CHECK(d != NULL);
@@ -136,7 +137,7 @@ test_status_reconnecting(void)
     f.state = MQVPN_STATE_RECONNECTING;
     f.snap.last_error_code = MQVPN_ERR_CLOSED;
     strcpy(f.snap.last_error, "connection closed");
-    f.snap.next_retry_at_ms = 1761219245000ULL;
+    f.snap.next_retry_mono_ms = f.snap.mono_now_ms + 100000;
     f.snap.reconnect_count = 2;
     mgmt_core_t core = {"9.9.9-test", mgmt_fake_provider(&f)};
     yyjson_doc *d = status_req(&core);
@@ -155,13 +156,72 @@ test_status_reconnecting(void)
     yyjson_doc_free(d);
 }
 
+/* The wall clock stepped between "connected" and "now" (NTP after boot, an
+ * admin): durations and the two derived instants must follow the monotonic
+ * clock only. */
+static void
+check_clock_step(uint64_t wall_now_ms, int reconnecting)
+{
+    mgmt_fake_t f;
+    fake_init(&f);
+    f.snap.now_ms = wall_now_ms;
+    f.snap.connected_mono_ms = f.snap.mono_now_ms - 6138000;
+    if (reconnecting) {
+        f.state = MQVPN_STATE_RECONNECTING;
+        f.snap.connected_mono_ms = 0;
+        f.snap.next_retry_mono_ms = f.snap.mono_now_ms + 5000;
+    }
+    mgmt_core_t core = {"9.9.9-test", mgmt_fake_provider(&f)};
+    yyjson_doc *d = status_req(&core);
+    CHECK(d != NULL);
+    if (!d) return;
+    yyjson_val *r = result_of(d);
+    CHECK(yyjson_get_uint(path(r, "client_process", "uptime_seconds")) == 8200);
+    char want[32];
+    if (reconnecting) {
+        mgmt_fmt_utc_ms(wall_now_ms + 5000, want, sizeof(want));
+        CHECK(strcmp(yyjson_get_str(path(r, "session", "next_retry_at")), want) == 0);
+    } else {
+        CHECK(yyjson_get_uint(path(r, "session", "uptime_seconds")) == 6138);
+        mgmt_fmt_utc_ms(wall_now_ms - 6138000, want, sizeof(want));
+        CHECK(strcmp(yyjson_get_str(path(r, "session", "connected_at")), want) == 0);
+    }
+    yyjson_doc_free(d);
+}
+
+static void
+test_status_wall_clock_step(void)
+{
+    puts("test_status_wall_clock_step");
+    uint64_t base = 1761219245000ULL;
+    check_clock_step(base + 315360000000ULL, 0); /* +10 years */
+    check_clock_step(base - 3600000ULL, 0);      /* -1 hour */
+    check_clock_step(base + 315360000000ULL, 1);
+    check_clock_step(base - 3600000ULL, 1);
+
+    /* a retry time that is already past reads as now */
+    mgmt_fake_t f;
+    fake_init(&f);
+    f.state = MQVPN_STATE_RECONNECTING;
+    f.snap.next_retry_mono_ms = f.snap.mono_now_ms - 3000;
+    mgmt_core_t core = {"9.9.9-test", mgmt_fake_provider(&f)};
+    yyjson_doc *d = status_req(&core);
+    CHECK(d != NULL);
+    if (!d) return;
+    char want[32];
+    mgmt_fmt_utc_ms(f.snap.now_ms, want, sizeof(want));
+    CHECK(strcmp(yyjson_get_str(path(result_of(d), "session", "next_retry_at")), want) ==
+          0);
+    yyjson_doc_free(d);
+}
+
 static void
 test_status_next_retry_only_while_reconnecting(void)
 {
     puts("test_status_next_retry_only_while_reconnecting");
     mgmt_fake_t f;
     fake_init(&f);
-    f.snap.next_retry_at_ms = 1761219245000ULL;
+    f.snap.next_retry_mono_ms = f.snap.mono_now_ms + 100000;
     mgmt_core_t core = {"9.9.9-test", mgmt_fake_provider(&f)};
     yyjson_doc *d = status_req(&core);
     CHECK(d != NULL);
@@ -463,6 +523,7 @@ main(void)
     test_status_connected();
     test_status_reconnecting();
     test_status_next_retry_only_while_reconnecting();
+    test_status_wall_clock_step();
     test_status_no_client();
     test_status_state_out_of_range();
     test_status_bool_fields();
