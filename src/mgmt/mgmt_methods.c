@@ -27,6 +27,11 @@ static const mgmt_method_t k_table[] = {
      .requires_handshake = 1,
      .min_role = MGMT_ROLE_ADMIN,
      .fn = mgmt_sys_ping},
+    {.name = "status.get",
+     .capability = "status",
+     .requires_handshake = 1,
+     .min_role = MGMT_ROLE_ADMIN,
+     .fn = mgmt_status_get},
 };
 
 const mgmt_method_t *

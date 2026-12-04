@@ -4,14 +4,14 @@
 #ifndef MGMT_DISPATCH_H
 #define MGMT_DISPATCH_H
 
+#include "mgmt_provider.h"
 #include "mgmt_rpc.h"
 
+#include <stdbool.h>
 #include <stdint.h>
 
 typedef enum { MGMT_ROLE_USER = 0, MGMT_ROLE_ADMIN = 1 } mgmt_role_t;
 const char *mgmt_role_name(mgmt_role_t r); /* "user" / "admin" */
-
-struct mgmt_provider; /* defined with the first domain that needs it */
 
 /* Shared by every connection of one endpoint; must outlive the endpoint. */
 typedef struct mgmt_core {
@@ -59,6 +59,13 @@ int mgmt_sys_hello(mgmt_call_t *c, yyjson_mut_val **result);
 int mgmt_sys_version(mgmt_call_t *c, yyjson_mut_val **result);
 int mgmt_sys_capabilities(mgmt_call_t *c, yyjson_mut_val **result);
 int mgmt_sys_ping(mgmt_call_t *c, yyjson_mut_val **result);
+
+/* domain handlers and the helpers they share */
+int mgmt_status_get(mgmt_call_t *c, yyjson_mut_val **result);
+/* Add the six traffic counters to object o. false = out of memory. */
+bool mgmt_add_traffic(yyjson_mut_doc *d, yyjson_mut_val *o, const mqvpn_stats_t *st);
+/* ms since the epoch -> "2026-10-23T13:14:18.421Z"; len >= 32. */
+void mgmt_fmt_utc_ms(uint64_t ms, char *buf, size_t len);
 
 /* Handle one request line (no LF). 0 = *out holds one reply line (malloc'd,
  * LF-terminated); 1 = notification, no reply (*out untouched); -1 = even the

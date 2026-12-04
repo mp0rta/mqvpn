@@ -206,7 +206,7 @@ dispatch_hello_ok(void)
                  g_core.endpoint_version) == 0);
     yyjson_val *caps = yyjson_obj_get(r, "capabilities");
     CHECK(yyjson_is_arr(caps) &&
-          yyjson_arr_size(caps) == 0 /* system.* rows add no capability */);
+          yyjson_arr_size(caps) == 1 /* only status.get names a capability */);
     CHECK(conn.handshake_done == 1);
     yyjson_doc_free(d);
 }
@@ -368,7 +368,7 @@ dispatch_method_not_found(void)
 {
     puts("dispatch_method_not_found");
     expect_err("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"rpc.x\"}", -32601, 1, 2);
-    expect_err("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"status.get\"}", -32601, 1, 2);
+    expect_err("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"no.such\"}", -32601, 1, 2);
 }
 
 static int
@@ -529,7 +529,7 @@ dispatch_table_sanity(void)
     puts("dispatch_table_sanity");
     size_t n = 0;
     const mgmt_method_t *t = mgmt_method_table(&n);
-    CHECK(t != NULL && n == 4);
+    CHECK(t != NULL && n == 5);
     for (size_t i = 0; t && i < n; i++) {
         CHECK(strncmp(t[i].name, "rpc.", 4) != 0);
         CHECK((t[i].requires_handshake == 0) == (strcmp(t[i].name, "system.hello") == 0));

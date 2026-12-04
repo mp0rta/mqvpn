@@ -32,7 +32,10 @@
     X(NO_ACTIVE_PATH, 1008, "no active path")                   \
     X(PATH_NOT_FOUND, 1009, "path not found")                   \
     X(PATH_VALIDATION_TIMEOUT, 1010, "path validation timeout") \
-    X(MTU_TOO_LARGE, 1011, "mtu too large")
+    X(MTU_TOO_LARGE, 1011, "mtu too large")                     \
+    X(CONNECTION_CLOSED, 1012, "connection closed")             \
+    X(PROTOCOL_UNSUPPORTED, 1013, "protocol unsupported")       \
+    X(ENGINE_FAILED, 1014, "engine failed")
 
 typedef enum {
 #define CMP_X(name, code, msg) CMP_E_##name = (code),
