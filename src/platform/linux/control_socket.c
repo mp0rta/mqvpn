@@ -42,6 +42,7 @@
 
 #include "control_socket.h"
 #include "addr_pool.h"
+#include "json_stats.h"
 #include "json_util.h"
 #include "log.h"
 
@@ -253,15 +254,7 @@ ctrl_cmd_get_stats(yyjson_val *req, char *resp, size_t resp_len, ctrl_socket_t *
     ok &= yyjson_mut_obj_add_uint(doc, root, "dgram_recv", st.dgram_recv);
     ok &= yyjson_mut_obj_add_uint(doc, root, "dgram_lost", st.dgram_lost);
     ok &= yyjson_mut_obj_add_uint(doc, root, "dgram_acked", st.dgram_acked);
-    ok &= yyjson_mut_obj_add_uint(doc, root, "pkts_lane_tcp", st.pkts_lane_tcp);
-    ok &= yyjson_mut_obj_add_uint(doc, root, "pkts_lane_dgram", st.pkts_lane_dgram);
-    ok &= yyjson_mut_obj_add_uint(doc, root, "pkts_lane_raw", st.pkts_lane_raw);
-    ok &= yyjson_mut_obj_add_uint(doc, root, "pkts_lane_tcp_dropped",
-                                  st.pkts_lane_tcp_dropped);
-    ok &= yyjson_mut_obj_add_uint(doc, root, "tcp_flows_active", st.tcp_flows_active);
-    ok &= yyjson_mut_obj_add_uint(doc, root, "tcp_flows_total", st.tcp_flows_total);
-    ok &= yyjson_mut_obj_add_uint(doc, root, "tcp_flows_rejected", st.tcp_flows_rejected);
-    ok &= yyjson_mut_obj_add_uint(doc, root, "raw_markers_active", st.raw_markers_active);
+    ok &= json_stats_add_hybrid(doc, root, &st);
     /* udp_tx_* from the library (it issues those sends); udp_rx_* from the
      * platform's transport getter (RX offload never crosses the library
      * ABI). datagrams/sends and datagrams/receives are the achieved
@@ -269,8 +262,7 @@ ctrl_cmd_get_stats(yyjson_val *req, char *resp, size_t resp_len, ctrl_socket_t *
      * its own syscall, which the one-shot "udp-gso:"/"udp-gro:" startup
      * markers cannot distinguish because they only report the kernel
      * capability probe. */
-    ok &= yyjson_mut_obj_add_uint(doc, root, "udp_tx_sends", st.udp_tx_sends);
-    ok &= yyjson_mut_obj_add_uint(doc, root, "udp_tx_datagrams", st.udp_tx_datagrams);
+    ok &= json_stats_add_udp_tx(doc, root, &st);
     ok &= yyjson_mut_obj_add_uint(doc, root, "udp_rx_receives", rx_receives);
     ok &= yyjson_mut_obj_add_uint(doc, root, "udp_rx_datagrams", rx_datagrams);
     /* Receive-queue drops on the listen socket (datagrams, or whole GRO

@@ -9,6 +9,7 @@
 
 #include "libmqvpn.h"
 #include "mqvpn_internal.h"
+#include "mqvpn_path_stats.h"
 #include "mqvpn_scheduler.h"
 #include "mqvpn_sched_names.h" /* mqvpn_reinj_to_name for the startup log */
 #include "mqvpn_config_rules.h"
@@ -4927,6 +4928,37 @@ mqvpn_client_get_paths(const mqvpn_client_t *c, mqvpn_path_info_t *out, int max_
             const xqc_path_metrics_t *pm = xqc_find_path_metrics(&xstats, p->xqc_path_id);
             if (pm) out[i].srtt_ms = (int)(pm->path_srtt / 1000);
         }
+    }
+    *n_paths = count;
+    free(xstats.paths_info);
+    return MQVPN_OK;
+}
+
+int
+mqvpn_client_get_path_stats(const mqvpn_client_t *c, mqvpn_client_path_stats_t *out,
+                            size_t stride, int max_paths, int *n_paths)
+{
+    if (!c || !out || !n_paths || max_paths < 0) return MQVPN_ERR_INVALID_ARG;
+    if (stride < offsetof(mqvpn_client_path_stats_t, stats)) return MQVPN_ERR_INVALID_ARG;
+
+    xqc_conn_stats_t xstats;
+    memset(&xstats, 0, sizeof(xstats));
+    if (c->engine && c->conn) xstats = xqc_conn_get_stats(c->engine, &c->conn->cid);
+
+    int count = c->n_paths < max_paths ? c->n_paths : max_paths;
+    size_t copy = stride < sizeof(*out) ? stride : sizeof(*out);
+    for (int i = 0; i < count; i++) {
+        const path_entry_t *p = &c->paths[i];
+        mqvpn_client_path_stats_t e;
+        memset(&e, 0, sizeof(e));
+        e.struct_size = sizeof(e);
+        e.handle = p->handle;
+        e.stats.struct_size = sizeof(e.stats);
+        if (p->xquic_path_live) {
+            const xqc_path_metrics_t *pm = xqc_find_path_metrics(&xstats, p->xqc_path_id);
+            if (pm) mqvpn_path_stats_from_metrics(&e.stats, pm);
+        }
+        memcpy((uint8_t *)out + (size_t)i * stride, &e, copy);
     }
     *n_paths = count;
     free(xstats.paths_info);

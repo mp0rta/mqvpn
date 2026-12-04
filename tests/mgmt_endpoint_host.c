@@ -10,9 +10,10 @@
  *
  *   mgmt_endpoint_host <path> [--mode 0660] [--group NAME] [--version STR]
  *       [--budget N] [--handshake-ms N] [--max-conn N] [--silent] [--no-accept]
- *       [--stop-file PATH]
+ *       [--stop-file PATH] [--fake-provider[=noclient]]
  */
 #include "mgmt_conn.h"
+#include "mgmt_fake_provider.h"
 #include "mgmt_listen.h"
 
 #include <event2/event.h>
@@ -68,13 +69,65 @@ silent_accept_cb(evutil_socket_t lfd, short what, void *arg)
         evutil_closesocket(c);
 }
 
+/* Fixed values, so mqvpnctl output is the same on every OS. Path names are
+ * written as UTF-8 byte escapes: the MSVC source charset must not matter. */
+#define JA_ETHERNET_2 \
+    "\xe3\x82\xa4\xe3\x83\xbc\xe3\x82\xb5\xe3\x83\x8d\xe3\x83\x83\xe3\x83\x88 2"
+#define D10            "0123456789"
+#define LONG_IFACE_100 D10 D10 D10 D10 D10 D10 D10 D10 D10 D10
+
+static void
+fake_fill(mgmt_fake_t *f, int noclient)
+{
+    memset(f, 0, sizeof(*f));
+    f->snap.now_ms = 1761219245000ULL;
+    f->snap.process_uptime_ms = 60000;
+    f->snap.reconnect_count = 2;
+    f->snap.last_error_code = MQVPN_ERR_AUTH;
+    snprintf(f->snap.last_error, sizeof(f->snap.last_error), "authentication failed");
+    f->snap.next_retry_at_ms = f->snap.now_ms + 4000;
+    snprintf(f->snap.scheduler_requested, sizeof(f->snap.scheduler_requested), "wlb");
+    snprintf(f->snap.scheduler_applied, sizeof(f->snap.scheduler_applied), "minrtt");
+    snprintf(f->snap.server_host, sizeof(f->snap.server_host), "vpn.example.net");
+    f->snap.server_port = 443;
+    f->state = MQVPN_STATE_RECONNECTING;
+    if (noclient) {
+        f->rc_state = f->rc_stats = f->rc_paths = f->rc_path_stats = f->rc_reorder =
+            MGMT_PROV_UNAVAILABLE;
+        return;
+    }
+    static const struct {
+        int64_t handle;
+        int64_t path_id;
+        const char *name;  /* mqvpn_path_info_t.name (15 chars max) */
+        const char *iface; /* snapshot interface */
+        mqvpn_path_status_t status;
+    } p[3] = {{3, 1, "eth0", "eth0", MQVPN_PATH_ACTIVE},
+              {1, 3, "wan1", LONG_IFACE_100, MQVPN_PATH_STANDBY},
+              {7, 7, "ja", JA_ETHERNET_2, MQVPN_PATH_CLOSED}};
+    f->n_paths = f->snap.n_paths = 3;
+    for (int i = 0; i < 3; i++) {
+        f->paths[i].struct_size = sizeof(f->paths[i]);
+        f->paths[i].handle = p[i].handle;
+        f->paths[i].status = p[i].status;
+        snprintf(f->paths[i].name, sizeof(f->paths[i].name), "%s", p[i].name);
+        f->path_stats[i].struct_size = sizeof(f->path_stats[i]);
+        f->path_stats[i].handle = p[i].handle;
+        f->path_stats[i].stats.path_id = (uint64_t)p[i].path_id;
+        f->path_stats[i].stats.srtt_us = 18200;
+        f->snap.paths[i].handle = p[i].handle;
+        snprintf(f->snap.paths[i].iface, sizeof(f->snap.paths[i].iface), "%s",
+                 p[i].iface);
+    }
+}
+
 static int
 usage(void)
 {
     fprintf(stderr,
             "usage: mgmt_endpoint_host <path> [--mode M] [--group G] [--version V]\n"
             "       [--budget N] [--handshake-ms N] [--max-conn N] [--silent]\n"
-            "       [--no-accept] [--stop-file PATH]\n");
+            "       [--no-accept] [--stop-file PATH] [--fake-provider[=noclient]]\n");
     return 1;
 }
 
@@ -83,13 +136,17 @@ main(int argc, char **argv)
 {
     const char *path = NULL, *mode_s = NULL, *group = NULL, *version = "test";
     long budget = -1, hs_ms = -1, max_conn = -1;
-    int silent = 0, no_accept = 0;
+    int silent = 0, no_accept = 0, fake = 0, fake_noclient = 0;
 
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
         int has_val = i + 1 < argc;
         if (!strcmp(a, "--silent")) {
             silent = 1;
+        } else if (!strcmp(a, "--fake-provider")) {
+            fake = 1;
+        } else if (!strcmp(a, "--fake-provider=noclient")) {
+            fake = fake_noclient = 1;
         } else if (!strcmp(a, "--no-accept")) {
             no_accept = 1;
         } else if (!strcmp(a, "--mode") && has_val) {
@@ -139,10 +196,15 @@ main(int argc, char **argv)
         return 1;
     }
 
+    mgmt_core_t core = {.endpoint_version = version}; /* outlives the endpoint */
+    mgmt_fake_t fk;                                   /* the core borrows its provider */
+    if (fake) {
+        fake_fill(&fk, fake_noclient);
+        core.provider = mgmt_fake_provider(&fk);
+    }
     mgmt_endpoint_t *ep = NULL;
     struct event *lev = NULL;
     if (!no_accept) {
-        mgmt_endpoint_ctx_t ctx = {.endpoint_version = version};
         mgmt_conn_limits_t lim;
         mgmt_conn_limits_default(&lim);
         if (budget >= 0) lim.request_budget_per_loop = (uint32_t)budget;
@@ -158,7 +220,7 @@ main(int argc, char **argv)
                 return 1;
             }
         } else {
-            ep = mgmt_endpoint_new(g_eb, &ctx, &lim);
+            ep = mgmt_endpoint_new(g_eb, &core, &lim);
             if (!ep || !mgmt_endpoint_add_listener(ep, mgmt_listen_fd(l), MGMT_ROLE_ADMIN,
                                                    path)) {
                 fprintf(stderr, "mgmt_endpoint_host: cannot start the endpoint\n");

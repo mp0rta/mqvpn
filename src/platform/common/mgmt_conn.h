@@ -29,8 +29,9 @@ typedef struct {
 } mgmt_conn_limits_t;
 void mgmt_conn_limits_default(mgmt_conn_limits_t *l);
 
-/* NULL = allocation failure. ctx is copied (its arrays must outlive the endpoint). */
-mgmt_endpoint_t *mgmt_endpoint_new(struct event_base *eb, const mgmt_endpoint_ctx_t *ctx,
+/* NULL = allocation failure. core is borrowed, not copied: it must outlive the endpoint
+ * (until mgmt_endpoint_free()). */
+mgmt_endpoint_t *mgmt_endpoint_new(struct event_base *eb, mgmt_core_t *core,
                                    const mgmt_conn_limits_t *limits);
 /* Takes a bound+listening fd (made nonblocking here). Closing it is the caller's job,
  * after mgmt_endpoint_free(). name is for logs. NULL = failure; fd is left open (it may

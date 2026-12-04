@@ -14,9 +14,9 @@ mgmt_role_name(mgmt_role_t r)
 }
 
 int
-mgmt_dispatch_line_ex(const mgmt_method_t *table, size_t n_methods,
-                      const mgmt_endpoint_ctx_t *ep, mgmt_conn_state_t *conn,
-                      const char *line, size_t len, mgmt_line_t *out, int *err_code)
+mgmt_dispatch_line_ex(const mgmt_method_t *table, size_t n_methods, mgmt_core_t *core,
+                      mgmt_conn_state_t *conn, const char *line, size_t len,
+                      mgmt_line_t *out, int *err_code)
 {
     mgmt_request_t req;
     yyjson_val *eid = NULL;
@@ -31,8 +31,8 @@ mgmt_dispatch_line_ex(const mgmt_method_t *table, size_t n_methods,
     if (!doc) goto done;
 
     const mgmt_method_t *m = NULL;
-    yyjson_mut_val *result = NULL, *edata = NULL;
-    const char *emsg = NULL;
+    yyjson_mut_val *result = NULL;
+    mgmt_call_t call = {core, conn, NULL, doc, NULL, NULL, {0}};
 
     if (pr < 0) {
         /* code/eid already set by the parser */
@@ -47,8 +47,8 @@ mgmt_dispatch_line_ex(const mgmt_method_t *table, size_t n_methods,
         else if (conn->role < m->min_role)
             code = CMP_E_PERMISSION_DENIED;
         else {
-            mgmt_call_t call = {ep, conn, req.params, doc};
-            code = m->fn(&call, &result, &emsg, &edata);
+            call.params = req.params;
+            code = m->fn(&call, &result);
             if (code != 0 && !cmp_error_name(code)) code = CMP_E_INTERNAL_ERROR;
             if (code == 0 && !result) code = CMP_E_INTERNAL_ERROR;
         }
@@ -59,7 +59,8 @@ mgmt_dispatch_line_ex(const mgmt_method_t *table, size_t n_methods,
         rc = r < 0 ? -1 : 0;
         if (r == 1) code = CMP_E_RESPONSE_TOO_LARGE;
         if (r == 2) code = CMP_E_INTERNAL_ERROR;
-    } else if (mgmt_rpc_error_line(doc, eid, code, emsg, edata, out) == 0) {
+    } else if (mgmt_rpc_error_line(doc, eid, code, call.err_msg, call.err_data, out) ==
+               0) {
         rc = 0;
     } else {
         /* error body not serializable (e.g. invalid UTF-8 message): plain internal error
@@ -78,10 +79,10 @@ done:
 }
 
 int
-mgmt_dispatch_line(const mgmt_endpoint_ctx_t *ep, mgmt_conn_state_t *conn,
-                   const char *line, size_t len, mgmt_line_t *out, int *err_code)
+mgmt_dispatch_line(mgmt_core_t *core, mgmt_conn_state_t *conn, const char *line,
+                   size_t len, mgmt_line_t *out, int *err_code)
 {
     size_t n = 0;
     const mgmt_method_t *t = mgmt_method_table(&n);
-    return mgmt_dispatch_line_ex(t, n, ep, conn, line, len, out, err_code);
+    return mgmt_dispatch_line_ex(t, n, core, conn, line, len, out, err_code);
 }

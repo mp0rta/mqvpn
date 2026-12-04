@@ -412,9 +412,9 @@ JSON では `"hybrid"` オブジェクトに snake_case キーで指定します
 
 JSON では `"advanced"` オブジェクトに snake_case キーで指定します（`recv_rate_limit`, `udp_gso`, `udp_gro`, `tun_offload`, `tun_gro`）。
 
-### `[ClientManagement]`（クライアントのみ）
+### `[ClientManagement]`（クライアントのみ） {#clientmanagement-client-only}
 
-実行中のクライアントに、ローカルのソケット経由で `mqvpnctl` ツールから接続できるようにします。既定では無効なので、使う環境ごとに有効にしてください。Windows では `mqvpn` と `mqvpnctl` の両方を管理者として実行したプロンプトから使います。ソケットに接続できるのは SYSTEM と Administrators だけです。現在使えるコマンドは `mqvpnctl version` だけで、状態やパスを調べるコマンドは今後追加する予定です。
+実行中のクライアントに、ローカルのソケット経由で `mqvpnctl` ツールから接続できるようにします。既定では無効なので、使う環境ごとに有効にしてください。Windows では `mqvpn` と `mqvpnctl` の両方を管理者として実行したプロンプトから使います。ソケットに接続できるのは SYSTEM と Administrators だけです。使えるコマンドは `version`、`status`、`paths`、`stats` です。詳しくは [mqvpnctl](./mqvpnctl) を参照してください。
 
 | キー | 説明 | 既定値 |
 |---|---|---|

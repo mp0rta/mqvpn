@@ -38,7 +38,7 @@ static void
 error_table_no_duplicates(void)
 {
     puts("error_table_no_duplicates");
-    CHECK(cmp_error_count() == 24);
+    CHECK(cmp_error_count() == 27);
     for (size_t i = 0; i < cmp_error_count(); i++) {
         for (size_t j = i + 1; j < cmp_error_count(); j++) {
             int ci = 0, cj = 0;
@@ -60,6 +60,8 @@ error_table_pinned_values(void)
     CHECK(CMP_E_UNSUPPORTED == -32006);
     CHECK(CMP_E_UNAVAILABLE == 1000);
     CHECK(CMP_E_MTU_TOO_LARGE == 1011);
+    CHECK(CMP_E_CONNECTION_CLOSED == 1012);
+    CHECK(CMP_E_ENGINE_FAILED == 1014);
     CHECK(strcmp(cmp_error_name(1008), "MQVPN_CLIENT_NO_ACTIVE_PATH") == 0);
 }
 

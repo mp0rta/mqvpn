@@ -9,6 +9,7 @@
 
 #include "libmqvpn.h"
 #include "mqvpn_internal.h"
+#include "mqvpn_path_stats.h"
 #include "mqvpn_scheduler.h"
 #include "mqvpn_sched_names.h"
 #include "mqvpn_server_internal.h"
@@ -3474,18 +3475,7 @@ mqvpn_server_get_client_info(const mqvpn_server_t *server, mqvpn_client_info_t *
             xqc_path_metrics_t *pm = &st.paths_info[idx[k]];
 
             mqvpn_path_stats_t *ps = &ci->paths[k];
-            ps->struct_size = sizeof(*ps);
-            ps->path_id = pm->path_id;
-            ps->srtt_us = pm->path_srtt;
-            ps->min_rtt_us = pm->path_min_rtt;
-            ps->cwnd = pm->path_cwnd;
-            ps->bytes_in_flight = pm->path_bytes_in_flight;
-            ps->bytes_tx = pm->path_send_bytes;
-            ps->bytes_rx = pm->path_recv_bytes;
-            ps->pkt_sent = pm->path_pkt_send_count;
-            ps->pkt_recv = pm->path_pkt_recv_count;
-            ps->pkt_lost = pm->path_lost_count;
-            ps->state = pm->path_state;
+            mqvpn_path_stats_from_metrics(ps, pm);
         }
         ci->n_paths = np;
         free(st.paths_info);

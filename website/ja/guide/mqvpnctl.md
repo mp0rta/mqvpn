@@ -1,0 +1,146 @@
+# mqvpnctl
+
+`mqvpnctl` は、動作中の mqvpn クライアントの様子を表示するツールです。接続できているか、どのネットワーク接続（パス）を使っているか、各パスの応答の速さ、流れたデータ量がわかります。読み取り専用で、接続を変更することはできません。
+
+## 有効にする
+
+この機能は既定では無効です。クライアントの設定に次を追加して、クライアントを再起動してください。
+
+```ini
+[ClientManagement]
+Enabled = true
+```
+
+そのほかのキー（`Endpoint`、`SocketMode`、`SocketGroup`）は[設定 → `[ClientManagement]`](./configuration#clientmanagement-client-only)を参照してください。ソケットの既定のパスは、Linux が `/run/mqvpn/client.sock`、macOS が `/var/run/mqvpn/client.sock`、Windows が `%ProgramData%\mqvpn\client.sock` です。
+
+Linux と macOS では、root か、ソケットのグループに属するユーザーで `mqvpnctl` を実行します。Windows では、クライアントも `mqvpnctl` も管理者として開いたプロンプトから実行します。
+
+`Endpoint` を変更した場合は、`--endpoint パス` か環境変数 `MQVPN_CLIENT_ENDPOINT` で `mqvpnctl` に場所を伝えます。
+
+## コマンド
+
+### `mqvpnctl status`
+
+接続とパスの状態を表示します。
+
+```
+$ mqvpnctl status
+State: connected
+Server: vpn.example.com:4433 (203.0.113.10)
+Tunnel: mqvpn0 up 10.0.0.2 mtu 1382
+Uptime: 3s
+Scheduler: wlb (server applied: minrtt)
+Last error: -
+Next retry: -
+
+HANDLE   IFACE            STATE      RTT        RX             TX
+1        eth0             active     1.45 ms    2498           1018
+2        wlan0            active     0.23 ms    118            1652
+```
+
+| 行 | 意味 |
+|---|---|
+| `State` | `starting`、`connecting`、`authenticating`、`tunnel_ready`、`connected`、`reconnecting`、`closed` のいずれか。 |
+| `Server` | 設定したサーバー名とポート、および名前解決したアドレス。 |
+| `Tunnel` | 仮想ネットワークインターフェースの名前、稼働状態、アドレス、MTU（一度に運べる最大のパケットサイズ）。 |
+| `Uptime` | 接続してからの秒数。接続していないときは `-`。 |
+| `Scheduler` | クライアントがパスへ通信を振り分ける方式。サーバーが別の方式を使っている場合は、かっこ内に表示します。 |
+| `Last error` | 最後に接続が失敗した理由とそのコード。なければ `-`。キーが間違っているときは、通常 `protocol error` と表示されます（トラブルシューティングを参照）。 |
+| `Next retry` | 次に再接続を試す時刻。`reconnecting` の間だけ表示します。 |
+
+パスの表は、パス 1 本につき 1 行です。
+
+| 列 | 意味 |
+|---|---|
+| `HANDLE` | パスの番号。`mqvpnctl paths show` で使います。 |
+| `IFACE` | パスのネットワークインターフェース。 |
+| `STATE` | `active`、`standby`（待機中）、`degraded`、`adding`、`closed` のいずれか。 |
+| `RTT` | 往復時間。パケットがサーバーに届いて戻ってくるまでの時間です。 |
+| `RX`、`TX` | そのパスで受信・送信したバイト数。 |
+
+インターフェースがなくなったパスは、同じ枠が再利用されるかクライアントが停止するまで、`closed` として表に残ります。`State` が `reconnecting` の間、表には最後の接続のパスがそのまま表示されます。パスの状態は、`State` が `connected` のときだけ信頼してください。
+
+### `mqvpnctl paths`
+
+パスの表だけを表示します。`mqvpnctl paths show HANDLE` または `mqvpnctl paths show IFACE` は、1 本のパスの詳細を表示します。数字は、まず番号として扱います。その番号のパスがなければ、インターフェース名として扱います。
+
+```
+$ mqvpnctl paths show eth0
+handle: 1
+path_id: 0
+interface: eth0
+state: active
+local_address: 0.0.0.0:56218
+remote_address: 203.0.113.10:4433
+srtt_ms: 1.45
+min_rtt_ms: 0.07
+cwnd_bytes: 47611
+bytes_in_flight: 0
+rx_bytes: 2498
+tx_bytes: 1018
+pkt_sent: 33
+pkt_recv: 67
+pkt_lost: 0
+last_error: -
+```
+
+`srtt_ms` は最近の往復時間の平均、`min_rtt_ms` は観測した中で最短の往復時間です。`cwnd_bytes` はそのパスが一度に送信中にできるデータ量、`bytes_in_flight` は今送信中のデータ量です。`pkt_*` はパケット数です。`local_address` はパスのソケットが結び付いているアドレスです。インターフェースに結び付けたパスでは、ワイルドカードアドレス `0.0.0.0` になります。
+
+### `mqvpnctl stats`
+
+接続全体の通信量のカウンターを表示します。
+
+```
+$ mqvpnctl stats
+rx_bytes: 1680
+tx_bytes: 9946
+dgram_sent: 20
+dgram_recv: 20
+dgram_lost: 0
+dgram_acked: 20
+srtt_ms: 1
+udp_tx_sends: 65
+udp_tx_datagrams: 84
+```
+
+`rx_bytes` と `tx_bytes` は受信・送信したバイト数です。`dgram_*` は、送信・受信・損失・確認応答されたデータグラムの数です。`srtt_ms` は接続全体の往復時間です。`mqvpnctl stats hybrid` は[ハイブリッドモード](./hybrid-mode)のカウンター、`mqvpnctl stats reorder` は並べ替えバッファのカウンターを表示します。その機能で通信がなければ、どちらも 0 です。
+
+### `mqvpnctl version`
+
+`mqvpnctl` とクライアントのバージョン、およびクライアントが提供する API の範囲を表示します。
+
+## スクリプトから使う
+
+`--json` を付けると、結果を 1 行の JSON で出力します。項目名は[クライアント管理 API リファレンス](https://github.com/mp0rta/mqvpn/blob/main/docs/client-mgmt-api.md)にあります（英語）。
+
+```
+$ mqvpnctl stats --json
+{"rx_bytes":1680,"tx_bytes":9946,"dgram_sent":20,"dgram_recv":20,"dgram_lost":0,"dgram_acked":20,"srtt_ms":1,"udp_tx_sends":65,"udp_tx_datagrams":84}
+```
+
+失敗したときは、`--json` を付けていると標準出力に `{"error":{"code":...,"message":"..."}}` を出力します。スクリプトでは終了コードを確認してください。
+
+| 終了コード | 意味 |
+|---|---|
+| 0 | 成功。 |
+| 1 | そのほかの失敗。 |
+| 2 | コマンドまたはオプションの誤り。`--json` を付けていても、使い方の説明を標準エラー出力に表示します。 |
+| 4 | 権限がない。 |
+| 5 | クライアントに接続できない。 |
+| 6 | クライアントがエラーを返した（例: 存在しないパス）。 |
+| 8 | タイムアウト。 |
+| 9 | 応答が不正、またはバージョンが合わない。 |
+
+`--timeout 秒数` で、`mqvpnctl` が各段階で待つ時間を変更できます。
+
+## トラブルシューティング
+
+**`mqvpnctl: cannot connect to /run/mqvpn/client.sock (client not running?)`**（終了コード 5）。そのパスにソケットがありません。クライアントが動いていない、接続をまだ始めていない、`[ClientManagement] Enabled` が `true` でない、またはクライアントが別の `Endpoint` を使っています。ソケットを作れなかった理由（たとえばソケットを置くディレクトリに他のユーザーが書き込めるなど）は、クライアントのログに出ます。
+
+**`mqvpnctl: permission denied connecting to ...`**（終了コード 4）。このユーザーではソケットを開けません。root か、ソケットのグループ（`SocketGroup`）に属するユーザーで実行してください。Windows では管理者として開いたプロンプトを使います。
+
+**`mqvpnctl: timed out ...`**（終了コード 8）。クライアントが時間内に応答しませんでした。`--timeout` を長くして試してください。
+
+**`mqvpnctl: path 99 not found`**（終了コード 6）。指定した番号またはインターフェース名が `mqvpnctl paths` にありません。
+
+**キーが間違っているのに `Last error` が `protocol error` になる。** クライアントが「authentication failed」の応答を読む前に、サーバーが接続を閉じるためです。そのためクライアントは通常 `protocol error`（コード 1013）と報告します。サーバーのログと設定でキーを確認してください。

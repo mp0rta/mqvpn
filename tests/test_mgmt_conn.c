@@ -250,8 +250,7 @@ dir_remove(const char *path)
 #endif
 
 /* ---- fixture ---- */
-static const char *const k_caps[] = {"a"};
-static const mgmt_endpoint_ctx_t k_ctx = {"9.9.9-test", k_caps, 1};
+static mgmt_core_t k_core = {"9.9.9-test", NULL}; /* outlives g_ep */
 
 static struct event_base *g_eb;
 static mgmt_endpoint_t *g_ep;
@@ -358,7 +357,7 @@ fixture_start(const mgmt_conn_limits_t *lim)
     g_eb = event_base_new();
     g_lfd = unix_listen(g_path);
     CHECK(g_eb && g_lfd >= 0);
-    g_ep = mgmt_endpoint_new(g_eb, &k_ctx, lim);
+    g_ep = mgmt_endpoint_new(g_eb, &k_core, lim);
     CHECK(g_ep != NULL);
     g_l = mgmt_endpoint_add_listener(g_ep, g_lfd, MGMT_ROLE_ADMIN, g_path);
     CHECK(g_l != NULL);

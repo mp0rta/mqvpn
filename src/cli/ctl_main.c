@@ -14,9 +14,8 @@
 #ifdef _WIN32
 #  include <windows.h>
 
-/* argv and getenv are in the ANSI code page; the endpoint code takes UTF-8. */
-static int
-acp_to_utf8(const char *in, char *out, size_t out_len)
+int
+ctl_acp_to_utf8(const char *in, char *out, size_t out_len)
 {
     wchar_t w[CMP_ENDPOINT_MAX * 2];
     int n = MultiByteToWideChar(CP_ACP, MB_ERR_INVALID_CHARS, in, -1, w,
@@ -27,14 +26,22 @@ acp_to_utf8(const char *in, char *out, size_t out_len)
 }
 #endif
 
+static const ctl_command_t commands[] = {
+    {"version", ctl_cmd_version, "show the mqvpnctl and client endpoint versions"},
+    {"status", ctl_cmd_status, "show the connection state and paths"},
+    {"paths", ctl_cmd_paths, "list paths; \"paths show HANDLE|IFACE\" shows one"},
+    {"stats", ctl_cmd_stats, "show traffic counters; \"stats reorder|hybrid\" for more"},
+};
+
 static void
 usage(FILE *f)
 {
     fprintf(f, "Usage: mqvpnctl [--endpoint EP] [--timeout SEC] [--json] <command>\n"
                "\n"
-               "Commands:\n"
-               "  version    show the mqvpnctl and client endpoint versions\n"
-               "\n"
+               "Commands:\n");
+    for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++)
+        fprintf(f, "  %-9s %s\n", commands[i].name, commands[i].help);
+    fprintf(f, "\n"
                "Options:\n"
                "  --endpoint EP   management socket (default: $MQVPN_CLIENT_ENDPOINT or "
                "the OS default)\n"
@@ -60,11 +67,13 @@ parse_timeout(const char *s)
     return (*s && !*end && v >= 1 && v <= 3600) ? (int)v : -1;
 }
 
-int
-main(int argc, char **argv)
+static int
+run(int argc, char **argv)
 {
     ctl_opts_t o = {0};
-    const char *cmd = NULL;
+    const ctl_command_t *cmd = NULL;
+    int npos = 0;
+    char **pos = argv; /* positionals are compacted into argv in place */
 
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
@@ -87,14 +96,16 @@ main(int argc, char **argv)
             } else {
                 o.timeout_ms_override *= 1000;
             }
-        } else if (a[0] == '-' || cmd) {
+        } else if (a[0] == '-') {
             usage(stderr);
             return 2;
         } else {
-            cmd = a;
+            pos[npos++] = argv[i];
         }
     }
-    if (!cmd || strcmp(cmd, "version") != 0) {
+    for (size_t i = 0; npos > 0 && i < sizeof(commands) / sizeof(commands[0]); i++)
+        if (strcmp(pos[0], commands[i].name) == 0) cmd = &commands[i];
+    if (!cmd) {
         usage(stderr);
         return 2;
     }
@@ -102,9 +113,9 @@ main(int argc, char **argv)
     char ep[CMP_ENDPOINT_MAX];
     if (!o.endpoint) o.endpoint = getenv("MQVPN_CLIENT_ENDPOINT");
 #ifdef _WIN32
-    char ep_utf8[CMP_ENDPOINT_MAX * 3];
+    char ep_utf8[CTL_ACP_UTF8_MAX];
     if (o.endpoint && o.endpoint[0]) {
-        if (acp_to_utf8(o.endpoint, ep_utf8, sizeof(ep_utf8)) != 0) {
+        if (ctl_acp_to_utf8(o.endpoint, ep_utf8, sizeof(ep_utf8)) != 0) {
             ctl_emit_error(&o, CMP_E_INVALID_PARAMS,
                            "endpoint path is not valid in the console code page", NULL);
             return finish(2);
@@ -122,5 +133,25 @@ main(int argc, char **argv)
         return finish(2);
     }
     o.endpoint = ep;
-    return finish(ctl_cmd_version(&o));
+    int rc = cmd->fn(&o, npos - 1, pos + 1);
+    if (rc < 0) { /* the command rejected its arguments */
+        usage(stderr);
+        return 2;
+    }
+    return finish(rc);
+}
+
+int
+main(int argc, char **argv)
+{
+#ifdef _WIN32
+    /* text output is UTF-8; --json bytes are unaffected */
+    UINT old_cp = GetConsoleOutputCP();
+    if (old_cp != 0 && old_cp != CP_UTF8) SetConsoleOutputCP(CP_UTF8);
+    int rc = run(argc, argv);
+    if (old_cp != 0) SetConsoleOutputCP(old_cp);
+    return rc;
+#else
+    return run(argc, argv);
+#endif
 }

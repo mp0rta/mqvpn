@@ -39,7 +39,8 @@ rules belong here, reasons there.
 - `tests/` (unit tests, e2e shell scripts), `scripts/ci_e2e/` (netns e2e),
   `.github/workflows/ci.yml`; build and test commands are in CONTRIBUTING.md
   sections 3 and 4 (the CI `sanitizer` job uses the same configure)
-- `docs/design-decisions.md` (why), `docs/control-api.md`, `website/`
+- `docs/design-decisions.md` (why), `docs/control-api.md` (server control API),
+  `docs/client-mgmt-api.md` (client management API and `mqvpnctl`), `website/`
   (user docs, English plus `ja/`)
 
 ## Rules — architecture

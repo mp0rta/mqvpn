@@ -1560,6 +1560,151 @@ TEST(get_paths_null_safety)
     mqvpn_client_destroy(c);
 }
 
+/* What a platform sees in the path table after each lifecycle step. */
+TEST(get_paths_lifetime)
+{
+    mqvpn_client_t *c = make_test_client();
+    mqvpn_path_desc_t desc = {0};
+    desc.struct_size = sizeof(desc);
+    snprintf(desc.iface, sizeof(desc.iface), "eth0");
+    mqvpn_path_info_t info[MQVPN_MAX_PATHS];
+    int n = -1;
+
+    /* 1. just added */
+    mqvpn_path_handle_t h = add_fake_path(c, &desc, NULL);
+    ASSERT_NE(h, (mqvpn_path_handle_t)-1);
+    ASSERT_EQ(mqvpn_client_get_paths(c, info, MQVPN_MAX_PATHS, &n), MQVPN_OK);
+    ASSERT_EQ(n, 1);
+    ASSERT_EQ(info[0].handle, h);
+    ASSERT_EQ(info[0].status, MQVPN_PATH_PENDING);
+    ASSERT_STR_EQ(info[0].name, "eth0");
+
+    /* 2. dropped, socket not yet released */
+    ASSERT_EQ(mqvpn_client_on_platform_path_dropped(c, h, NULL), MQVPN_OK);
+    ASSERT_EQ(mqvpn_client_get_paths(c, info, MQVPN_MAX_PATHS, &n), MQVPN_OK);
+    ASSERT_EQ(n, 1);
+    ASSERT_EQ(info[0].handle, h);
+    ASSERT_EQ(info[0].status, MQVPN_PATH_CLOSED);
+    ASSERT_STR_EQ(info[0].name, "eth0");
+
+    /* 3. released */
+    ASSERT_EQ(mqvpn_client_on_platform_path_released(c, h), MQVPN_OK);
+    ASSERT_EQ(mqvpn_client_get_paths(c, info, MQVPN_MAX_PATHS, &n), MQVPN_OK);
+    ASSERT_EQ(n, 1);
+    ASSERT_EQ(info[0].handle, h);
+    ASSERT_EQ(info[0].status, MQVPN_PATH_CLOSED);
+    ASSERT_STR_EQ(info[0].name, "eth0");
+
+    /* 4. same interface added again: the released slot is recycled */
+    mqvpn_path_handle_t h2 = add_fake_path(c, &desc, NULL);
+    ASSERT_NE(h2, (mqvpn_path_handle_t)-1);
+    ASSERT_NE(h2, h);
+    ASSERT_EQ(mqvpn_client_get_paths(c, info, MQVPN_MAX_PATHS, &n), MQVPN_OK);
+    ASSERT_EQ(n, 1);
+    ASSERT_EQ(info[0].handle, h2);
+    ASSERT_EQ(info[0].status, MQVPN_PATH_PENDING);
+    ASSERT_STR_EQ(info[0].name, "eth0");
+
+    /* 5. orderly removal */
+    ASSERT_EQ(mqvpn_client_remove_path(c, h2), MQVPN_OK);
+    ASSERT_EQ(mqvpn_client_get_paths(c, info, MQVPN_MAX_PATHS, &n), MQVPN_OK);
+    ASSERT_EQ(n, 1);
+    ASSERT_EQ(info[0].handle, h2);
+    ASSERT_EQ(info[0].status, MQVPN_PATH_CLOSED);
+    ASSERT_STR_EQ(info[0].name, "eth0");
+
+    mqvpn_client_destroy(c);
+}
+
+TEST(get_path_stats_stride)
+{
+    mqvpn_client_t *c = make_test_client();
+    mqvpn_path_desc_t desc = {0};
+    desc.struct_size = sizeof(desc);
+    snprintf(desc.iface, sizeof(desc.iface), "eth0");
+    mqvpn_path_handle_t h0 = add_fake_path(c, &desc, NULL);
+    snprintf(desc.iface, sizeof(desc.iface), "eth1");
+    mqvpn_path_handle_t h1 = add_fake_path(c, &desc, NULL);
+    ASSERT_NE(h0, (mqvpn_path_handle_t)-1);
+    ASSERT_NE(h1, (mqvpn_path_handle_t)-1);
+
+    mqvpn_path_info_t info[MQVPN_MAX_PATHS];
+    int n = 0;
+    ASSERT_EQ(mqvpn_client_get_paths(c, info, MQVPN_MAX_PATHS, &n), MQVPN_OK);
+    ASSERT_EQ(n, 2);
+
+    /* (a) natural stride; no xquic connection yet, so (e) stats are all zero */
+    mqvpn_client_path_stats_t out[MQVPN_MAX_PATHS];
+    memset(out, 0xAB, sizeof(out));
+    int m = -1;
+    ASSERT_EQ(mqvpn_client_get_path_stats(c, out, sizeof(out[0]), MQVPN_MAX_PATHS, &m),
+              MQVPN_OK);
+    ASSERT_EQ(m, 2);
+    for (int i = 0; i < 2; i++) {
+        ASSERT_EQ(out[i].struct_size, (uint32_t)sizeof(out[i]));
+        ASSERT_EQ(out[i].handle, info[i].handle);
+        ASSERT_EQ(out[i].stats.struct_size, (uint32_t)sizeof(out[i].stats));
+        mqvpn_path_stats_t zero;
+        memset(&zero, 0, sizeof(zero));
+        ASSERT_EQ(memcmp((const uint8_t *)&out[i].stats + sizeof(uint32_t),
+                         (const uint8_t *)&zero + sizeof(uint32_t),
+                         sizeof(zero) - sizeof(uint32_t)),
+                  0);
+    }
+
+    /* (b) caller's element is 16 bytes larger: the tail is not touched */
+    enum { EXTRA = 16 };
+    size_t big = sizeof(mqvpn_client_path_stats_t) + EXTRA;
+    uint8_t *buf = malloc(big * 2);
+    ASSERT_NOT_NULL(buf);
+    memset(buf, 0xCD, big * 2);
+    ASSERT_EQ(
+        mqvpn_client_get_path_stats(c, (mqvpn_client_path_stats_t *)buf, big, 2, &m),
+        MQVPN_OK);
+    ASSERT_EQ(m, 2);
+    for (int i = 0; i < 2; i++) {
+        mqvpn_client_path_stats_t *e = (mqvpn_client_path_stats_t *)(buf + big * i);
+        ASSERT_EQ(e->handle, info[i].handle);
+        for (size_t k = sizeof(*e); k < big; k++)
+            ASSERT_EQ(buf[big * i + k], 0xCD);
+    }
+    free(buf);
+
+    /* (c) caller's element ends right after 8 bytes of stats: nothing past
+     * the array is written and the second handle lands at the stride */
+    size_t small = offsetof(mqvpn_client_path_stats_t, stats) + 8;
+    buf = malloc(small * 2 + 8);
+    ASSERT_NOT_NULL(buf);
+    memset(buf, 0xEE, small * 2 + 8);
+    ASSERT_EQ(
+        mqvpn_client_get_path_stats(c, (mqvpn_client_path_stats_t *)buf, small, 2, &m),
+        MQVPN_OK);
+    ASSERT_EQ(m, 2);
+    for (int i = 0; i < 2; i++) {
+        mqvpn_client_path_stats_t e;
+        memcpy(&e, buf + small * i,
+               offsetof(mqvpn_client_path_stats_t, handle) + sizeof(e.handle));
+        ASSERT_EQ(e.handle, info[i].handle);
+    }
+    for (size_t k = small * 2; k < small * 2 + 8; k++)
+        ASSERT_EQ(buf[k], 0xEE);
+    free(buf);
+
+    /* (d) stride too small to hold the handle */
+    ASSERT_EQ(mqvpn_client_get_path_stats(c, out,
+                                          offsetof(mqvpn_client_path_stats_t, stats) - 1,
+                                          MQVPN_MAX_PATHS, &m),
+              MQVPN_ERR_INVALID_ARG);
+    ASSERT_EQ(mqvpn_client_get_path_stats(NULL, out, sizeof(out[0]), 2, &m),
+              MQVPN_ERR_INVALID_ARG);
+    ASSERT_EQ(mqvpn_client_get_path_stats(c, NULL, sizeof(out[0]), 2, &m),
+              MQVPN_ERR_INVALID_ARG);
+    ASSERT_EQ(mqvpn_client_get_path_stats(c, out, sizeof(out[0]), 2, NULL),
+              MQVPN_ERR_INVALID_ARG);
+
+    mqvpn_client_destroy(c);
+}
+
 TEST(client_remove_path)
 {
     mqvpn_client_t *c = make_test_client();
@@ -5022,6 +5167,8 @@ main(void)
     run_path_stats_after_recv();
     run_get_paths_null_safety();
     run_client_remove_path();
+    run_get_paths_lifetime();
+    run_get_path_stats_stride();
     run_client_add_path_max();
 
     /* TUN control tests */

@@ -17,6 +17,7 @@
 #include "tun.h"
 #include "dns.h"
 #include "stop_signals.h"
+#include "../common/mgmt_obs.h" /* relative: test targets do not list src/platform/common */
 
 #include <arpa/inet.h>
 #include <net/if.h>
@@ -56,8 +57,18 @@ typedef struct platform_path {
     int route_gate_blocked; /* consecutive route-gate blocks, warn debounce */
 } platform_path_t;
 
+struct mqvpn_client_cfg_s;
+struct mgmt_provider;
+
 struct platform_ctx {
     mqvpn_client_t *client;
+
+    /* Management endpoint: what the session reports that the client cannot
+     * be asked for. obs and cfg survive client_ctx_reset(); cfg is the
+     * caller's config, borrowed for the run (set by mgmt_provider_posix_init)
+     * and read by the provider. */
+    mgmt_obs_t obs;
+    const struct mqvpn_client_cfg_s *cfg;
 
     /* Event loop */
     struct event_base *eb;
@@ -222,6 +233,12 @@ void platform_path_close_socket(platform_path_t *s);
 /* Teardown: platform_path_close_socket() for every slot. Runs after
  * mqvpn_client_destroy() (the destroy-time flush still sends on the fds). */
 void platform_paths_close_all(platform_ctx_t *p);
+
+/* mgmt_provider_posix.c — fills *out so the management protocol core reads this
+ * client. Also stores cfg in p->cfg; p and cfg must outlive the management
+ * endpoint. */
+void mgmt_provider_posix_init(struct mgmt_provider *out, platform_ctx_t *p,
+                              const struct mqvpn_client_cfg_s *cfg);
 
 /* routing.c */
 int setup_routes(platform_ctx_t *p);
