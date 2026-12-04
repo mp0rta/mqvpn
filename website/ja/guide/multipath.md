@@ -145,8 +145,9 @@ BackupPath = wwan0
 
 - シングルパス構成（スタンバイパスがない = リペアシンボルの送り先がない）
 - 帯域集約を狙う高帯域シナリオ（代わりに `wlb` を使用）
-- 両端点が mqvpn 0.4.0 以上で、FEC ビルド
-  (`-DXQC_ENABLE_FEC=ON -DXQC_ENABLE_XOR=ON`) が有効である必要があります
+
+**必要条件**: 両端点が mqvpn 0.4.0 以上で、FEC ビルド
+(`-DXQC_ENABLE_FEC=ON -DXQC_ENABLE_XOR=ON`) が有効である必要があります。
 
 **チューニング**: デフォルトは XOR FEC でブロックあたり約 33% のオーバーヘッド
 （`src/mqvpn_scheduler.h` の `MQVPN_FEC_*` マクロ参照）。本実験リリースでは

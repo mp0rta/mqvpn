@@ -147,8 +147,9 @@ waiting for retransmission RTTs.
 
 - Single-path setups (no standby path = no place for repair symbols)
 - High-bandwidth scenarios where you want bandwidth aggregation (use `wlb` instead)
-- Both endpoints must be on mqvpn ≥ 0.4.0 with FEC build enabled
-  (`-DXQC_ENABLE_FEC=ON -DXQC_ENABLE_XOR=ON`)
+
+**Requirements**: Both endpoints must be on mqvpn ≥ 0.4.0 with FEC build enabled
+(`-DXQC_ENABLE_FEC=ON -DXQC_ENABLE_XOR=ON`).
 
 **Tuning**: Default config uses XOR FEC with ~33% per-block overhead (see
 `src/mqvpn_scheduler.h` `MQVPN_FEC_*` macros). No CLI flags exposed for FEC
