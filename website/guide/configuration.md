@@ -260,7 +260,7 @@ See [Multipath](./multipath) for scheduler details and
 
 ### `[Reorder]`
 
-A flow-aware reorder buffer for inner UDP traffic. It targets a single inner connection (e.g. inner QUIC) that is itself spread across multiple paths by mqvpn's multipath aggregation: by holding briefly out-of-order datagrams and delivering them in order, it reduces the reordering the inner endpoint sees. Disabled by default (`Enabled = false`); when off the section has no effect and packets are forwarded unchanged. It only takes effect when both the server and the client set `Enabled = true`; the client log then shows `peer advertised mqvpn-reorder`.
+A flow-aware reorder buffer for inner UDP traffic. It targets a single inner connection (e.g. inner QUIC) that is itself spread across multiple paths by mqvpn's multipath aggregation: by holding briefly out-of-order datagrams and delivering them in order, it reduces the reordering the inner endpoint sees. Disabled by default (`Enabled = false`); when off the section has no effect and packets are forwarded unchanged. It only takes effect when both the server and the client set `Enabled = true`; the client log then shows `peer advertised mqvpn-reorder`. Both ends must also run a version that uses the same Reorder format; when they differ, the tunnel still works, without reordering.
 
 > **Scope:** the reorder buffer applies to **inner UDP flows only. Inner TCP is not handled by the reorder buffer.** For inner TCP, enable hybrid mode ([`[Hybrid]`](#hybrid) below) instead — the QUIC stream layer restores ordering.
 
@@ -508,7 +508,7 @@ IPv6 inside the tunnel requires room for a complete 1280-byte packet. With IPv6 
 
 With `PMTUD = true` on both ends, mqvpn finds the packet size the path carries instead of relying on a fixed one:
 
-- Packets start at the smallest size that still gives a 1280-byte inner MTU (IPv6's minimum): 1358 bytes on the path over IPv4, 1378 over IPv6, and 8 bytes more with `[Reorder]` on, for its header.
+- Packets start at the smallest size that still gives a 1280-byte inner MTU (IPv6's minimum): 1358 bytes on the path over IPv4, 1378 over IPv6, and 7 bytes more with `[Reorder]` on, for its header.
 - If the path is smaller than that, mqvpn goes down to QUIC's minimum packet size (1200 bytes) and searches up from there, so an IPv4-only tunnel keeps working with a TUN MTU below 1280. A tunnel that carries IPv6 cannot: the client closes the connection with an error saying IPv6 needs an inner MTU of 1280.
 - Larger probe packets are sent at increasing sizes. A probe that gets through raises the packet size; a lost one only means it does not fit, and does not slow the connection down. The search takes a few round trips per size tried and stops within 4 bytes of the largest size that fits, at most the `PathMTU` size if one is set, or 1436 bytes (TUN MTU 1418).
 - The UDP sockets send with the Don't Fragment bit set, so packets are never fragmented on the way. Discovery does not need ICMP: it works on networks that filter it.

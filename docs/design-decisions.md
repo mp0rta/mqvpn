@@ -256,6 +256,18 @@ Out of scope:
 
 FEC is a separate, sender-side mechanism in another layer.
 
+Datagram extensions are told apart by the RFC 9484 Context ID, never by
+looking at the payload. Context ID 0 carries only IP packets; a Context ID 0
+payload that does not start with an IP version nibble is dropped. A sequenced
+packet uses Context ID 2 and a 7-byte header, `[flags][seq48]`, before the IP
+packet. Unknown flag bits are sent as 0 and ignored on receipt. The IDs in use
+are listed in `src/dgram_ctx.h`. Every one is at most 63, so it is a single
+varint byte and the datagram queue can rewrite it in place when a queued frame
+loses its sequence number. A context is registered by the `mqvpn-reorder: v2`
+request header (RFC 9484 §5): the server accepts Context ID 2 only from a
+client that sent it, and the client only when it sent it. A peer that does not
+answer `v2` gets a tunnel without Reorder.
+
 ## §9 Spec compliance, draft-21 and xquic naming (2026-05)
 
 IETF RFC/draft compliance is the top priority. Never make a library change
