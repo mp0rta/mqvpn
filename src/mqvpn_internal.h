@@ -34,6 +34,34 @@
 #define MQVPN_XQC_PATH_STATE_CLOSING    3
 #define MQVPN_XQC_PATH_STATE_CLOSED     4
 
+/* xquic per-path metrics -> the public mqvpn_path_stats_t (server and client).
+ * Only includers that have xquic's headers on their path get it; the rest
+ * (config/clock tests, platform code) never call it. */
+#if defined(__has_include)
+#  if __has_include(<xquic/xquic.h>)
+#    include <xquic/xquic.h>
+#    define MQVPN_HAVE_XQC_METRICS 1
+#  endif
+#endif
+#ifdef MQVPN_HAVE_XQC_METRICS
+static inline void
+mqvpn_path_stats_from_metrics(mqvpn_path_stats_t *ps, const xqc_path_metrics_t *pm)
+{
+    ps->struct_size = sizeof(*ps);
+    ps->path_id = pm->path_id;
+    ps->srtt_us = pm->path_srtt;
+    ps->min_rtt_us = pm->path_min_rtt;
+    ps->cwnd = pm->path_cwnd;
+    ps->bytes_in_flight = pm->path_bytes_in_flight;
+    ps->bytes_tx = pm->path_send_bytes;
+    ps->bytes_rx = pm->path_recv_bytes;
+    ps->pkt_sent = pm->path_pkt_send_count;
+    ps->pkt_recv = pm->path_pkt_recv_count;
+    ps->pkt_lost = pm->path_lost_count;
+    ps->state = pm->path_state;
+}
+#endif
+
 /* Outer QUIC/UDP payload bound handed to xquic (single source of truth —
  * also the TX-batch registration guard; the fork's batch enc buffer is
  * 1500B, xqc_defs.h XQC_CONN_MAX_UDP_PAYLOAD_SIZE). */

@@ -1150,6 +1150,22 @@ MQVPN_API int mqvpn_client_get_stats(const mqvpn_client_t *client, mqvpn_stats_t
 MQVPN_API int mqvpn_client_get_paths(const mqvpn_client_t *client, mqvpn_path_info_t *out,
                                      int max_paths, int *n_paths);
 
+typedef struct {
+    uint32_t struct_size;
+    mqvpn_path_handle_t handle; /* equals the handle mqvpn_client_get_paths() reports */
+    mqvpn_path_stats_t
+        stats; /* all zero (struct_size aside) while xquic has no live path */
+} mqvpn_client_path_stats_t;
+
+/* Per-path xquic metrics for the slots mqvpn_client_get_paths() lists, in the
+ * same order and count. stride is the caller's element size, normally
+ * sizeof(mqvpn_client_path_stats_t): each element gets min(stride, library
+ * sizeof) bytes and the next starts stride bytes on. A stride too small to
+ * hold the handle is MQVPN_ERR_INVALID_ARG. */
+MQVPN_API int mqvpn_client_get_path_stats(const mqvpn_client_t *client,
+                                          mqvpn_client_path_stats_t *out, size_t stride,
+                                          int max_paths, int *n_paths);
+
 MQVPN_API int mqvpn_client_get_interest(const mqvpn_client_t *client,
                                         mqvpn_interest_t *out);
 
