@@ -22,7 +22,7 @@ static int g_failed = 0;
         }                                                                   \
     } while (0)
 
-static mgmt_core_t g_core = {"9.9.9-test", NULL};
+static mgmt_core_t g_core = {.endpoint_version = "9.9.9-test", .provider = NULL};
 
 static int g_last_rc;
 static int g_last_err_code;
@@ -206,7 +206,7 @@ dispatch_hello_ok(void)
                  g_core.endpoint_version) == 0);
     yyjson_val *caps = yyjson_obj_get(r, "capabilities");
     CHECK(yyjson_is_arr(caps) &&
-          yyjson_arr_size(caps) == 3 /* status, paths and stats */);
+          yyjson_arr_size(caps) == 4 /* status, paths, stats and events */);
     CHECK(conn.handshake_done == 1);
     yyjson_doc_free(d);
 }
@@ -529,7 +529,7 @@ dispatch_table_sanity(void)
     puts("dispatch_table_sanity");
     size_t n = 0;
     const mgmt_method_t *t = mgmt_method_table(&n);
-    CHECK(t != NULL && n == 10);
+    CHECK(t != NULL && n == 11);
     for (size_t i = 0; t && i < n; i++) {
         CHECK(strncmp(t[i].name, "rpc.", 4) != 0);
         CHECK((t[i].requires_handshake == 0) == (strcmp(t[i].name, "system.hello") == 0));

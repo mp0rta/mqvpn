@@ -3,6 +3,8 @@
 
 #include "mgmt_dispatch.h"
 
+#include "mgmt_events.h"
+
 #include <string.h>
 
 /* The one method table. A capability is advertised iff some row names it. */
@@ -57,6 +59,11 @@ static const mgmt_method_t k_table[] = {
      .requires_handshake = 1,
      .min_role = MGMT_ROLE_ADMIN,
      .fn = mgmt_stats_reorder},
+    {.name = "events.list",
+     .capability = "events",
+     .requires_handshake = 1,
+     .min_role = MGMT_ROLE_ADMIN,
+     .fn = mgmt_events_list},
 };
 
 const mgmt_method_t *

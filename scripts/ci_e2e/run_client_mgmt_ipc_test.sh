@@ -842,8 +842,8 @@ if start_host h24 "$FS" --fake-provider; then
     out=$("$CTL" --endpoint "$FS" --json version 2>"$TMPD/err")
     rc=$?
     [ "$rc" -eq 0 ] || fail "T29 version --json" "exit=$rc" "stdout: $out"
-    json_check "T29 hello capabilities are status, paths, stats" "$out" \
-        'd["endpoint"]["capabilities"] == ["status", "paths", "stats"]'
+    json_check "T29 hello capabilities are status, paths, stats, events" "$out" \
+        'd["endpoint"]["capabilities"] == ["status", "paths", "stats", "events"]'
 
     # T30: two processes, 20 status calls each; each loop reports through its own file.
     for k in 1 2; do

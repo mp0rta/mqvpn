@@ -17,6 +17,7 @@ const char *mgmt_role_name(mgmt_role_t r); /* "user" / "admin" */
 typedef struct mgmt_core {
     const char *endpoint_version;
     const struct mgmt_provider *provider; /* NULL = system.* only */
+    struct mgmt_events *events;           /* NULL = events.list UNAVAILABLE */
 } mgmt_core_t;
 
 typedef struct {
@@ -53,6 +54,11 @@ yyjson_mut_val *mgmt_capabilities(yyjson_mut_doc *doc, const mgmt_method_t *t, s
  * required == 0). Non-zero = CMP_E_INVALID_PARAMS with c->err_data set to
  * {"details":{"param":key}}. */
 int mgmt_param_i64(mgmt_call_t *c, const char *key, int required, int64_t *out);
+
+/* Same for an unsigned integer (a negative number or a string is invalid). */
+int mgmt_param_u64(mgmt_call_t *c, const char *key, int required, uint64_t *out);
+/* Set c->err_data to {"details":{"param":key}}; returns CMP_E_INVALID_PARAMS. */
+int mgmt_param_invalid(mgmt_call_t *c, const char *key);
 
 /* system.* handlers (referenced by the method table in mgmt_methods.c) */
 int mgmt_sys_hello(mgmt_call_t *c, yyjson_mut_val **result);

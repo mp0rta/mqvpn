@@ -113,7 +113,7 @@ test_stats_get(void)
     puts("test_stats_get");
     mgmt_fake_t f;
     fake_init(&f);
-    mgmt_core_t core = {"t", mgmt_fake_provider(&f)};
+    mgmt_core_t core = {.endpoint_version = "t", .provider = mgmt_fake_provider(&f)};
     yyjson_doc *d = call(&core, "stats.get");
     CHECK(d != NULL);
     if (!d) return;
@@ -133,7 +133,7 @@ test_stats_hybrid(void)
     puts("test_stats_hybrid");
     mgmt_fake_t f;
     fake_init(&f);
-    mgmt_core_t core = {"t", mgmt_fake_provider(&f)};
+    mgmt_core_t core = {.endpoint_version = "t", .provider = mgmt_fake_provider(&f)};
     yyjson_doc *d = call(&core, "stats.hybrid");
     CHECK(d != NULL);
     if (!d) return;
@@ -156,7 +156,7 @@ test_stats_reorder(void)
     f.reorder.too_late_drop = 2;
     f.reorder.gap_timeout = 3;
     f.reorder.residence_max_us = 4;
-    mgmt_core_t core = {"t", mgmt_fake_provider(&f)};
+    mgmt_core_t core = {.endpoint_version = "t", .provider = mgmt_fake_provider(&f)};
     yyjson_doc *d = call(&core, "stats.reorder");
     CHECK(d != NULL);
     if (!d) return;
@@ -177,7 +177,7 @@ test_stats_no_client(void)
     fake_init(&f);
     f.rc_stats = MGMT_PROV_UNAVAILABLE;
     f.rc_reorder = MGMT_PROV_UNAVAILABLE;
-    mgmt_core_t core = {"t", mgmt_fake_provider(&f)};
+    mgmt_core_t core = {.endpoint_version = "t", .provider = mgmt_fake_provider(&f)};
     for (int i = 0; i < 3; i++) {
         yyjson_doc *d = call(&core, m[i]);
         CHECK(d != NULL);
@@ -185,7 +185,7 @@ test_stats_no_client(void)
         CHECK(err_code_of(d) == 1000);
         yyjson_doc_free(d);
     }
-    mgmt_core_t bare = {"t", NULL};
+    mgmt_core_t bare = {.endpoint_version = "t", .provider = NULL};
     for (int i = 0; i < 3; i++) {
         yyjson_doc *d = call(&bare, m[i]);
         CHECK(d != NULL && err_code_of(d) == 1000);
@@ -200,7 +200,7 @@ test_stats_reorder_unsupported(void)
     mgmt_fake_t f;
     fake_init(&f);
     f.rc_reorder = MGMT_PROV_UNSUPPORTED;
-    mgmt_core_t core = {"t", mgmt_fake_provider(&f)};
+    mgmt_core_t core = {.endpoint_version = "t", .provider = mgmt_fake_provider(&f)};
     yyjson_doc *d = call(&core, "stats.reorder");
     CHECK(d != NULL && err_code_of(d) == -32006);
     if (d) yyjson_doc_free(d);

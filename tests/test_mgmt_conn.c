@@ -250,7 +250,8 @@ dir_remove(const char *path)
 #endif
 
 /* ---- fixture ---- */
-static mgmt_core_t k_core = {"9.9.9-test", NULL}; /* outlives g_ep */
+static mgmt_core_t k_core = {.endpoint_version = "9.9.9-test",
+                             .provider = NULL}; /* outlives g_ep */
 
 static struct event_base *g_eb;
 static mgmt_endpoint_t *g_ep;

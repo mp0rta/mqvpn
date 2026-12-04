@@ -120,7 +120,7 @@ test_join_by_handle_not_index(void)
     f.snap.paths[1].handle = 3;
     strcpy(f.snap.paths[1].iface, "wifi-3");
     strcpy(f.snap.paths[1].local_address, "192.168.1.20:48124");
-    mgmt_core_t core = {"t", mgmt_fake_provider(&f)};
+    mgmt_core_t core = {.endpoint_version = "t", .provider = mgmt_fake_provider(&f)};
     yyjson_doc *d = call(&core, "path.list", NULL);
     CHECK(d != NULL);
     if (!d) return;
@@ -155,7 +155,7 @@ test_get_selects_handle_not_path_id(void)
     set_path(&f, 1, 1, "b", MQVPN_PATH_ACTIVE);
     f.path_stats[0].stats.path_id = 1;
     f.path_stats[1].stats.path_id = 3;
-    mgmt_core_t core = {"t", mgmt_fake_provider(&f)};
+    mgmt_core_t core = {.endpoint_version = "t", .provider = mgmt_fake_provider(&f)};
     yyjson_doc *d = call(&core, "path.get", "{\"handle\":3}");
     CHECK(d != NULL);
     if (!d) return;
@@ -173,7 +173,7 @@ test_get_unknown_handle(void)
     fake_init(&f);
     f.n_paths = 1;
     set_path(&f, 0, 3, "a", MQVPN_PATH_ACTIVE);
-    mgmt_core_t core = {"t", mgmt_fake_provider(&f)};
+    mgmt_core_t core = {.endpoint_version = "t", .provider = mgmt_fake_provider(&f)};
     yyjson_doc *d = call(&core, "path.get", "{\"handle\":7}");
     CHECK(d != NULL);
     if (!d) return;
@@ -189,7 +189,7 @@ test_get_bad_params(void)
     puts("test_get_bad_params");
     mgmt_fake_t f;
     fake_init(&f);
-    mgmt_core_t core = {"t", mgmt_fake_provider(&f)};
+    mgmt_core_t core = {.endpoint_version = "t", .provider = mgmt_fake_provider(&f)};
     const char *p[] = {"{\"handle\":\"x\"}", NULL};
     for (int i = 0; i < 2; i++) {
         yyjson_doc *d = call(&core, "path.get", p[i]);
@@ -222,7 +222,7 @@ test_long_interface_names(void)
     strcpy(f.snap.paths[0].iface, ascii);
     f.snap.paths[1].handle = 2;
     strcpy(f.snap.paths[1].iface, ja);
-    mgmt_core_t core = {"t", mgmt_fake_provider(&f)};
+    mgmt_core_t core = {.endpoint_version = "t", .provider = mgmt_fake_provider(&f)};
     yyjson_doc *d = call(&core, "path.list", NULL);
     CHECK(d != NULL);
     if (!d) return;
@@ -244,7 +244,7 @@ test_interface_fallback(void)
     f.snap.n_paths = 1;
     f.snap.paths[0].handle = 99;
     strcpy(f.snap.paths[0].iface, "other");
-    mgmt_core_t core = {"t", mgmt_fake_provider(&f)};
+    mgmt_core_t core = {.endpoint_version = "t", .provider = mgmt_fake_provider(&f)};
     yyjson_doc *d = call(&core, "path.get", "{\"handle\":4}");
     CHECK(d != NULL);
     if (!d) return;
@@ -266,7 +266,7 @@ test_closed_path_stays(void)
     f.snap.n_paths = 1;
     f.snap.paths[0].handle = 2;
     strcpy(f.snap.paths[0].iface, "usb0");
-    mgmt_core_t core = {"t", mgmt_fake_provider(&f)};
+    mgmt_core_t core = {.endpoint_version = "t", .provider = mgmt_fake_provider(&f)};
     yyjson_doc *d = call(&core, "path.list", NULL);
     CHECK(d != NULL);
     if (!d) return;
@@ -285,7 +285,7 @@ test_list_no_client(void)
     mgmt_fake_t f;
     fake_init(&f);
     f.rc_paths = MGMT_PROV_UNAVAILABLE;
-    mgmt_core_t core = {"t", mgmt_fake_provider(&f)};
+    mgmt_core_t core = {.endpoint_version = "t", .provider = mgmt_fake_provider(&f)};
     yyjson_doc *d = call(&core, "path.list", NULL);
     CHECK(d != NULL);
     if (d) {
@@ -323,7 +323,7 @@ test_status_size_8_paths(void)
         memset(f.snap.paths[i].iface, 'a' + i, MGMT_IFACE_UTF8_MAX - 1);
         strcpy(f.snap.paths[i].local_address, "192.168.100.200:65535");
     }
-    mgmt_core_t core = {"t", mgmt_fake_provider(&f)};
+    mgmt_core_t core = {.endpoint_version = "t", .provider = mgmt_fake_provider(&f)};
     yyjson_doc *d = call(&core, "status.get", NULL);
     CHECK(d != NULL);
     if (!d) return;
@@ -345,7 +345,7 @@ test_status_counts(void)
     set_path(&f, 1, 2, "b", MQVPN_PATH_ACTIVE);
     set_path(&f, 2, 3, "c", MQVPN_PATH_STANDBY);
     set_path(&f, 3, 4, "d", MQVPN_PATH_CLOSED);
-    mgmt_core_t core = {"t", mgmt_fake_provider(&f)};
+    mgmt_core_t core = {.endpoint_version = "t", .provider = mgmt_fake_provider(&f)};
     yyjson_doc *d = call(&core, "status.get", NULL);
     CHECK(d != NULL);
     if (!d) return;
@@ -376,7 +376,8 @@ test_invalid_utf8_names(void)
                 strcpy(f.snap.paths[0].iface, bad[b]);
                 strcpy(f.snap.paths[0].local_address, bad[b]);
             }
-            mgmt_core_t core = {"t", mgmt_fake_provider(&f)};
+            mgmt_core_t core = {.endpoint_version = "t",
+                                .provider = mgmt_fake_provider(&f)};
             yyjson_doc *d = call(&core, "path.list", NULL);
             CHECK(d != NULL && result_of(d) != NULL);
             if (!d || !result_of(d)) continue;
@@ -402,7 +403,7 @@ test_invalid_utf8_names(void)
     f.snap.n_paths = 1;
     f.snap.paths[0].handle = 4;
     strcpy(f.snap.paths[0].iface, "\xff");
-    mgmt_core_t core = {"t", mgmt_fake_provider(&f)};
+    mgmt_core_t core = {.endpoint_version = "t", .provider = mgmt_fake_provider(&f)};
     yyjson_doc *d = call(&core, "path.get", "{\"handle\":4}");
     CHECK(d != NULL && result_of(d) != NULL);
     if (d && result_of(d))

@@ -97,7 +97,8 @@ test_status_connected(void)
     fake_init(&f);
     f.snap.connected_at_ms = f.snap.now_ms - 6138000;
     f.snap.session_uptime_ms = 6138000;
-    mgmt_core_t core = {"9.9.9-test", mgmt_fake_provider(&f)};
+    mgmt_core_t core = {.endpoint_version = "9.9.9-test",
+                        .provider = mgmt_fake_provider(&f)};
     yyjson_doc *d = status_req(&core);
     CHECK(d != NULL);
     if (!d) return;
@@ -139,7 +140,8 @@ test_status_reconnecting(void)
     strcpy(f.snap.last_error, "connection closed");
     f.snap.next_retry_at_ms = 1761219245000ULL;
     f.snap.reconnect_count = 2;
-    mgmt_core_t core = {"9.9.9-test", mgmt_fake_provider(&f)};
+    mgmt_core_t core = {.endpoint_version = "9.9.9-test",
+                        .provider = mgmt_fake_provider(&f)};
     yyjson_doc *d = status_req(&core);
     CHECK(d != NULL);
     if (!d) return;
@@ -163,7 +165,8 @@ test_status_next_retry_only_while_reconnecting(void)
     mgmt_fake_t f;
     fake_init(&f);
     f.snap.next_retry_at_ms = 1761219245000ULL;
-    mgmt_core_t core = {"9.9.9-test", mgmt_fake_provider(&f)};
+    mgmt_core_t core = {.endpoint_version = "9.9.9-test",
+                        .provider = mgmt_fake_provider(&f)};
     yyjson_doc *d = status_req(&core);
     CHECK(d != NULL);
     if (!d) return;
@@ -178,7 +181,8 @@ test_status_no_client(void)
     mgmt_fake_t f;
     fake_init(&f);
     f.rc_state = f.rc_stats = f.rc_paths = MGMT_PROV_UNAVAILABLE;
-    mgmt_core_t core = {"9.9.9-test", mgmt_fake_provider(&f)};
+    mgmt_core_t core = {.endpoint_version = "9.9.9-test",
+                        .provider = mgmt_fake_provider(&f)};
     yyjson_doc *d = status_req(&core);
     CHECK(d != NULL);
     if (!d) return;
@@ -201,7 +205,8 @@ test_status_state_out_of_range(void)
     mgmt_fake_t f;
     fake_init(&f);
     f.state = MQVPN_STATE__COUNT;
-    mgmt_core_t core = {"9.9.9-test", mgmt_fake_provider(&f)};
+    mgmt_core_t core = {.endpoint_version = "9.9.9-test",
+                        .provider = mgmt_fake_provider(&f)};
     yyjson_doc *d = status_req(&core);
     CHECK(d != NULL);
     if (!d) return;
@@ -217,7 +222,8 @@ test_status_bool_fields(void)
     fake_init(&f);
     f.snap.dns_applied.state = MGMT_FIELD_UNSUPPORTED;
     f.snap.routes_applied.state = MGMT_FIELD_UNAVAILABLE;
-    mgmt_core_t core = {"9.9.9-test", mgmt_fake_provider(&f)};
+    mgmt_core_t core = {.endpoint_version = "9.9.9-test",
+                        .provider = mgmt_fake_provider(&f)};
     yyjson_doc *d = status_req(&core);
     CHECK(d != NULL);
     if (!d) return;
@@ -243,7 +249,8 @@ test_status_scheduler_applied_null(void)
     mgmt_fake_t f;
     fake_init(&f);
     f.snap.scheduler_applied[0] = '\0';
-    mgmt_core_t core = {"9.9.9-test", mgmt_fake_provider(&f)};
+    mgmt_core_t core = {.endpoint_version = "9.9.9-test",
+                        .provider = mgmt_fake_provider(&f)};
     yyjson_doc *d = status_req(&core);
     CHECK(d != NULL);
     if (!d) return;
@@ -257,7 +264,7 @@ static void
 test_status_no_provider(void)
 {
     puts("test_status_no_provider");
-    mgmt_core_t core = {"9.9.9-test", NULL};
+    mgmt_core_t core = {.endpoint_version = "9.9.9-test", .provider = NULL};
     yyjson_doc *d = status_req(&core);
     CHECK(d != NULL);
     if (!d) return;
@@ -303,7 +310,8 @@ test_status_no_secret(void)
     puts("test_status_no_secret");
     mgmt_fake_t f;
     fake_init(&f);
-    mgmt_core_t core = {"9.9.9-test", mgmt_fake_provider(&f)};
+    mgmt_core_t core = {.endpoint_version = "9.9.9-test",
+                        .provider = mgmt_fake_provider(&f)};
     yyjson_doc *d = status_req(&core);
     CHECK(d != NULL);
     if (!d) return;
@@ -317,7 +325,8 @@ test_status_capability_advertised(void)
     puts("test_status_capability_advertised");
     mgmt_fake_t f;
     fake_init(&f);
-    mgmt_core_t core = {"9.9.9-test", mgmt_fake_provider(&f)};
+    mgmt_core_t core = {.endpoint_version = "9.9.9-test",
+                        .provider = mgmt_fake_provider(&f)};
     mgmt_conn_state_t conn = {MGMT_ROLE_ADMIN, 0};
     const char *hello = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"system.hello\","
                         "\"params\":{\"cmp_versions\":[\"1.0\"]}}";
@@ -328,7 +337,7 @@ test_status_capability_advertised(void)
     CHECK(d != NULL);
     if (d) {
         yyjson_val *caps = path(result_of(d), "capabilities", NULL);
-        CHECK(yyjson_arr_size(caps) == 3 &&
+        CHECK(yyjson_arr_size(caps) == 4 &&
               strcmp(yyjson_get_str(yyjson_arr_get_first(caps)), "status") == 0);
         yyjson_doc_free(d);
     }
@@ -355,7 +364,7 @@ test_status_sparse_snapshot(void)
     fake_init(&f);
     mgmt_provider_t p = *mgmt_fake_provider(&f);
     p.snapshot = sparse_snapshot;
-    mgmt_core_t core = {"9.9.9-test", &p};
+    mgmt_core_t core = {.endpoint_version = "9.9.9-test", .provider = &p};
     yyjson_doc *d = status_req(&core);
     CHECK(d != NULL);
     if (!d) return;
@@ -393,7 +402,8 @@ test_status_state_names(void)
         mgmt_fake_t f;
         fake_init(&f);
         f.state = (mqvpn_client_state_t)s;
-        mgmt_core_t core = {"9.9.9-test", mgmt_fake_provider(&f)};
+        mgmt_core_t core = {.endpoint_version = "9.9.9-test",
+                            .provider = mgmt_fake_provider(&f)};
         yyjson_doc *d = status_req(&core);
         CHECK(d != NULL);
         if (!d) continue;
@@ -432,7 +442,8 @@ test_status_invalid_utf8(void)
         strcpy(f.snap.congestion_control, bad[b]);
         f.snap.last_error_code = MQVPN_ERR_CLOSED;
         strcpy(f.snap.last_error, bad[b]);
-        mgmt_core_t core = {"9.9.9-test", mgmt_fake_provider(&f)};
+        mgmt_core_t core = {.endpoint_version = "9.9.9-test",
+                            .provider = mgmt_fake_provider(&f)};
         yyjson_doc *d = status_req(&core);
         CHECK(d != NULL && result_of(d) != NULL);
         if (!d || !result_of(d)) continue;

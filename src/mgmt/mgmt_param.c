@@ -5,8 +5,8 @@
 
 #include "cmp_error.h"
 
-static int
-param_invalid(mgmt_call_t *c, const char *key)
+int
+mgmt_param_invalid(mgmt_call_t *c, const char *key)
 {
     yyjson_mut_doc *d = c->doc;
     yyjson_mut_val *extra = yyjson_mut_obj(d), *det = yyjson_mut_obj(d);
@@ -20,7 +20,7 @@ int
 mgmt_param_i64(mgmt_call_t *c, const char *key, int required, int64_t *out)
 {
     yyjson_val *v = yyjson_obj_get(c->params, key);
-    if (!v) return required ? param_invalid(c, key) : 0;
+    if (!v) return required ? mgmt_param_invalid(c, key) : 0;
     if (yyjson_is_sint(v)) {
         *out = yyjson_get_sint(v);
         return 0;
@@ -29,5 +29,15 @@ mgmt_param_i64(mgmt_call_t *c, const char *key, int required, int64_t *out)
         *out = (int64_t)yyjson_get_uint(v);
         return 0;
     }
-    return param_invalid(c, key);
+    return mgmt_param_invalid(c, key);
+}
+
+int
+mgmt_param_u64(mgmt_call_t *c, const char *key, int required, uint64_t *out)
+{
+    yyjson_val *v = yyjson_obj_get(c->params, key);
+    if (!v) return required ? mgmt_param_invalid(c, key) : 0;
+    if (!yyjson_is_uint(v)) return mgmt_param_invalid(c, key);
+    *out = yyjson_get_uint(v);
+    return 0;
 }
