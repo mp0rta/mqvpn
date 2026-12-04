@@ -53,7 +53,8 @@ print_text(yyjson_val *r)
     printf("State: %s\n", str_or_dash(sess, "state"));
 
     yyjson_val *port = yyjson_obj_get(srv, "port");
-    printf("Server: %s", str_or_dash(srv, "host"));
+    const char *host = str_or_dash(srv, "host");
+    printf(strchr(host, ':') ? "Server: [%s]" : "Server: %s", host); /* IPv6 literal */
     if (yyjson_is_int(port)) printf(":%" PRId64, yyjson_get_sint(port));
     const char *res = yyjson_get_str(yyjson_obj_get(srv, "resolved_address"));
     if (res) printf(" (%s)", res);

@@ -44,43 +44,43 @@ show(const ctl_opts_t *o, const char *arg)
 {
 #ifdef _WIN32
     /* argv is in the ANSI code page, the endpoint's names are UTF-8; a name that does
-     * not convert cannot match and is reported as not found */
+     * not convert cannot match anything (not even a path whose name is unknown) */
     char arg_utf8[CTL_ACP_UTF8_MAX];
-    if (ctl_acp_to_utf8(arg, arg_utf8, sizeof(arg_utf8)) != 0) arg_utf8[0] = '\0';
+    if (ctl_acp_to_utf8(arg, arg_utf8, sizeof(arg_utf8)) != 0) {
+        ctl_emit_error(o, CMP_E_PATH_NOT_FOUND, "path not found", NULL);
+        return ctl_exit_code_for(CTL_RPC_E_REMOTE, 0, CMP_E_PATH_NOT_FOUND);
+    }
     arg = arg_utf8;
 #endif
     long long h;
     ctl_reply_t r;
-    int rc;
-    if (parse_handle(arg, &h)) {
-        yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
-        yyjson_mut_val *p = d ? yyjson_mut_obj(d) : NULL;
-        if (!p || !yyjson_mut_obj_add_sint(d, p, "handle", h)) {
-            yyjson_mut_doc_free(d);
-            ctl_emit_error(o, CMP_E_INTERNAL_ERROR, "out of memory", NULL);
-            return 1;
-        }
-        rc = ctl_oneshot(o, "path.get", d, p, &r);
-        yyjson_mut_doc_free(d);
-        if (rc != 0) return rc;
-        rc = print_out(o, r.result, 0);
-        ctl_reply_free(&r);
-        return rc;
-    }
-
-    rc = ctl_oneshot(o, "path.list", NULL, NULL, &r);
+    int rc = ctl_oneshot(o, "path.list", NULL, NULL, &r);
     if (rc != 0) return rc;
-    /* first non-closed match, else the first match */
     yyjson_val *pick = NULL, *p;
     size_t idx, max;
-    yyjson_arr_foreach(yyjson_obj_get(r.result, "paths"), idx, max, p)
-    {
-        const char *name = yyjson_get_str(yyjson_obj_get(p, "interface"));
-        if (!name || strcmp(name, arg) != 0) continue;
-        if (!pick) pick = p;
-        if (!yyjson_equals_str(yyjson_obj_get(p, "state"), "closed")) {
-            pick = p;
-            break;
+    yyjson_val *paths = yyjson_obj_get(r.result, "paths");
+    /* a number is a handle first; only when no path has it is it an interface name */
+    if (parse_handle(arg, &h)) {
+        yyjson_arr_foreach(paths, idx, max, p)
+        {
+            yyjson_val *hv = yyjson_obj_get(p, "handle");
+            if (yyjson_is_int(hv) && yyjson_get_sint(hv) == h) {
+                pick = p;
+                break;
+            }
+        }
+    }
+    /* first non-closed match, else the first match */
+    if (!pick) {
+        yyjson_arr_foreach(paths, idx, max, p)
+        {
+            const char *name = yyjson_get_str(yyjson_obj_get(p, "interface"));
+            if (!name || strcmp(name, arg) != 0) continue;
+            if (!pick) pick = p;
+            if (!yyjson_equals_str(yyjson_obj_get(p, "state"), "closed")) {
+                pick = p;
+                break;
+            }
         }
     }
     if (!pick) {

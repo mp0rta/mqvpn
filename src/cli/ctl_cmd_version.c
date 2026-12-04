@@ -10,20 +10,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-void
-ctl_emit_error(const ctl_opts_t *o, int code, const char *message,
-               yyjson_val *remote_error)
+/* {"error": ...} as one line, or NULL when it cannot be written: out of
+ * memory, or a message that is not valid UTF-8. Caller frees. */
+static char *
+error_json(int code, const char *message, yyjson_val *remote_error)
 {
-    const char *text = message;
-    if (remote_error) {
-        const char *m = yyjson_get_str(yyjson_obj_get(remote_error, "message"));
-        if (m) text = m;
-    }
-    if (!o->json) {
-        fprintf(stderr, "mqvpnctl: %s\n", text);
-        return;
-    }
-
     yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
     yyjson_mut_val *root = d ? yyjson_mut_obj(d) : NULL;
     yyjson_mut_val *err = NULL;
@@ -45,12 +36,34 @@ ctl_emit_error(const ctl_opts_t *o, int code, const char *message,
     char *out = err && yyjson_mut_obj_add_val(d, root, "error", err)
                     ? yyjson_mut_write_opts(d, 0, NULL, NULL, NULL)
                     : NULL;
+    yyjson_mut_doc_free(d);
+    return out;
+}
+
+void
+ctl_emit_error(const ctl_opts_t *o, int code, const char *message,
+               yyjson_val *remote_error)
+{
+    const char *text = message;
+    if (remote_error) {
+        const char *m = yyjson_get_str(yyjson_obj_get(remote_error, "message"));
+        if (m) text = m;
+    }
+    if (!o->json) {
+        fprintf(stderr, "mqvpnctl: %s\n", text);
+        return;
+    }
+
+    char *out = error_json(code, message, remote_error);
+    if (!out) { /* the text carries a name that is not valid UTF-8: use the fixed one */
+        const char *fixed = cmp_error_message(code);
+        out = error_json(code, fixed ? fixed : "", NULL);
+    }
     if (out)
         printf("%s\n", out);
     else
         fprintf(stderr, "mqvpnctl: %s\n", text); /* out of memory */
     free(out);
-    yyjson_mut_doc_free(d);
 }
 
 static const char *

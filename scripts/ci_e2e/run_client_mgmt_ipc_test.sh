@@ -781,6 +781,27 @@ if start_host h24 "$FS" --fake-provider; then
         fail "T27d paths show <long non-ASCII> --json" "exit=$rc" "stdout: $out" "stderr: $(cat "$TMPD/err")"
     fi
 
+    # A message that carries bytes which are not valid UTF-8 still yields the error object
+    # on stdout and nothing on stderr. Skipped on Windows: Git-Bash may rewrite argv bytes.
+    if [ "$IS_WIN" -eq 0 ]; then
+        out=$("$CTL" --endpoint "$FS" --json paths show $'eth\xff' 2>"$TMPD/err")
+        rc=$?
+        if [ "$rc" -eq 6 ] && [ ! -s "$TMPD/err" ]; then
+            json_check "T27e paths show <invalid UTF-8> --json: exit 6, error.code 1009, stderr empty" "$out" 'd["error"]["code"] == 1009'
+        else
+            fail "T27e paths show <invalid UTF-8> --json" "exit=$rc" "stdout: $out" "stderr: $(cat "$TMPD/err")"
+        fi
+        out=$("$CTL" --endpoint $'/tmp/nope\xff.sock' --json status 2>"$TMPD/err")
+        rc=$?
+        if [ "$rc" -eq 5 ] && [ ! -s "$TMPD/err" ]; then
+            json_check "T27f status --endpoint <invalid UTF-8> --json: exit 5, error object, stderr empty" "$out" 'd["error"]["code"] == 1000'
+        else
+            fail "T27f status --endpoint <invalid UTF-8> --json" "exit=$rc" "stdout: $out" "stderr: $(cat "$TMPD/err")"
+        fi
+    else
+        skip "T27e/T27f invalid UTF-8 in --json errors" "Git-Bash may alter argv bytes"
+    fi
+
     for spec in "stats:rx_bytes" "stats hybrid:tcp_flows_total" "stats reorder:gap_timeout"; do
         args=${spec%%:*}
         key=${spec#*:}
