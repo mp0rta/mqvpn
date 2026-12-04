@@ -91,6 +91,7 @@
 #include "libmqvpn.h"
 #include "mqvpn_bind_posix.h"
 #include "mqvpn_internal.h"
+#include "dgram_ctx.h"
 #include "mqvpn_server_internal.h"
 
 #include <xquic/xquic.h>
@@ -952,12 +953,12 @@ main(void)
 
         uint8_t frame_stale[64], frame_live[64];
         size_t fw_stale = 0, fw_live = 0;
-        xqc_int_t xr_stale =
-            xqc_h3_ext_masque_frame_udp(frame_stale, sizeof(frame_stale), &fw_stale,
-                                        req1_stream_id, inner_pkt, sizeof(inner_pkt));
-        xqc_int_t xr_live =
-            xqc_h3_ext_masque_frame_udp(frame_live, sizeof(frame_live), &fw_live,
-                                        req3_stream_id, inner_live, sizeof(inner_live));
+        xqc_int_t xr_stale = xqc_h3_ext_masque_frame_udp(
+            frame_stale, sizeof(frame_stale), &fw_stale, req1_stream_id, MQVPN_CTX_IP,
+            inner_pkt, sizeof(inner_pkt));
+        xqc_int_t xr_live = xqc_h3_ext_masque_frame_udp(
+            frame_live, sizeof(frame_live), &fw_live, req3_stream_id, MQVPN_CTX_IP,
+            inner_live, sizeof(inner_live));
 
         if (xr_stale != XQC_OK || xr_live != XQC_OK || !g_cli_h3_conn) {
             printf("FAIL: qsid-fence datagram framing\n");

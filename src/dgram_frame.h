@@ -8,11 +8,11 @@
  * dgram_frame.h — per-packet buffers of the DATAGRAM lane.
  *
  * Every inner IP packet crosses the tunnel as one HTTP Datagram: the MASQUE
- * header (quarter stream ID, context ID 0), the 8-byte reorder header when
- * the packet is stamped, then the packet. mqvpn_dgram_frame() writes the
- * header first and copies the packet once behind it, so a sender needs no
- * staging copy for the reorder header or for the TTL decrement (the server
- * decrements it in the frame itself).
+ * header (quarter stream ID, context ID), an optional extension header (the
+ * 8-byte reorder header when the packet is stamped), then the packet.
+ * mqvpn_dgram_frame() writes the header first and copies the packet once
+ * behind it, so a sender needs no staging copy for the extension header or
+ * for the TTL decrement (the server decrements it in the frame itself).
  *
  * The buffers are sized for the packets that can actually cross: a DATAGRAM
  * is never larger than the connection's datagram MSS, which the outer
@@ -31,7 +31,7 @@
 #include <xquic/xquic.h>
 #include <xquic/xqc_http3.h>
 
-#include "reorder.h" /* MQVPN_REORDER_HDR_LEN */
+#include "dgram_ctx.h"
 
 /* Stack room for one frame or one received inner packet; see above. */
 #define MQVPN_DGRAM_STACK_BUF 2048
@@ -45,27 +45,31 @@
 
 /* Bytes mqvpn_dgram_frame() may need for a len-byte packet. */
 static inline size_t
-mqvpn_dgram_frame_cap(size_t len, int stamp)
+mqvpn_dgram_frame_cap(size_t len, size_t ext_len)
 {
-    return MQVPN_MASQUE_HDR_MAX + (stamp ? MQVPN_REORDER_HDR_LEN : 0) + len;
+    return MQVPN_MASQUE_HDR_MAX + ext_len + len;
 }
 
-/* Frames [reorder_hdr (8 bytes, optional)] + pkt for the CONNECT-IP request
- * stream_id into out (cap bytes). On XQC_OK, *written is the frame length
- * and the copy of pkt is its last len bytes. */
+/* Frames [ext_hdr (ext_len bytes; NULL needs ext_len 0)] + pkt for the
+ * CONNECT-IP request stream_id into out (cap bytes). On XQC_OK, *written is
+ * the frame length and the copy of pkt is its last len bytes. */
 static inline xqc_int_t
-mqvpn_dgram_frame(uint8_t *out, size_t cap, uint64_t stream_id,
-                  const uint8_t *reorder_hdr, const uint8_t *pkt, size_t len,
+mqvpn_dgram_frame(uint8_t *out, size_t cap, uint64_t stream_id, uint64_t context_id,
+                  const uint8_t *ext_hdr, size_t ext_len, const uint8_t *pkt, size_t len,
                   size_t *written)
 {
+    /* MQVPN_MASQUE_HDR_MAX assumes a one-byte Context ID */
+    if (context_id > MQVPN_CTX_MAX) return -XQC_EPARAM;
+    if (!ext_hdr && ext_len) return -XQC_EPARAM;
     size_t hlen = 0;
-    xqc_int_t ret = xqc_h3_ext_masque_frame_udp(out, cap, &hlen, stream_id, NULL, 0);
+    xqc_int_t ret =
+        xqc_h3_ext_masque_frame_udp(out, cap, &hlen, stream_id, context_id, NULL, 0);
     if (ret != XQC_OK) return ret;
-    size_t rlen = reorder_hdr ? MQVPN_REORDER_HDR_LEN : 0;
-    if (cap - hlen < rlen + len) return -XQC_ENOBUF;
-    if (rlen) memcpy(out + hlen, reorder_hdr, rlen);
-    memcpy(out + hlen + rlen, pkt, len);
-    *written = hlen + rlen + len;
+    size_t room = cap - hlen;
+    if (ext_len > room || len > room - ext_len) return -XQC_ENOBUF;
+    if (ext_len) memcpy(out + hlen, ext_hdr, ext_len);
+    memcpy(out + hlen + ext_len, pkt, len);
+    *written = hlen + ext_len + len;
     return XQC_OK;
 }
 

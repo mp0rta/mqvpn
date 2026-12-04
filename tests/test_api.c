@@ -19,6 +19,8 @@
 #include "fake_transport.h"
 #include "libmqvpn.h"
 #include "mqvpn_internal.h"
+#include "dgram_ctx.h"
+#include "dgram_frame.h"
 
 /* ── Test infrastructure ── */
 
@@ -4614,6 +4616,24 @@ TEST(set_server_addr_reads_only_what_it_is_given)
     mqvpn_client_destroy(c);
 }
 
+TEST(dgram_frame_rejects_bad_params)
+{
+    uint8_t out[64], pkt[4] = {0}, ext[1] = {0};
+    size_t w = 0;
+    ASSERT_EQ(mqvpn_dgram_frame(out, sizeof(out), RT_STREAM_ID, MQVPN_CTX_IP, NULL, 1,
+                                pkt, sizeof(pkt), &w),
+              -XQC_EPARAM);
+    ASSERT_EQ(mqvpn_dgram_frame(out, sizeof(out), RT_STREAM_ID, MQVPN_CTX_MAX + 1, ext,
+                                sizeof(ext), pkt, sizeof(pkt), &w),
+              -XQC_EPARAM);
+    ASSERT_EQ(mqvpn_dgram_frame(out, sizeof(out), RT_STREAM_ID, MQVPN_CTX_IP, ext,
+                                SIZE_MAX, pkt, 1, &w),
+              -XQC_ENOBUF);
+    ASSERT_EQ(mqvpn_dgram_frame(out, sizeof(out), RT_STREAM_ID, MQVPN_CTX_IP, NULL, 0,
+                                pkt, SIZE_MAX, &w),
+              -XQC_ENOBUF);
+}
+
 TEST(redundant_lane_raw_with_reorder)
 {
     uint16_t ports[] = {4200};
@@ -4622,7 +4642,7 @@ TEST(redundant_lane_raw_with_reorder)
     uint8_t pkt[2000], probe[200], ref[2048], h0[8], h1[8], h2[8];
     size_t refw = 0;
     int do_stamp = -1, redundant = -1;
-    size_t raw_max = xqc_h3_ext_masque_udp_mss(1400, RT_STREAM_ID);
+    size_t raw_max = xqc_h3_ext_masque_udp_mss(1400, RT_STREAM_ID, MQVPN_CTX_IP);
 
     /* (a) RAW-sized redundant packet: no stamp, no sequence advance. */
     rt_udp_pkt(pkt, raw_max - 4, 4200);
@@ -4633,8 +4653,8 @@ TEST(redundant_lane_raw_with_reorder)
     ASSERT_EQ(redundant, 1);
     ASSERT_EQ(mqvpn_client_test_reorder_peek_hdr(c, probe, sizeof(probe), h0),
               0 /* STAMP */);
-    ASSERT_EQ(xqc_h3_ext_masque_frame_udp(ref, sizeof(ref), &refw, RT_STREAM_ID, pkt,
-                                          raw_max - 4),
+    ASSERT_EQ(xqc_h3_ext_masque_frame_udp(ref, sizeof(ref), &refw, RT_STREAM_ID,
+                                          MQVPN_CTX_IP, pkt, raw_max - 4),
               XQC_OK);
     for (int k = 0; k < 3; k++) {
         rt_stub_init(&s, 10 + 2 * k);
@@ -4663,8 +4683,8 @@ TEST(redundant_lane_raw_with_reorder)
     uint8_t stamped[8 + 200];
     memcpy(stamped, h1, 8);
     memcpy(stamped + 8, other, sizeof(other));
-    ASSERT_EQ(xqc_h3_ext_masque_frame_udp(ref, sizeof(ref), &refw, RT_STREAM_ID, stamped,
-                                          sizeof(stamped)),
+    ASSERT_EQ(xqc_h3_ext_masque_frame_udp(ref, sizeof(ref), &refw, RT_STREAM_ID,
+                                          MQVPN_CTX_IP, stamped, sizeof(stamped)),
               XQC_OK);
     ASSERT_EQ(s.frame_len[0], refw);
     ASSERT_EQ(memcmp(s.frame[0], ref, refw), 0);
@@ -4933,6 +4953,7 @@ main(void)
     run_redundant_non_matching_untouched();
     run_redundant_tables_full_fall_back();
     run_dgram_queue_drops_leave_no_reorder_gap();
+    run_dgram_frame_rejects_bad_params();
     run_redundant_lane_raw_with_reorder();
     run_set_server_addr_learns_dialed_address();
     run_set_server_addr_reads_only_what_it_is_given();
