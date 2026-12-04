@@ -779,14 +779,15 @@ linux_platform_run_client(const mqvpn_client_cfg_t *cfg)
         return 1;
     }
 
-    /* Management endpoint (off unless [ClientManagement] Enabled), open before
-     * the session so status can be read while it connects; a failure is
+    /* Management endpoint (off unless [ClientManagement] Enabled). The session
+     * start can block (name resolution) and nothing serves requests until the
+     * loop runs, so it opens only once the loop is about to run; a failure is
      * logged and the VPN carries on without it. */
     ctx.obs.started_mono_ms = mgmt_obs_mono_ms();
     mgmt_provider_posix_init(&prov, &ctx, cfg);
-    mgmt_runtime_start(&mgmt, ctx.eb, cfg, &prov);
 
     if (client_session_start(&ctx, cfg) == 0) {
+        mgmt_runtime_start(&mgmt, ctx.eb, cfg, &prov);
         LOG_INF("entering event loop...");
         event_base_dispatch(ctx.eb);
         rc = ctx.fatal_error ? 1 : 0;
