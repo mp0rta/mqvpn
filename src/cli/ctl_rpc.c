@@ -164,6 +164,21 @@ ctl_rpc_hello(ctl_sock_t *s, int timeout_ms, ctl_reply_t *reply, ctl_sock_err_t 
 }
 
 int
+ctl_rate_bps(uint64_t prev_bytes, uint64_t cur_bytes, long long elapsed_ms, uint64_t *bps)
+{
+    if (cur_bytes < prev_bytes || elapsed_ms <= 0) return 0;
+    uint64_t d = cur_bytes - prev_bytes, ms = (uint64_t)elapsed_ms;
+    /* d * 8000 can overflow 64 bits: split into quotient and remainder first, and
+     * saturate when even the quotient part does not fit. */
+    if (d / ms > (UINT64_MAX - 8000) / 8000) {
+        *bps = UINT64_MAX;
+        return 1;
+    }
+    *bps = d / ms * 8000 + (d % ms) * 8000 / ms;
+    return 1;
+}
+
+int
 ctl_exit_code_for(ctl_rpc_status_t st, ctl_sock_err_t sock_err, int remote_code)
 {
     switch (st) {

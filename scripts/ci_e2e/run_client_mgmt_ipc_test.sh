@@ -1014,6 +1014,94 @@ else
     fail "T40 host start" "stderr: $(cat "$TMPD/h40.err")"
 fi
 
+# ---- status --watch
+if start_host h41 "$EV" --fake-provider --events 1; then
+    H41=$HPID
+    # no Rate line without --watch
+    out=$("$CTL" --endpoint "$EV" status 2>"$TMPD/err")
+    if [ -n "$out" ] && ! grep -q '^Rate:' <<<"$out"; then
+        pass "T41 status without --watch: no Rate line"
+    else
+        fail "T41 status without --watch" "stdout: $out" "stderr: $(cat "$TMPD/err")"
+    fi
+
+    # argument errors are exit 2
+    for args in "status --interval 5" "status --watch --interval 0" "status --watch --interval 3601" "status --watch --interval x" "status --watch --interval" "status --watch extra"; do
+        # shellcheck disable=SC2086
+        "$CTL" --endpoint "$EV" $args >"$TMPD/out" 2>"$TMPD/err"
+        rc=$?
+        if [ "$rc" -eq 2 ]; then pass "T42 '$args' -> exit 2"; else fail "T42 '$args'" "exit=$rc (want 2)" "stdout: $(cat "$TMPD/out")"; fi
+    done
+
+    # --json: one status.get result per line
+    "$CTL" --endpoint "$EV" --json status --watch --interval 1 >"$TMPD/w.out" 2>"$TMPD/w.err" &
+    CPID=$!
+    PIDS+=("$CPID")
+    for i in $(seq 1 100); do
+        if [ "$(wc -l <"$TMPD/w.out")" -ge 3 ]; then break; fi
+        sleep 0.1
+    done
+    kill -KILL "$CPID" 2>/dev/null
+    wait "$CPID" 2>/dev/null
+    if "$PY" -c 'import json, sys
+lines = sys.stdin.buffer.read().splitlines()
+assert len(lines) >= 3, len(lines)
+for l in lines:
+    assert "schema_version" in json.loads(l)' <"$TMPD/w.out" 2>"$TMPD/jc.err"; then
+        pass "T43 status --watch --json: 3 or more lines, each a status.get result"
+    else
+        fail "T43 status --watch --json" "stdout: $(cat "$TMPD/w.out")" "py: $(cat "$TMPD/jc.err")" "stderr: $(cat "$TMPD/w.err")"
+    fi
+
+    # text (not a terminal): blank line between rounds, Rate: - first, a value after
+    "$CTL" --endpoint "$EV" status --watch --interval 1 >"$TMPD/w.out" 2>"$TMPD/w.err" &
+    CPID=$!
+    PIDS+=("$CPID")
+    for i in $(seq 1 100); do
+        if [ "$(grep -c '^Rate:' "$TMPD/w.out")" -ge 2 ]; then break; fi
+        sleep 0.1
+    done
+    kill -KILL "$CPID" 2>/dev/null
+    wait "$CPID" 2>/dev/null
+    first=$(grep '^Rate:' "$TMPD/w.out" | sed -n 1p)
+    second=$(grep '^Rate:' "$TMPD/w.out" | sed -n 2p)
+    if [ "$first" = "Rate: -" ] && grep -Eq '^Rate: rx [0-9]+\.[0-9] Mbit/s, tx [0-9]+\.[0-9] Mbit/s$' <<<"$second"; then
+        pass "T44 status --watch text: first Rate '-', then a value"
+    else
+        fail "T44 status --watch text" "first: $first" "second: $second" "stdout: $(cat "$TMPD/w.out")"
+    fi
+
+    # a pipe reader that goes away ends the pipeline (SIGPIPE or exit 1)
+    (
+        set +e +o pipefail
+        "$CTL" --endpoint "$EV" --json status --watch --interval 1 2>/dev/null | head -n 2 >"$TMPD/hd.out"
+    ) &
+    CPID=$!
+    PIDS+=("$CPID")
+    if wait_exit "$CPID" 10 && [ "$(wc -l <"$TMPD/hd.out")" -eq 2 ]; then
+        pass "T45 status --watch --json | head -n 2: 2 lines, pipeline ends"
+    else
+        fail "T45 status --watch | head" "wait=$WRC" "lines: $(wc -l <"$TMPD/hd.out")"
+    fi
+
+    # the endpoint going away is exit 1
+    "$CTL" --endpoint "$EV" status --watch --interval 1 >"$TMPD/w.out" 2>"$TMPD/w.err" &
+    CPID=$!
+    PIDS+=("$CPID")
+    for i in $(seq 1 100); do
+        if grep -q '^Rate:' "$TMPD/w.out"; then break; fi
+        sleep 0.1
+    done
+    stop_host "$H41"
+    if wait_exit "$CPID" 10 && [ "$WRC" -eq 1 ] && grep -q 'endpoint closed the connection' "$TMPD/w.err"; then
+        pass "T46 status --watch: host stops -> exit 1, endpoint closed the connection"
+    else
+        fail "T46 status --watch host stop" "exit=$WRC" "stdout: $(cat "$TMPD/w.out")" "stderr: $(cat "$TMPD/w.err")"
+    fi
+else
+    fail "T41 status --watch host start" "stderr: $(cat "$TMPD/h41.err")"
+fi
+
 # ---- last: the main host stops on SIGTERM and unlinks its socket
 stop_host "$H1"
 if [ "$WRC" -eq 0 ] && [ ! -e "$S" ]; then

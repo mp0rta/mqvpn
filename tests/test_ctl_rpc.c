@@ -444,6 +444,20 @@ read_notification_eof(void)
     pair_close(&p);
 }
 
+static void
+rate_bps(void)
+{
+    uint64_t bps = 7;
+    CHECK(ctl_rate_bps(0, 125000, 1000, &bps) == 1 && bps == 1000000);
+    CHECK(ctl_rate_bps(1000, 1000, 500, &bps) == 1 && bps == 0);
+    CHECK(ctl_rate_bps(10, 5, 1000, &bps) == 0);
+    CHECK(ctl_rate_bps(0, 1, 0, &bps) == 0);
+    CHECK(ctl_rate_bps(0, 1, -5, &bps) == 0);
+    /* a 64-bit delta does not overflow the intermediate product */
+    CHECK(ctl_rate_bps(0, 1ULL << 60, 1000, &bps) == 1 && bps == 1ULL << 63);
+    CHECK(ctl_rate_bps(0, UINT64_MAX, 1000, &bps) == 1 && bps == UINT64_MAX);
+}
+
 int
 main(void)
 {
@@ -460,6 +474,7 @@ main(void)
     rpc_eof();
     rpc_hello_params_shape();
     exit_code_table();
+    rate_bps();
     rpc_connect_enoent();
     read_notification_ok();
     read_notification_rejects_reply();
