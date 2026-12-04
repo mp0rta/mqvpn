@@ -91,6 +91,7 @@
 #include "libmqvpn.h"
 #include "mqvpn_bind_posix.h"
 #include "mqvpn_internal.h"
+#include "dgram_ctx.h"
 #include "mqvpn_server_internal.h"
 
 #include <xquic/xquic.h>
@@ -952,14 +953,28 @@ main(void)
 
         uint8_t frame_stale[64], frame_live[64];
         size_t fw_stale = 0, fw_live = 0;
-        xqc_int_t xr_stale =
-            xqc_h3_ext_masque_frame_udp(frame_stale, sizeof(frame_stale), &fw_stale,
-                                        req1_stream_id, inner_pkt, sizeof(inner_pkt));
-        xqc_int_t xr_live =
-            xqc_h3_ext_masque_frame_udp(frame_live, sizeof(frame_live), &fw_live,
-                                        req3_stream_id, inner_live, sizeof(inner_live));
+        xqc_int_t xr_stale = xqc_h3_ext_masque_frame_udp(
+            frame_stale, sizeof(frame_stale), &fw_stale, req1_stream_id, MQVPN_CTX_IP,
+            inner_pkt, sizeof(inner_pkt));
+        xqc_int_t xr_live = xqc_h3_ext_masque_frame_udp(
+            frame_live, sizeof(frame_live), &fw_live, req3_stream_id, MQVPN_CTX_IP,
+            inner_live, sizeof(inner_live));
 
-        if (xr_stale != XQC_OK || xr_live != XQC_OK || !g_cli_h3_conn) {
+        /* A Context ID other than 0 on the LIVE stream (4: one-byte, 64:
+         * two-byte varint) carries a valid packet but must be dropped
+         * (RFC 9484 §6), so the exactly-one-delivery assertion below also
+         * covers it. */
+        uint8_t frame_ctx4[64], frame_ctx64[64];
+        size_t fw_ctx4 = 0, fw_ctx64 = 0;
+        xqc_int_t xr_ctx4 = xqc_h3_ext_masque_frame_udp(frame_ctx4, sizeof(frame_ctx4),
+                                                        &fw_ctx4, req3_stream_id, 4,
+                                                        inner_live, sizeof(inner_live));
+        xqc_int_t xr_ctx64 = xqc_h3_ext_masque_frame_udp(frame_ctx64, sizeof(frame_ctx64),
+                                                         &fw_ctx64, req3_stream_id, 64,
+                                                         inner_live, sizeof(inner_live));
+
+        if (xr_stale != XQC_OK || xr_live != XQC_OK || xr_ctx4 != XQC_OK ||
+            xr_ctx64 != XQC_OK || !g_cli_h3_conn) {
             printf("FAIL: qsid-fence datagram framing\n");
             rc = 1;
         } else {
@@ -968,10 +983,15 @@ main(void)
                 g_cli_h3_conn, frame_stale, fw_stale, &dgram_id, XQC_DATA_QOS_LOW);
             xqc_int_t sr_live = xqc_h3_ext_datagram_send(
                 g_cli_h3_conn, frame_live, fw_live, &dgram_id, XQC_DATA_QOS_LOW);
+            xqc_int_t sr_ctx4 = xqc_h3_ext_datagram_send(
+                g_cli_h3_conn, frame_ctx4, fw_ctx4, &dgram_id, XQC_DATA_QOS_LOW);
+            xqc_int_t sr_ctx64 = xqc_h3_ext_datagram_send(
+                g_cli_h3_conn, frame_ctx64, fw_ctx64, &dgram_id, XQC_DATA_QOS_LOW);
             fprintf(stderr, "[phase4] datagram_send stale=%d live=%d\n", sr_stale,
                     sr_live);
 
-            if (sr_stale != XQC_OK || sr_live != XQC_OK) {
+            if (sr_stale != XQC_OK || sr_live != XQC_OK || sr_ctx4 != XQC_OK ||
+                sr_ctx64 != XQC_OK) {
                 printf("FAIL: qsid-fence datagram send\n");
                 rc = 1;
             } else {

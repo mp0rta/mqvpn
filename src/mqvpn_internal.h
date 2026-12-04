@@ -306,6 +306,10 @@ MQVPN_INTERNAL int mqvpn_client_test_redundant_fixture(mqvpn_client_t *c, int n_
  * stream 4, TUN active) and returns the client's TUN MTU after it, or -1. */
 MQVPN_INTERNAL int mqvpn_client_test_mss_updated(mqvpn_client_t *c, size_t dgram_mss,
                                                  int reorder_peer);
+/* Delivers one HTTP Datagram frame to the client's receive callback on a test
+ * connection (masque stream 4, TUN active as given). Returns 0, or -1. */
+MQVPN_INTERNAL int mqvpn_client_test_dgram_read(mqvpn_client_t *c, const uint8_t *data,
+                                                size_t len, int tun_active);
 MQVPN_INTERNAL int mqvpn_client_test_reorder_peek_hdr(mqvpn_client_t *c,
                                                       const uint8_t *pkt, size_t len,
                                                       uint8_t hdr_out[8]);

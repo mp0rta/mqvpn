@@ -58,11 +58,11 @@ No additional header file is needed.
 | `xqc_h3_request_recv_body()` | `xqc_http3.h` | Receive capsules from stream body |
 | `xqc_h3_stream_id()` | `xqc_http3.h` | Get QUIC stream ID (for datagram framing) |
 
-### MASQUE Framing (all in `xqc_http3.h` lines 1020–1101)
+### MASQUE Framing (all in `xqc_http3.h` lines 1096–1123)
 
 | Function | Purpose |
 |---|---|
-| `xqc_h3_ext_masque_frame_udp()` | Frame payload with Quarter-Stream-ID + Context-ID=0 |
+| `xqc_h3_ext_masque_frame_udp()` | Frame payload with Quarter-Stream-ID + the caller's Context ID (`context_id`; mqvpn uses 0 for IP packets) |
 | `xqc_h3_ext_masque_unframe_udp()` | Unframe received datagram |
 | `xqc_h3_ext_masque_udp_mss()` | Calculate max payload after framing overhead |
 
@@ -116,7 +116,7 @@ typedef struct {
    `h3_request_read_notify` + `xqc_h3_request_recv_body()`.
 
 3. **MSS chain**: `xqc_h3_ext_datagram_get_mss(conn)` → raw datagram MSS;
-   `xqc_h3_ext_masque_udp_mss(mss, stream_id)` → max tunneled IP packet size.
+   `xqc_h3_ext_masque_udp_mss(mss, stream_id, context_id)` → max tunneled IP packet size.
 
 4. **Event loop**: Tests use libevent2. xquic is event-loop-agnostic — needs:
    - `set_event_timer` callback to schedule `xqc_engine_main_logic()`

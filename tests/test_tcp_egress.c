@@ -24,6 +24,7 @@
 #include "hybrid/tcp_egress.h"
 #include "mqvpn_conn_settings.h"
 #include "mqvpn_internal.h"
+#include "dgram_ctx.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -418,7 +419,7 @@ probe_send_inner_ipv4(probe_conn_t *p)
     uint8_t frame[64];
     size_t written = 0;
     if (xqc_h3_ext_masque_frame_udp(frame, sizeof(frame), &written, p->masque_stream_id,
-                                    pkt, sizeof(pkt)) != XQC_OK)
+                                    MQVPN_CTX_IP, pkt, sizeof(pkt)) != XQC_OK)
         return -1;
 
     uint64_t dgram_id = 0;

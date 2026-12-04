@@ -43,6 +43,7 @@
 
 #include "addr_pool.h"
 #include "auth.h"
+#include "dgram_ctx.h"
 #include "dgram_frame.h"
 #include "flow_sched.h"
 #include "dgram_fq.h"
@@ -445,8 +446,8 @@ send_icmp_via_datagram(const uint8_t *pkt, size_t len, void *ctx)
     svr_conn_t *conn = (svr_conn_t *)ctx;
     uint8_t frame[1400];
     size_t fw = 0;
-    xqc_int_t xret = xqc_h3_ext_masque_frame_udp(frame, sizeof(frame), &fw,
-                                                 conn->masque_stream_id, pkt, len);
+    xqc_int_t xret = xqc_h3_ext_masque_frame_udp(
+        frame, sizeof(frame), &fw, conn->masque_stream_id, MQVPN_CTX_IP, pkt, len);
     if (xret == XQC_OK) {
         uint64_t dgram_id;
         xqc_int_t sret = xqc_h3_ext_datagram_send(conn->h3_conn, frame, fw, &dgram_id,
@@ -1242,8 +1243,8 @@ svr_masque_send_response(xqc_h3_request_t *h3_request, svr_stream_t *stream,
         client_info.server_prefix = (uint8_t)s->pool.prefix_len;
         int client_mtu = IPV6_MIN_MTU;
         if (conn->dgram_mss > 0) {
-            size_t udp_mss =
-                xqc_h3_ext_masque_udp_mss(conn->dgram_mss, conn->masque_stream_id);
+            size_t udp_mss = xqc_h3_ext_masque_udp_mss(
+                conn->dgram_mss, conn->masque_stream_id, MQVPN_CTX_IP);
             if (udp_mss >= 68) client_mtu = (int)udp_mss;
         }
         if (s->tun_mtu > 0 && client_mtu > s->tun_mtu) {
@@ -1256,7 +1257,7 @@ svr_masque_send_response(xqc_h3_request_t *h3_request, svr_stream_t *stream,
          * only when this client negotiated the shim (the echo above). */
         if (mqvpn_reorder_should_advertise(s->config.reorder.mode, conn->reorder_rx) &&
             conn->peer_reorder_supported) {
-            client_mtu -= MQVPN_REORDER_HDR_LEN;
+            client_mtu -= (int)mqvpn_dgram_ext_overhead(1);
             if (conn->has_v6 && client_mtu < IPV6_MIN_MTU) client_mtu = IPV6_MIN_MTU;
         }
         client_info.mtu = client_mtu;
@@ -1514,7 +1515,8 @@ mqvpn_server_test_reorder_next_seq(mqvpn_server_t *s, uint32_t off, const uint8_
     svr_conn_t *conn = off <= MQVPN_ADDR_POOL_MAX ? s->sessions[off] : NULL;
     if (!conn || !conn->reorder_tx) return -1;
     mqvpn_reorder_tx_peek_t peek = {0};
-    size_t udp_mss = xqc_h3_ext_masque_udp_mss(conn->dgram_mss, conn->masque_stream_id);
+    size_t udp_mss =
+        xqc_h3_ext_masque_udp_mss(conn->dgram_mss, conn->masque_stream_id, MQVPN_CTX_IP);
     if (mqvpn_reorder_tx_peek(conn->reorder_tx, pkt, len, now_us(), (uint32_t)udp_mss,
                               &peek) != MQVPN_REORDER_TX_STAMP)
         return -1;
@@ -2186,6 +2188,10 @@ cb_dgram_read(xqc_h3_conn_t *h3_conn, const void *data, size_t data_len, void *u
         LOG_D(s, "dgram: qsid %" PRIu64 " is not the tunnel stream; dropping", qsid);
         return;
     }
+    if (ctx_id != MQVPN_CTX_IP) {
+        LOG_D(s, "dgram: unknown context ID %" PRIu64 "; dropping", ctx_id);
+        return;
+    }
     if (payload_len < 1) return;
 
     /* §5/§8.1 self-describing dispatch on payload[0]. */
@@ -2214,7 +2220,8 @@ svr_fq_send(void *ctx, uint32_t flow_hash, size_t stamp_off, uint8_t *frame, siz
     if (stamp_off) {
         size_t udp_mss = 0;
         if (conn->dgram_mss > 0)
-            udp_mss = xqc_h3_ext_masque_udp_mss(conn->dgram_mss, conn->masque_stream_id);
+            udp_mss = xqc_h3_ext_masque_udp_mss(conn->dgram_mss, conn->masque_stream_id,
+                                                MQVPN_CTX_IP);
         rv = mqvpn_rgate_restamp(conn->reorder_tx, conn->peer_reorder_supported,
                                  conn->server->config.reorder.mode, frame, len, stamp_off,
                                  now_us(), (uint32_t)udp_mss, &peek, &out, &len);
@@ -2695,7 +2702,8 @@ mqvpn_server_start(mqvpn_server_t *s)
 
     if (s->started) return MQVPN_ERR_INVALID_ARG;
     int inner_mtu = (int)mqvpn_pkt_out_size(s->config.path_mtu) - MQVPN_DGRAM_HEADROOM;
-    if (s->config.reorder.mode != MQVPN_REORDER_OFF) inner_mtu -= MQVPN_REORDER_HDR_LEN;
+    inner_mtu -=
+        (int)mqvpn_dgram_ext_overhead(s->config.reorder.mode != MQVPN_REORDER_OFF);
     if (s->pool.has_v6 && inner_mtu < IPV6_MIN_MTU) {
         LOG_E(s, "IPv6 requires an inner MTU of at least 1280 (PathMTU=%d, available=%d)",
               s->config.path_mtu, inner_mtu);
@@ -2839,7 +2847,8 @@ mqvpn_server_on_tun_packet(mqvpn_server_t *s, const uint8_t *pkt, size_t len)
      * (§9 — a STAMP consumes 8 of those bytes). */
     size_t udp_mss = 0;
     if (target->dgram_mss > 0)
-        udp_mss = xqc_h3_ext_masque_udp_mss(target->dgram_mss, target->masque_stream_id);
+        udp_mss = xqc_h3_ext_masque_udp_mss(target->dgram_mss, target->masque_stream_id,
+                                            MQVPN_CTX_IP);
 
     mqvpn_reorder_tx_peek_t peek = {0};
     size_t ptb_mtu = 0;
@@ -2904,7 +2913,8 @@ mqvpn_server_on_tun_packet(mqvpn_server_t *s, const uint8_t *pkt, size_t len)
      * (one copy of pkt; see dgram_frame.h). */
     uint8_t stack_buf[MQVPN_DGRAM_STACK_BUF];
     uint8_t *frame_buf = stack_buf;
-    size_t cap = mqvpn_dgram_frame_cap(len, do_stamp);
+    const size_t ext_len = do_stamp ? MQVPN_REORDER_HDR_LEN : 0;
+    size_t cap = mqvpn_dgram_frame_cap(len, ext_len);
     if (cap > MASQUE_FRAME_BUF) cap = MASQUE_FRAME_BUF; /* larger never framed */
     if (cap > sizeof(stack_buf)) {
         frame_buf = malloc(cap);
@@ -2914,8 +2924,8 @@ mqvpn_server_on_tun_packet(mqvpn_server_t *s, const uint8_t *pkt, size_t len)
     }
     size_t frame_written = 0;
     xqc_int_t xret =
-        mqvpn_dgram_frame(frame_buf, cap, target->masque_stream_id,
-                          do_stamp ? peek.hdr : NULL, pkt, len, &frame_written);
+        mqvpn_dgram_frame(frame_buf, cap, target->masque_stream_id, MQVPN_CTX_IP,
+                          do_stamp ? peek.hdr : NULL, ext_len, pkt, len, &frame_written);
     if (xret != XQC_OK) {
         if (frame_buf != stack_buf) free(frame_buf);
         return MQVPN_ERR_ENGINE;
@@ -2943,7 +2953,7 @@ mqvpn_server_on_tun_packet(mqvpn_server_t *s, const uint8_t *pkt, size_t len)
          * client's paths carry only loses its own packets (see the client's
          * tun_send_datagram, the same policy). */
         uint32_t key = flow_hash_pkt(pkt, (int)len, true);
-        size_t stamp_off = do_stamp ? frame_written - len - MQVPN_REORDER_HDR_LEN : 0;
+        size_t stamp_off = do_stamp ? frame_written - len - ext_len : 0;
         mqvpn_dgram_fq_enqueue(target->dgram_fq, key, fh, stamp_off, frame_buf,
                                frame_written);
         if (frame_buf != stack_buf) free(frame_buf);
