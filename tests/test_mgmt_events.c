@@ -28,7 +28,7 @@ static yyjson_doc *
 list(mgmt_core_t *core, const char *params)
 {
     char req[512];
-    mgmt_conn_state_t conn = {MGMT_ROLE_ADMIN, 1};
+    mgmt_conn_state_t conn = {.role = MGMT_ROLE_ADMIN, .handshake_done = 1};
     snprintf(req, sizeof(req),
              "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"events.list\"%s%s}",
              *params ? ",\"params\":" : "", params);
@@ -309,7 +309,7 @@ test_capability(void)
 {
     puts("test_capability");
     mgmt_core_t core = {.endpoint_version = "t"};
-    mgmt_conn_state_t conn = {MGMT_ROLE_ADMIN, 0};
+    mgmt_conn_state_t conn = {.role = MGMT_ROLE_ADMIN, .handshake_done = 0};
     const char *hello = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"system.hello\","
                         "\"params\":{\"cmp_versions\":[\"1.0\"]}}";
     mgmt_line_t out = {0};
@@ -330,6 +330,327 @@ test_capability(void)
     free(out.buf);
 }
 
+static void
+wake_cb(void *arg)
+{
+    (*(int *)arg)++;
+}
+
+/* Run one request on conn; returns the parsed reply (caller frees) or NULL. */
+static yyjson_doc *
+call(mgmt_core_t *core, mgmt_conn_state_t *conn, const char *method, const char *params)
+{
+    char req[512];
+    snprintf(req, sizeof(req),
+             "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"%s\",\"params\":%s}", method,
+             params);
+    free(g_line.buf);
+    memset(&g_line, 0, sizeof(g_line));
+    g_ec = 0;
+    if (mgmt_dispatch_line(core, conn, req, strlen(req), &g_line, &g_ec) != 0)
+        return NULL;
+    return yyjson_read(g_line.buf, g_line.len, YYJSON_READ_NOFLAG);
+}
+
+static uint64_t
+subscribe(mgmt_core_t *core, mgmt_conn_state_t *conn, const char *params)
+{
+    yyjson_doc *d = call(core, conn, "events.subscribe", params);
+    uint64_t id = d ? yyjson_get_uint(yyjson_obj_get(result_of(d), "stream_id")) : 0;
+    yyjson_doc_free(d);
+    return id;
+}
+
+static mgmt_conn_state_t
+new_conn(int *wakes)
+{
+    mgmt_conn_state_t c = {
+        .role = MGMT_ROLE_ADMIN, .handshake_done = 1, .wake = wake_cb, .wake_arg = wakes};
+    return c;
+}
+
+/* Pop one line; returns the parsed line (caller frees) or NULL when nothing queued. */
+static yyjson_doc *
+pop(mgmt_conn_state_t *conn, size_t *len)
+{
+    mgmt_line_t l = {0};
+    if (!mgmt_stream_pop(conn, &l)) return NULL;
+    if (len) *len = l.len;
+    CHECK(l.len > 0 && l.buf[l.len - 1] == '\n');
+    yyjson_doc *d = yyjson_read(l.buf, l.len, YYJSON_READ_NOFLAG);
+    free(l.buf);
+    return d;
+}
+
+static uint64_t
+pop_seq(mgmt_conn_state_t *conn)
+{
+    yyjson_doc *d = pop(conn, NULL);
+    if (!d) return 0;
+    yyjson_val *r = yyjson_doc_get_root(d);
+    CHECK(strcmp(yyjson_get_str(yyjson_obj_get(r, "method")), "events.notify") == 0);
+    uint64_t s = yyjson_get_uint(
+        yyjson_obj_get(yyjson_obj_get(yyjson_obj_get(r, "params"), "event"), "sequence"));
+    yyjson_doc_free(d);
+    return s;
+}
+
+static void
+test_subscribe_then_notify(void)
+{
+    puts("test_subscribe_then_notify");
+    mgmt_events_t *ev = mgmt_events_new();
+    mgmt_core_t core = {.endpoint_version = "t", .events = ev};
+    int wakes = 0;
+    mgmt_conn_state_t conn = new_conn(&wakes);
+    uint64_t sid = subscribe(&core, &conn, "{}");
+    CHECK(sid == 1);
+    CHECK(wakes == 0);
+    emit_n(ev, 1);
+    CHECK(wakes == 1);
+    yyjson_doc *n = pop(&conn, NULL);
+    CHECK(n != NULL);
+    if (n) {
+        yyjson_val *r = yyjson_doc_get_root(n);
+        CHECK(yyjson_obj_get(r, "id") == NULL);
+        CHECK(strcmp(yyjson_get_str(yyjson_obj_get(r, "method")), "events.notify") == 0);
+        yyjson_val *p = yyjson_obj_get(r, "params");
+        CHECK(yyjson_get_uint(yyjson_obj_get(p, "stream_id")) == sid);
+        yyjson_doc *l = list(&core, "{}");
+        CHECK(l != NULL);
+        if (l) {
+            size_t a, b;
+            char *x = yyjson_val_write(yyjson_obj_get(p, "event"), 0, &a);
+            char *y = yyjson_val_write(yyjson_arr_get(events_of(l), 0), 0, &b);
+            CHECK(x && y && a == b && memcmp(x, y, a) == 0);
+            free(x);
+            free(y);
+            yyjson_doc_free(l);
+        }
+        yyjson_doc_free(n);
+    }
+    CHECK(pop(&conn, NULL) == NULL);
+    mgmt_conn_closed(&core, &conn);
+    mgmt_events_free(ev);
+}
+
+static void
+test_filter(void)
+{
+    puts("test_filter");
+    mgmt_events_t *ev = mgmt_events_new();
+    mgmt_core_t core = {.endpoint_version = "t", .events = ev};
+    int wakes = 0;
+    mgmt_conn_state_t conn = new_conn(&wakes);
+    CHECK(subscribe(&core, &conn, "{\"types\":[\"path.*\"]}") != 0);
+    mgmt_events_emit(ev, 1, MGMT_SEV_INFO, "session.connected", "m", NULL, NULL);
+    CHECK(wakes == 0);
+    mgmt_events_emit(ev, 2, MGMT_SEV_INFO, "path.active", "m", NULL, NULL);
+    CHECK(wakes == 1);
+    CHECK(pop_seq(&conn) == 2);
+    CHECK(pop_seq(&conn) == 0);
+    mgmt_conn_closed(&core, &conn);
+    mgmt_events_free(ev);
+}
+
+static void
+test_since_replays(void)
+{
+    puts("test_since_replays");
+    mgmt_events_t *ev = mgmt_events_new();
+    mgmt_core_t core = {.endpoint_version = "t", .events = ev};
+    emit_n(ev, 5);
+    int wakes = 0;
+    mgmt_conn_state_t conn = new_conn(&wakes);
+    CHECK(subscribe(&core, &conn, "{\"since\":2}") != 0);
+    CHECK(wakes == 0);
+    CHECK(pop_seq(&conn) == 3);
+    CHECK(pop_seq(&conn) == 4);
+    CHECK(pop_seq(&conn) == 5);
+    CHECK(pop_seq(&conn) == 0);
+    mgmt_conn_closed(&core, &conn);
+
+    mgmt_conn_state_t c2 = new_conn(&wakes);
+    CHECK(subscribe(&core, &c2, "{}") != 0);
+    CHECK(pop_seq(&c2) == 0);
+    mgmt_conn_closed(&core, &c2);
+    mgmt_events_free(ev);
+}
+
+static void
+test_overflow_counts(void)
+{
+    puts("test_overflow_counts");
+    mgmt_events_t *ev = mgmt_events_new();
+    mgmt_core_t core = {.endpoint_version = "t", .events = ev};
+    int wakes = 0;
+    mgmt_conn_state_t conn = new_conn(&wakes);
+    CHECK(subscribe(&core, &conn, "{}") != 0);
+    emit_n(ev, 300);
+    CHECK(wakes == 256);
+    yyjson_doc *o = pop(&conn, NULL);
+    CHECK(o != NULL);
+    if (o) {
+        yyjson_val *r = yyjson_doc_get_root(o);
+        CHECK(strcmp(yyjson_get_str(yyjson_obj_get(r, "method")), "stream.overflow") ==
+              0);
+        yyjson_val *p = yyjson_obj_get(r, "params");
+        CHECK(yyjson_get_uint(yyjson_obj_get(p, "dropped_events")) == 44);
+        CHECK(yyjson_get_uint(yyjson_obj_get(p, "stream_id")) == 1);
+        CHECK(yyjson_obj_get(r, "id") == NULL);
+        yyjson_doc_free(o);
+    }
+    for (uint64_t s = 1; s <= 256; s++)
+        CHECK(pop_seq(&conn) == s);
+    CHECK(pop_seq(&conn) == 0);
+    emit_n(ev, 1);
+    CHECK(pop_seq(&conn) == 301);
+    CHECK(pop_seq(&conn) == 0);
+    mgmt_conn_closed(&core, &conn);
+    mgmt_events_free(ev);
+}
+
+static void
+test_overflow_bytes(void)
+{
+    puts("test_overflow_bytes");
+    mgmt_events_t *ev = mgmt_events_new();
+    mgmt_core_t core = {.endpoint_version = "t", .events = ev};
+    int wakes = 0;
+    mgmt_conn_state_t conn = new_conn(&wakes);
+    CHECK(subscribe(&core, &conn, "{}") != 0);
+    char big[1024];
+    memset(big, 'a', 1023);
+    big[1023] = '\0';
+    yyjson_mut_doc *md = yyjson_mut_doc_new(NULL);
+    yyjson_mut_val *data = yyjson_mut_obj(md);
+    yyjson_mut_obj_add_str(md, data, "interface", big);
+    for (int i = 0; i < 256; i++)
+        mgmt_events_emit(ev, 1, MGMT_SEV_INFO, "path.active", "m", md, data);
+    yyjson_mut_doc_free(md);
+
+    size_t total = 0, n = 0, len = 0, dropped = 0;
+    yyjson_doc *d;
+    while ((d = pop(&conn, &len)) != NULL) {
+        yyjson_val *r = yyjson_doc_get_root(d);
+        if (strcmp(yyjson_get_str(yyjson_obj_get(r, "method")), "stream.overflow") == 0)
+            dropped = yyjson_get_uint(
+                yyjson_obj_get(yyjson_obj_get(r, "params"), "dropped_events"));
+        else {
+            total += len;
+            n++;
+        }
+        yyjson_doc_free(d);
+    }
+    CHECK(total <= CMP_MAX_RESPONSE_LINE);
+    CHECK(n < 256 && n > 0);
+    CHECK(dropped == 256 - n);
+    mgmt_conn_closed(&core, &conn);
+    mgmt_events_free(ev);
+}
+
+static void
+test_second_subscribe_is_busy(void)
+{
+    puts("test_second_subscribe_is_busy");
+    mgmt_events_t *ev = mgmt_events_new();
+    mgmt_core_t core = {.endpoint_version = "t", .events = ev};
+    int wakes = 0;
+    mgmt_conn_state_t conn = new_conn(&wakes);
+    CHECK(subscribe(&core, &conn, "{}") == 1);
+    yyjson_doc *d = call(&core, &conn, "events.subscribe", "{}");
+    CHECK(d != NULL && g_ec == CMP_E_BUSY);
+    yyjson_doc_free(d);
+    emit_n(ev, 1);
+    CHECK(pop_seq(&conn) == 1);
+    mgmt_conn_closed(&core, &conn);
+    mgmt_events_free(ev);
+}
+
+static void
+test_cancel(void)
+{
+    puts("test_cancel");
+    mgmt_events_t *ev = mgmt_events_new();
+    mgmt_core_t core = {.endpoint_version = "t", .events = ev};
+    int wakes = 0;
+    mgmt_conn_state_t conn = new_conn(&wakes);
+    uint64_t sid = subscribe(&core, &conn, "{}");
+    yyjson_doc *d = call(&core, &conn, "stream.cancel", "{\"stream_id\":99}");
+    CHECK(d != NULL && g_ec == CMP_E_INVALID_PARAMS);
+    yyjson_doc_free(d);
+    d = call(&core, &conn, "stream.cancel", "{}");
+    CHECK(d != NULL && g_ec == CMP_E_INVALID_PARAMS);
+    yyjson_doc_free(d);
+    emit_n(ev, 2);
+    d = call(&core, &conn, "stream.cancel", "{\"stream_id\":1}");
+    CHECK(d != NULL && g_ec == 0 && conn.stream == NULL);
+    yyjson_doc_free(d);
+    wakes = 0;
+    emit_n(ev, 1);
+    CHECK(wakes == 0);
+    CHECK(pop_seq(&conn) == 0);
+    uint64_t sid2 = subscribe(&core, &conn, "{}");
+    CHECK(sid2 != 0 && sid2 != sid);
+    mgmt_conn_closed(&core, &conn);
+    mgmt_events_free(ev);
+}
+
+static void
+test_conn_closed_releases(void)
+{
+    puts("test_conn_closed_releases");
+    mgmt_events_t *ev = mgmt_events_new();
+    mgmt_core_t core = {.endpoint_version = "t", .events = ev};
+    int wakes = 0;
+    mgmt_conn_state_t conn = new_conn(&wakes);
+    mgmt_conn_state_t idle = new_conn(&wakes);
+    mgmt_conn_closed(&core, &idle);
+    CHECK(subscribe(&core, &conn, "{}") != 0);
+    emit_n(ev, 3);
+    mgmt_conn_closed(&core, &conn);
+    CHECK(conn.stream == NULL);
+    wakes = 0;
+    emit_n(ev, 1);
+    CHECK(wakes == 0);
+    mgmt_events_free(ev);
+}
+
+static void
+test_two_subscribers(void)
+{
+    puts("test_two_subscribers");
+    mgmt_events_t *ev = mgmt_events_new();
+    mgmt_core_t core = {.endpoint_version = "t", .events = ev};
+    int w1 = 0, w2 = 0;
+    mgmt_conn_state_t a = new_conn(&w1), b = new_conn(&w2);
+    uint64_t ia = subscribe(&core, &a, "{}"), ib = subscribe(&core, &b, "{}");
+    CHECK(ia != 0 && ib != 0 && ia != ib);
+    emit_n(ev, 1);
+    CHECK(w1 == 1 && w2 == 1);
+    yyjson_doc *da = pop(&a, NULL), *db = pop(&b, NULL);
+    CHECK(da && db);
+    if (da && db) {
+        size_t la, lb;
+        char *x = yyjson_val_write(
+            yyjson_obj_get(yyjson_obj_get(yyjson_doc_get_root(da), "params"), "event"), 0,
+            &la);
+        char *y = yyjson_val_write(
+            yyjson_obj_get(yyjson_obj_get(yyjson_doc_get_root(db), "params"), "event"), 0,
+            &lb);
+        CHECK(x && y && la == lb && memcmp(x, y, la) == 0);
+        free(x);
+        free(y);
+    }
+    yyjson_doc_free(da);
+    yyjson_doc_free(db);
+    mgmt_conn_closed(&core, &a);
+    emit_n(ev, 1);
+    CHECK(pop_seq(&b) == 2);
+    mgmt_conn_closed(&core, &b);
+    mgmt_events_free(ev);
+}
+
 int
 main(void)
 {
@@ -342,6 +663,15 @@ main(void)
     test_no_ring();
     test_invalid_utf8_data();
     test_capability();
+    test_subscribe_then_notify();
+    test_filter();
+    test_since_replays();
+    test_overflow_counts();
+    test_overflow_bytes();
+    test_second_subscribe_is_busy();
+    test_cancel();
+    test_conn_closed_releases();
+    test_two_subscribers();
     free(g_line.buf);
     if (g_failed) {
         fprintf(stderr, "%d check(s) failed\n", g_failed);

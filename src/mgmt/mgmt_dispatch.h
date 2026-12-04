@@ -20,9 +20,14 @@ typedef struct mgmt_core {
     struct mgmt_events *events;           /* NULL = events.list UNAVAILABLE */
 } mgmt_core_t;
 
+typedef struct mgmt_stream mgmt_stream_t;
+
 typedef struct {
-    mgmt_role_t role;   /* stamped by the listener */
-    int handshake_done; /* 1 after a successful system.hello */
+    mgmt_role_t role;        /* stamped by the listener */
+    int handshake_done;      /* 1 after a successful system.hello */
+    mgmt_stream_t *stream;   /* owned by the core's event log; NULL = none */
+    void (*wake)(void *arg); /* set by the connection layer; may be NULL */
+    void *wake_arg;
 } mgmt_conn_state_t;
 
 typedef struct {

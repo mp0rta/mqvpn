@@ -64,6 +64,16 @@ static const mgmt_method_t k_table[] = {
      .requires_handshake = 1,
      .min_role = MGMT_ROLE_ADMIN,
      .fn = mgmt_events_list},
+    {.name = "events.subscribe",
+     .capability = "events",
+     .requires_handshake = 1,
+     .min_role = MGMT_ROLE_ADMIN,
+     .fn = mgmt_events_subscribe},
+    {.name = "stream.cancel",
+     .capability = "events",
+     .requires_handshake = 1,
+     .min_role = MGMT_ROLE_ADMIN,
+     .fn = mgmt_stream_cancel},
 };
 
 const mgmt_method_t *

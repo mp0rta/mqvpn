@@ -69,7 +69,7 @@ err_code(yyjson_doc *d)
 static void
 expect_err(const char *line, int code, int has_id, int64_t id)
 {
-    mgmt_conn_state_t conn = {MGMT_ROLE_ADMIN, 1};
+    mgmt_conn_state_t conn = {.role = MGMT_ROLE_ADMIN, .handshake_done = 1};
     yyjson_doc *d = run(line, &conn);
     CHECK(d != NULL);
     if (!d) return;
@@ -90,7 +90,7 @@ static void
 dispatch_batch_rejected(void)
 {
     puts("dispatch_batch_rejected");
-    mgmt_conn_state_t conn = {MGMT_ROLE_ADMIN, 1};
+    mgmt_conn_state_t conn = {.role = MGMT_ROLE_ADMIN, .handshake_done = 1};
     yyjson_doc *d =
         run("[{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"system.ping\"}]", &conn);
     CHECK(d != NULL);
@@ -147,7 +147,7 @@ dispatch_notification_no_reply(void)
     const char *lines[] = {"{\"jsonrpc\":\"2.0\",\"method\":\"system.ping\"}",
                            "{\"jsonrpc\":\"2.0\",\"method\":\"no.such\",\"params\":[1]}"};
     for (int i = 0; i < 2; i++) {
-        mgmt_conn_state_t conn = {MGMT_ROLE_ADMIN, 1};
+        mgmt_conn_state_t conn = {.role = MGMT_ROLE_ADMIN, .handshake_done = 1};
         yyjson_doc *d = run(lines[i], &conn);
         CHECK(d == NULL);
         CHECK(g_last_rc == 1);
@@ -160,7 +160,7 @@ static void
 dispatch_null_id_replies(void)
 {
     puts("dispatch_null_id_replies");
-    mgmt_conn_state_t conn = {MGMT_ROLE_ADMIN, 1};
+    mgmt_conn_state_t conn = {.role = MGMT_ROLE_ADMIN, .handshake_done = 1};
     yyjson_doc *d =
         run("{\"jsonrpc\":\"2.0\",\"id\":null,\"method\":\"system.ping\"}", &conn);
     CHECK(d != NULL);
@@ -174,7 +174,7 @@ static void
 dispatch_nested_keys_ignored(void)
 {
     puts("dispatch_nested_keys_ignored");
-    mgmt_conn_state_t conn = {MGMT_ROLE_ADMIN, 1};
+    mgmt_conn_state_t conn = {.role = MGMT_ROLE_ADMIN, .handshake_done = 1};
     yyjson_doc *d = run("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"system.ping\","
                         "\"params\":{\"id\":9,\"method\":\"system.hello\","
                         "\"cmp_versions\":[\"1.0\"]}}",
@@ -190,7 +190,7 @@ static void
 dispatch_hello_ok(void)
 {
     puts("dispatch_hello_ok");
-    mgmt_conn_state_t conn = {MGMT_ROLE_ADMIN, 0};
+    mgmt_conn_state_t conn = {.role = MGMT_ROLE_ADMIN, .handshake_done = 0};
     yyjson_doc *d = run("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"system.hello\","
                         "\"params\":{\"client_name\":\"t\",\"client_version\":\"0\","
                         "\"cmp_versions\":[\"0.9\",\"1.0\"]}}",
@@ -215,7 +215,7 @@ static void
 dispatch_hello_incompatible(void)
 {
     puts("dispatch_hello_incompatible");
-    mgmt_conn_state_t conn = {MGMT_ROLE_ADMIN, 0};
+    mgmt_conn_state_t conn = {.role = MGMT_ROLE_ADMIN, .handshake_done = 0};
     yyjson_doc *d = run("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"system.hello\","
                         "\"params\":{\"cmp_versions\":[\"2.0\"]}}",
                         &conn);
@@ -247,7 +247,7 @@ static void
 dispatch_hello_embedded_nul_version_rejected(void)
 {
     puts("dispatch_hello_embedded_nul_version_rejected");
-    mgmt_conn_state_t conn = {MGMT_ROLE_ADMIN, 0};
+    mgmt_conn_state_t conn = {.role = MGMT_ROLE_ADMIN, .handshake_done = 0};
     yyjson_doc *d = run("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"system.hello\","
                         "\"params\":{\"cmp_versions\":[\"1.0\\u0000junk\"]}}",
                         &conn);
@@ -260,7 +260,7 @@ static void
 dispatch_hello_idempotent(void)
 {
     puts("dispatch_hello_idempotent");
-    mgmt_conn_state_t conn = {MGMT_ROLE_ADMIN, 0};
+    mgmt_conn_state_t conn = {.role = MGMT_ROLE_ADMIN, .handshake_done = 0};
     const char *hello = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"system.hello\","
                         "\"params\":{\"cmp_versions\":[\"1.0\"]}}";
     for (int i = 0; i < 2; i++) {
@@ -275,7 +275,7 @@ static void
 dispatch_hello_second_incompatible_still_ok(void)
 {
     puts("dispatch_hello_second_incompatible_still_ok");
-    mgmt_conn_state_t conn = {MGMT_ROLE_ADMIN, 0};
+    mgmt_conn_state_t conn = {.role = MGMT_ROLE_ADMIN, .handshake_done = 0};
     yyjson_doc *d = run("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"system.hello\","
                         "\"params\":{\"cmp_versions\":[\"1.0\"]}}",
                         &conn);
@@ -302,7 +302,7 @@ dispatch_unknown_handler_code_is_internal_error(void)
 {
     puts("dispatch_unknown_handler_code_is_internal_error");
     const mgmt_method_t tbl[] = {{"t.odd", NULL, 0, MGMT_ROLE_USER, h_unknown_code}};
-    mgmt_conn_state_t conn = {MGMT_ROLE_ADMIN, 1};
+    mgmt_conn_state_t conn = {.role = MGMT_ROLE_ADMIN, .handshake_done = 1};
     yyjson_doc *d =
         run_ex(tbl, 1, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"t.odd\"}", &conn);
     CHECK(d && err_code(d) == -32603);
@@ -343,7 +343,7 @@ static void
 dispatch_handshake_required(void)
 {
     puts("dispatch_handshake_required");
-    mgmt_conn_state_t conn = {MGMT_ROLE_ADMIN, 0};
+    mgmt_conn_state_t conn = {.role = MGMT_ROLE_ADMIN, .handshake_done = 0};
     const char *ver = "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"system.version\"}";
     yyjson_doc *d = run(ver, &conn);
     CHECK(d && err_code(d) == -32001 && yyjson_get_sint(get(d, "id")) == 4);
@@ -385,7 +385,7 @@ dispatch_role_denied_handler_not_called(void)
     puts("dispatch_role_denied_handler_not_called");
     const mgmt_method_t tbl[] = {{"t.admin", NULL, 1, MGMT_ROLE_ADMIN, h_counts}};
     const char *req = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"t.admin\"}";
-    mgmt_conn_state_t conn = {MGMT_ROLE_USER, 1};
+    mgmt_conn_state_t conn = {.role = MGMT_ROLE_USER, .handshake_done = 1};
     g_handler_calls = 0;
     yyjson_doc *d = run_ex(tbl, 1, req, &conn);
     CHECK(d && err_code(d) == -32003);
@@ -397,7 +397,7 @@ dispatch_role_denied_handler_not_called(void)
     CHECK(g_handler_calls == 1);
     yyjson_doc_free(d);
     /* built-in table: a user-role connection may say hello (system.hello is USER). */
-    mgmt_conn_state_t uc = {MGMT_ROLE_USER, 0};
+    mgmt_conn_state_t uc = {.role = MGMT_ROLE_USER, .handshake_done = 0};
     d = run("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"system.hello\","
             "\"params\":{\"cmp_versions\":[\"1.0\"]}}",
             &uc);
@@ -411,7 +411,7 @@ static void
 dispatch_echoes_id_type(void)
 {
     puts("dispatch_echoes_id_type");
-    mgmt_conn_state_t conn = {MGMT_ROLE_ADMIN, 1};
+    mgmt_conn_state_t conn = {.role = MGMT_ROLE_ADMIN, .handshake_done = 1};
     yyjson_doc *d =
         run("{\"jsonrpc\":\"2.0\",\"id\":\"abc\",\"method\":\"system.ping\"}", &conn);
     CHECK(d && yyjson_is_str(get(d, "id")) &&
@@ -449,7 +449,7 @@ dispatch_response_too_large(void)
 {
     puts("dispatch_response_too_large");
     const mgmt_method_t tbl[] = {{"t.huge", NULL, 0, MGMT_ROLE_USER, h_huge}};
-    mgmt_conn_state_t conn = {MGMT_ROLE_ADMIN, 1};
+    mgmt_conn_state_t conn = {.role = MGMT_ROLE_ADMIN, .handshake_done = 1};
     yyjson_doc *d =
         run_ex(tbl, 1, "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"t.huge\"}", &conn);
     CHECK(d != NULL);
@@ -476,7 +476,7 @@ dispatch_string_escapes(void)
 {
     puts("dispatch_string_escapes");
     const mgmt_method_t tbl[] = {{"t.esc", NULL, 0, MGMT_ROLE_USER, h_esc}};
-    mgmt_conn_state_t conn = {MGMT_ROLE_ADMIN, 1};
+    mgmt_conn_state_t conn = {.role = MGMT_ROLE_ADMIN, .handshake_done = 1};
     yyjson_doc *d =
         run_ex(tbl, 1, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"t.esc\"}", &conn);
     CHECK(d != NULL);
@@ -503,7 +503,7 @@ dispatch_invalid_utf8_is_internal_error(void)
 {
     puts("dispatch_invalid_utf8_is_internal_error");
     const mgmt_method_t tbl[] = {{"t.bad", NULL, 0, MGMT_ROLE_USER, h_badutf8}};
-    mgmt_conn_state_t conn = {MGMT_ROLE_ADMIN, 1};
+    mgmt_conn_state_t conn = {.role = MGMT_ROLE_ADMIN, .handshake_done = 1};
     yyjson_doc *d =
         run_ex(tbl, 1, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"t.bad\"}", &conn);
     CHECK(d && err_code(d) == -32603);
@@ -515,7 +515,7 @@ static void
 dispatch_exact_shape_ping(void)
 {
     puts("dispatch_exact_shape_ping");
-    mgmt_conn_state_t conn = {MGMT_ROLE_ADMIN, 1};
+    mgmt_conn_state_t conn = {.role = MGMT_ROLE_ADMIN, .handshake_done = 1};
     yyjson_doc *d =
         run("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"system.ping\"}", &conn);
     const char *want = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n";
@@ -529,7 +529,7 @@ dispatch_table_sanity(void)
     puts("dispatch_table_sanity");
     size_t n = 0;
     const mgmt_method_t *t = mgmt_method_table(&n);
-    CHECK(t != NULL && n == 11);
+    CHECK(t != NULL && n == 13);
     for (size_t i = 0; t && i < n; i++) {
         CHECK(strncmp(t[i].name, "rpc.", 4) != 0);
         CHECK((t[i].requires_handshake == 0) == (strcmp(t[i].name, "system.hello") == 0));
@@ -584,7 +584,7 @@ test_handler_errbuf_message(void)
 {
     puts("test_handler_errbuf_message");
     const mgmt_method_t tbl[] = {{"t.err", NULL, 0, MGMT_ROLE_USER, h_errbuf}};
-    mgmt_conn_state_t conn = {MGMT_ROLE_ADMIN, 1};
+    mgmt_conn_state_t conn = {.role = MGMT_ROLE_ADMIN, .handshake_done = 1};
     yyjson_doc *d =
         run_ex(tbl, 1, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"t.err\"}", &conn);
     CHECK(d && err_code(d) == 1009);
@@ -613,7 +613,7 @@ static void
 expect_bad_param(const char *line)
 {
     const mgmt_method_t tbl[] = {{"t.p", NULL, 0, MGMT_ROLE_USER, h_param}};
-    mgmt_conn_state_t conn = {MGMT_ROLE_ADMIN, 1};
+    mgmt_conn_state_t conn = {.role = MGMT_ROLE_ADMIN, .handshake_done = 1};
     yyjson_doc *d = run_ex(tbl, 1, line, &conn);
     CHECK(d && err_code(d) == -32602);
     yyjson_val *p =
@@ -630,7 +630,7 @@ test_param_i64(void)
 {
     puts("test_param_i64");
     const mgmt_method_t tbl[] = {{"t.p", NULL, 0, MGMT_ROLE_USER, h_param}};
-    mgmt_conn_state_t conn = {MGMT_ROLE_ADMIN, 1};
+    mgmt_conn_state_t conn = {.role = MGMT_ROLE_ADMIN, .handshake_done = 1};
     expect_bad_param("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"t.p\"}");
     expect_bad_param("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"t.p\",\"params\":{"
                      "\"handle\":\"7\"}}");
@@ -670,7 +670,7 @@ dispatch_never_crashes_fuzzish(void)
         size_t len = (size_t)(next_rand(&seed) % 201);
         for (size_t k = 0; k < len; k++)
             buf[k] = (char)(next_rand(&seed) & 0xff);
-        mgmt_conn_state_t conn = {MGMT_ROLE_ADMIN, (i & 1)};
+        mgmt_conn_state_t conn = {.role = MGMT_ROLE_ADMIN, .handshake_done = (i & 1)};
         mgmt_line_t out = {0};
         int ec = 0;
         int rc = mgmt_dispatch_line(&g_core, &conn, buf, len, &out, &ec);

@@ -29,7 +29,7 @@ static mgmt_line_t g_line;
 static yyjson_doc *
 status_req(mgmt_core_t *core)
 {
-    mgmt_conn_state_t conn = {MGMT_ROLE_ADMIN, 1};
+    mgmt_conn_state_t conn = {.role = MGMT_ROLE_ADMIN, .handshake_done = 1};
     int ec = 0;
     free(g_line.buf);
     memset(&g_line, 0, sizeof(g_line));
@@ -327,7 +327,7 @@ test_status_capability_advertised(void)
     fake_init(&f);
     mgmt_core_t core = {.endpoint_version = "9.9.9-test",
                         .provider = mgmt_fake_provider(&f)};
-    mgmt_conn_state_t conn = {MGMT_ROLE_ADMIN, 0};
+    mgmt_conn_state_t conn = {.role = MGMT_ROLE_ADMIN, .handshake_done = 0};
     const char *hello = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"system.hello\","
                         "\"params\":{\"cmp_versions\":[\"1.0\"]}}";
     mgmt_line_t out = {0};

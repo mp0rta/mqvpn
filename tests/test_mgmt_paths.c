@@ -28,7 +28,7 @@ static yyjson_doc *
 call(mgmt_core_t *core, const char *method, const char *params)
 {
     char req[256];
-    mgmt_conn_state_t conn = {MGMT_ROLE_ADMIN, 1};
+    mgmt_conn_state_t conn = {.role = MGMT_ROLE_ADMIN, .handshake_done = 1};
     int ec = 0;
     if (params)
         snprintf(req, sizeof(req),
