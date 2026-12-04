@@ -144,7 +144,7 @@ test_decide_stamp_passthrough(void)
     mqvpn_reorder_tx_free(tx);
 }
 
-/* Stamped form would exceed the DATAGRAM budget (8+len > udp_mss):
+/* Stamped form would exceed the DATAGRAM budget (HDR_LEN+len > udp_mss):
  * MQVPN_RGATE_DROP_REORDER_MTU with out_mtu = udp_mss - HDR_LEN. */
 static void
 test_decide_drop_reorder_mtu(void)
@@ -153,11 +153,11 @@ test_decide_drop_reorder_mtu(void)
     mqvpn_reorder_tx_t *tx = mqvpn_reorder_tx_new(&c, 0x1);
     uint32_t N = 200;
     uint8_t pkt[2048];
-    /* inner length N-7 -> 8+(N-7) > N -> DROP_MTU (mirrors
+    /* inner length N-HDR_LEN+1 -> HDR_LEN+len > N -> DROP_MTU (mirrors
      * test_reorder_tx.c's test_tx_mtu_guard_boundary). */
-    size_t n = (size_t)(N - 7);
+    size_t n = (size_t)(N - MQVPN_REORDER_HDR_LEN + 1);
     size_t built = build_v4_udp(pkt, 5000, 443, n - 28);
-    ASSERT_EQ_INT(built, n, "built == N-7");
+    ASSERT_EQ_INT(built, n, "built == N-HDR_LEN+1");
 
     mqvpn_reorder_tx_peek_t peek = {0};
     size_t mtu = 0;
@@ -405,61 +405,140 @@ test_send_ptb_v4_mtu_clamp(void)
     ASSERT_EQ_INT(g_cap.buf[20 + 7], 0xFF, "clamped MTU lo byte == 0xFF");
 }
 
-/* A frame with an MASQUE header, the (stale) reorder header and the packet:
- * leaving the queue it gets the sequence of now, whatever it was framed with. */
-static void
-test_restamp(void)
+/* Frame layout the queue holds: [quarter stream ID][context ID 2][7 header
+ * bytes][packet]. off counts everything before the header: 2 is stream ID 0,
+ * 9 is the longest (8-byte quarter stream ID). */
+static size_t
+build_frame(uint8_t *frame, size_t off, const uint8_t *pkt, size_t n)
 {
-    mqvpn_reorder_config_t c = base_cfg();
-    mqvpn_reorder_tx_t *tx = mqvpn_reorder_tx_new(&c, 0x1);
-    uint8_t pkt[256], frame[300];
-    size_t n = build_v4_udp(pkt, 5000, 443, 100);
-    const size_t off = 9; /* longest MASQUE header: overlaps when moved */
-    for (size_t i = 0; i < off; i++)
+    for (size_t i = 0; i + 1 < off; i++)
         frame[i] = (uint8_t)(0xa0 + i);
+    frame[off - 1] = MQVPN_CTX_REORDER;
     memset(frame + off, 0xee, MQVPN_REORDER_HDR_LEN);
     memcpy(frame + off + MQVPN_REORDER_HDR_LEN, pkt, n);
-    size_t flen = off + MQVPN_REORDER_HDR_LEN + n;
+    return off + MQVPN_REORDER_HDR_LEN + n;
+}
 
-    uint8_t *out;
-    size_t out_len;
-    for (uint64_t want = 0; want < 3; want++) {
+/* A frame with its (stale) reorder header: leaving the queue it gets the
+ * sequence of now, whatever it was framed with. */
+static void
+test_restamp_stamp_writes_hdr(void)
+{
+    static const size_t offs[] = {2, 9};
+    for (size_t k = 0; k < 2; k++) {
+        const size_t off = offs[k];
+        mqvpn_reorder_config_t c = base_cfg();
+        mqvpn_reorder_tx_t *tx = mqvpn_reorder_tx_new(&c, 0x1);
+        uint8_t pkt[256], frame[300], orig[300];
+        size_t n = build_v4_udp(pkt, 5000, 443, 100);
+        size_t flen = build_frame(frame, off, pkt, n);
+        memcpy(orig, frame, flen);
+
+        uint8_t *out;
+        size_t out_len;
+        for (uint64_t want = 0; want < 3; want++) {
+            mqvpn_reorder_tx_peek_t peek = {0};
+            mqvpn_rgate_verdict_t v = mqvpn_rgate_restamp(tx, 1, c.mode, frame, flen, off,
+                                                          1, 1400, &peek, &out, &out_len);
+            ASSERT_EQ_INT(v, MQVPN_RGATE_STAMP, "restamp_stamp_writes_hdr: STAMP");
+            ASSERT_EQ_INT(out == frame && out_len == flen, 1,
+                          "restamp_stamp_writes_hdr: whole frame");
+            ASSERT_EQ_INT(frame[off - 1], MQVPN_CTX_REORDER,
+                          "restamp_stamp_writes_hdr: context ID 2");
+            ASSERT_EQ_INT(memcmp(frame + off, peek.hdr, MQVPN_REORDER_HDR_LEN), 0,
+                          "restamp_stamp_writes_hdr: peeked header written");
+            uint8_t flags;
+            uint64_t seq = 99;
+            mqvpn_reorder_wire_decode(frame + off, MQVPN_REORDER_HDR_LEN, &flags, &seq);
+            ASSERT_EQ_INT(seq, want, "restamp_stamp_writes_hdr: sequence of now");
+            ASSERT_EQ_INT(memcmp(frame, orig, off), 0,
+                          "restamp_stamp_writes_hdr: prefix untouched");
+            ASSERT_EQ_INT(memcmp(frame + off + MQVPN_REORDER_HDR_LEN, pkt, n), 0,
+                          "restamp_stamp_writes_hdr: packet untouched");
+            mqvpn_reorder_tx_commit(tx, &peek, 1);
+        }
+        mqvpn_reorder_tx_free(tx);
+    }
+}
+
+/* No longer stampable: the frame becomes [prefix][00][packet]. */
+static void
+test_restamp_raw_fallback_ctx0(void)
+{
+    static const size_t offs[] = {2, 9};
+    for (size_t k = 0; k < 2; k++) {
+        const size_t off = offs[k];
+        mqvpn_reorder_config_t c = base_cfg();
+        uint8_t pkt[256], frame[300], orig[300];
+        size_t n = build_v4_udp(pkt, 5000, 443, 100);
+        size_t flen = build_frame(frame, off, pkt, n);
+        memcpy(orig, frame, flen);
+
+        uint8_t *out;
+        size_t out_len;
         mqvpn_reorder_tx_peek_t peek = {0};
+        mqvpn_rgate_verdict_t v = mqvpn_rgate_restamp(NULL, 1, c.mode, frame, flen, off,
+                                                      1, 1400, &peek, &out, &out_len);
+        ASSERT_EQ_INT(v, MQVPN_RGATE_RAW, "restamp_raw_fallback_ctx0: RAW");
+        ASSERT_EQ_INT(out == frame + MQVPN_REORDER_HDR_LEN &&
+                          out_len == flen - MQVPN_REORDER_HDR_LEN,
+                      1, "restamp_raw_fallback_ctx0: frame is 7 shorter");
+        ASSERT_EQ_INT(memcmp(out, orig, off - 1), 0,
+                      "restamp_raw_fallback_ctx0: stream ID prefix kept");
+        ASSERT_EQ_INT(out[off - 1], MQVPN_CTX_IP, "restamp_raw_fallback_ctx0: ID is 0");
+        ASSERT_EQ_INT(memcmp(out + off, pkt, n), 0,
+                      "restamp_raw_fallback_ctx0: packet kept");
+    }
+}
+
+/* A refused send puts the frame back; the next try may stamp or fall back. */
+static void
+test_restamp_refused_then_retry(void)
+{
+    static const size_t offs[] = {2, 9};
+    for (size_t k = 0; k < 2; k++) {
+        const size_t off = offs[k];
+        mqvpn_reorder_config_t c = base_cfg();
+        mqvpn_reorder_tx_t *tx = mqvpn_reorder_tx_new(&c, 0x1);
+        uint8_t pkt[256], frame[300], orig[300];
+        size_t n = build_v4_udp(pkt, 5000, 443, 100);
+        size_t flen = build_frame(frame, off, pkt, n);
+        memcpy(orig, frame, flen);
+
+        uint8_t *out;
+        size_t out_len;
+        mqvpn_reorder_tx_peek_t peek = {0};
+        for (int round = 0; round < 3; round++) {
+            mqvpn_rgate_verdict_t v = mqvpn_rgate_restamp(
+                NULL, 1, c.mode, frame, flen, off, 1, 1400, &peek, &out, &out_len);
+            ASSERT_EQ_INT(v, MQVPN_RGATE_RAW, "restamp_refused_then_retry: RAW");
+            ASSERT_EQ_INT(out[off - 1], MQVPN_CTX_IP,
+                          "restamp_refused_then_retry: RAW ID is 0");
+            ASSERT_EQ_INT(memcmp(out + off, pkt, n), 0,
+                          "restamp_refused_then_retry: RAW packet");
+            mqvpn_rgate_unmove(frame, off);
+            ASSERT_EQ_INT(memcmp(frame, orig, off), 0,
+                          "restamp_refused_then_retry: prefix and ID 2 back");
+            ASSERT_EQ_INT(memcmp(frame + off + MQVPN_REORDER_HDR_LEN, pkt, n), 0,
+                          "restamp_refused_then_retry: packet untouched");
+        }
         mqvpn_rgate_verdict_t v = mqvpn_rgate_restamp(tx, 1, c.mode, frame, flen, off, 1,
                                                       1400, &peek, &out, &out_len);
-        ASSERT_EQ_INT(v, MQVPN_RGATE_STAMP, "restamp: STAMP");
-        ASSERT_EQ_INT(out == frame && out_len == flen, 1, "restamp: whole frame");
-        uint8_t type, flags;
-        uint64_t seq = 99;
-        mqvpn_reorder_wire_decode(frame + off, MQVPN_REORDER_HDR_LEN, &type, &flags,
-                                  &seq);
-        ASSERT_EQ_INT(seq, want, "restamp: sequence of now");
-        mqvpn_reorder_tx_commit(tx, &peek, 1);
+        ASSERT_EQ_INT(v, MQVPN_RGATE_STAMP, "restamp_refused_then_retry: STAMP");
+        ASSERT_EQ_INT(out == frame && frame[off - 1] == MQVPN_CTX_REORDER, 1,
+                      "restamp_refused_then_retry: stamped frame has ID 2");
+        ASSERT_EQ_INT(memcmp(frame + off, peek.hdr, MQVPN_REORDER_HDR_LEN), 0,
+                      "restamp_refused_then_retry: header written");
+        ASSERT_EQ_INT(memcmp(frame + off + MQVPN_REORDER_HDR_LEN, pkt, n), 0,
+                      "restamp_refused_then_retry: stamped packet");
+
+        /* the datagram budget shrank while it waited */
+        v = mqvpn_rgate_restamp(tx, 1, c.mode, frame, flen, off, 1, 50, &peek, &out,
+                                &out_len);
+        ASSERT_EQ_INT(v, MQVPN_RGATE_DROP_REORDER_MTU,
+                      "restamp_refused_then_retry: no longer fits");
+        mqvpn_reorder_tx_free(tx);
     }
-
-    /* no longer stampable: the same frame without the header, put back after
-     * a refused send */
-    mqvpn_reorder_tx_peek_t peek = {0};
-    uint8_t before[300];
-    memcpy(before, frame, flen);
-    mqvpn_rgate_verdict_t v = mqvpn_rgate_restamp(NULL, 1, c.mode, frame, flen, off, 1,
-                                                  1400, &peek, &out, &out_len);
-    ASSERT_EQ_INT(v, MQVPN_RGATE_RAW, "restamp: RAW");
-    ASSERT_EQ_INT(out == frame + MQVPN_REORDER_HDR_LEN &&
-                      out_len == flen - MQVPN_REORDER_HDR_LEN,
-                  1, "restamp: RAW frame is shorter");
-    ASSERT_EQ_INT(memcmp(out, before, off), 0, "restamp: RAW keeps the MASQUE header");
-    ASSERT_EQ_INT(memcmp(out + off, pkt, n), 0, "restamp: RAW keeps the packet");
-    mqvpn_rgate_unmove(frame, off);
-    ASSERT_EQ_INT(memcmp(frame, before, off), 0, "unmove: MASQUE header back");
-    ASSERT_EQ_INT(memcmp(frame + off + MQVPN_REORDER_HDR_LEN, pkt, n), 0,
-                  "unmove: packet untouched");
-
-    /* the datagram budget shrank while it waited */
-    v = mqvpn_rgate_restamp(tx, 1, c.mode, frame, flen, off, 1, 50, &peek, &out,
-                            &out_len);
-    ASSERT_EQ_INT(v, MQVPN_RGATE_DROP_REORDER_MTU, "restamp: no longer fits");
-    mqvpn_reorder_tx_free(tx);
 }
 
 int
@@ -482,7 +561,9 @@ main(void)
     test_send_ptb_exhausted_bucket_no_send();
     test_send_ptb_v4_mtu_clamp();
 
-    test_restamp();
+    test_restamp_stamp_writes_hdr();
+    test_restamp_raw_fallback_ctx0();
+    test_restamp_refused_then_retry();
 
     fprintf(stderr, "test_reorder_gate: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;

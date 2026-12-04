@@ -13,15 +13,15 @@
 #               (svr_parse_request_headers() in src/mqvpn_server.c, LOG_I, §19.3)
 #       - client: "peer advertised mqvpn-reorder; TX stamping enabled"
 #               (cli_connect_ip_scan_headers() in src/mqvpn_client.c, LOG_I, §19.3)
-#     The reorder shim wire header is 8 bytes (MQVPN_REORDER_HDR_LEN,
+#     The reorder shim wire header is 7 bytes (MQVPN_REORDER_HDR_LEN,
 #     src/reorder.h) and the client subtracts it ONCE from the inner TUN MTU
-#     (cli_tun_mtu() in src/mqvpn_client.c, §9). There is NO dedicated "MTU -8" log
+#     (cli_tun_mtu() in src/mqvpn_client.c, §9). There is NO dedicated "MTU -7" log
 #     marker — the subtraction is silent. We instead verify it behaviorally:
 #     the platform layer logs the final TUN MTU at
 #       "TUN <dev> configured: ... (mtu=<N>)"
 #       (cb_tunnel_config_ready() in src/platform/linux/platform_linux.c, LOG_INF)
 #     so we parse that mtu= from the reorder-ON run and the reorder-OFF run and
-#     assert ON == OFF - 8.
+#     assert ON == OFF - 7.
 #
 #   Phase B (data path): an inner UDP workload (iperf3 -u) runs across the
 #     tunnel on the ReorderRule Port, over two paths with an RTT spread applied
@@ -36,7 +36,7 @@
 #
 #   Phase D (mixed): client Enabled=true, server Enabled=false. The server does not
 #     echo mqvpn-reorder, so the client never stamps; its TUN MTU must then be
-#     the reorder-OFF MTU, not 8 bytes less.
+#     the reorder-OFF MTU, not 7 bytes less.
 #
 # How reorder is enabled: the harness (bench_start_vpn_*) only takes CLI flags,
 # and there is no CLI flag for the [Reorder] section — it is INI/JSON only
@@ -478,21 +478,21 @@ else
     echo "SKIP: in-order check needs iperf3; ping fallback reports no ordering."
 fi
 
-# Behavioral MTU check: reorder ON inner MTU should be exactly 8 (the wire
+# Behavioral MTU check: reorder ON inner MTU should be exactly 7 (the wire
 # header, MQVPN_REORDER_HDR_LEN) less than the reorder-OFF inner MTU. Only
 # checked when both values parsed and the OFF MTU stayed above the IPv6 floor
-# (the -8 is clamped to IPV6_MIN_MTU=1280 for v6, cli_tun_mtu() in mqvpn_client.c; this
+# (the -7 is clamped to IPV6_MIN_MTU=1280 for v6, cli_tun_mtu() in mqvpn_client.c; this
 # topology is v4-only so no clamp is expected).
 mtu_off="$(extract_client_mtu "$CLIENT_LOG_OFF")"
 if [ -n "$mtu_on" ] && [ -n "$mtu_off" ]; then
-    if [ "$mtu_on" -eq "$((mtu_off - 8))" ]; then
-        echo "PASS: reorder MTU overhead applied (ON=$mtu_on == OFF=$mtu_off - 8)"
+    if [ "$mtu_on" -eq "$((mtu_off - 7))" ]; then
+        echo "PASS: reorder MTU overhead applied (ON=$mtu_on == OFF=$mtu_off - 7)"
     else
-        echo "FAIL: reorder MTU overhead wrong (ON=$mtu_on, OFF=$mtu_off, expected ON=OFF-8)"
+        echo "FAIL: reorder MTU overhead wrong (ON=$mtu_on, OFF=$mtu_off, expected ON=OFF-7)"
         fail=1
     fi
 else
-    echo "WARN: skipping MTU -8 check (ON='$mtu_on' OFF='$mtu_off' — one not parsed)"
+    echo "WARN: skipping MTU -7 check (ON='$mtu_on' OFF='$mtu_off' — one not parsed)"
 fi
 
 # ─── Phase D: client reorder ON, server OFF (not negotiated) ──────────────

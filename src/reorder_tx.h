@@ -9,7 +9,7 @@
  * shim (design spec v2.5 §10, §14.2, §15.1).
  *
  * The TX side owns a 5-tuple-keyed send_flow table and stamps eligible UDP
- * packets with an 8-byte reorder header. It holds no buffer and no timer; the
+ * packets with the reorder header. It holds no buffer and no timer; the
  * caller drives everything via peek/commit.
  *
  * TX and RX are zero-coupled: they share ONLY reorder.h (wire format, flow key,
@@ -26,12 +26,12 @@ typedef struct mqvpn_reorder_tx mqvpn_reorder_tx_t;
 
 /* §10.2 gating outcome for a single TUN-read packet. */
 typedef enum {
-    MQVPN_REORDER_TX_STAMP,    /* eligible: send hdr || pkt as REORDERED_UDP_V1 */
+    MQVPN_REORDER_TX_STAMP,    /* eligible: send hdr || pkt on MQVPN_CTX_REORDER */
     MQVPN_REORDER_TX_RAW,      /* send the bare inner IP packet (no header) */
-    MQVPN_REORDER_TX_DROP_MTU, /* 8+len exceeds DATAGRAM payload; emit ICMP PTB */
+    MQVPN_REORDER_TX_DROP_MTU, /* HDR_LEN+len exceeds DATAGRAM payload; emit ICMP PTB */
 } mqvpn_reorder_tx_action_t;
 
-/* Result of a peek. On STAMP, hdr[0..7] holds the 8-byte header to prepend and
+/* Result of a peek. On STAMP, hdr holds the 7-byte header to prepend and
  * flow points at the send_flow that a later commit advances. For RAW/DROP_MTU,
  * hdr is unspecified and flow may be NULL. */
 typedef struct {
@@ -59,7 +59,7 @@ void mqvpn_reorder_tx_free(mqvpn_reorder_tx_t *tx);
  *   - parse fail / fragment / non-UDP                → RAW
  *   - flow not eligible (port/proto rule, §15.1)     → RAW
  *   - table full and no idle victim                  → RAW
- *   - 8+len > max_inner_without_reorder (§9)         → DROP_MTU
+ *   - HDR_LEN+len > max_inner_without_reorder (§9)         → DROP_MTU
  *   - else                                           → STAMP, out->hdr filled
  *
  * peek does NOT advance next_seq or reset_marks_left (§10.3); commit does, on

@@ -1252,9 +1252,9 @@ svr_masque_send_response(xqc_h3_request_t *h3_request, svr_stream_t *stream,
             client_mtu = s->tun_mtu;
         }
         /* §9: when the reorder shim is in use, each stamped inner packet
-         * carries an 8-byte header, so the usable inner MTU shrinks by 8. Apply
-         * ONCE to the resolved inner MTU (after auto-MSS and TUN-MTU cap), and
-         * only when this client negotiated the shim (the echo above). */
+         * carries the reorder header, so the usable inner MTU shrinks by its length.
+         * Apply ONCE to the resolved inner MTU (after auto-MSS and TUN-MTU cap), and only
+         * when this client negotiated the shim (the echo above). */
         if (mqvpn_reorder_should_advertise(s->config.reorder.mode, conn->reorder_rx) &&
             conn->peer_reorder_supported) {
             client_mtu -= (int)mqvpn_dgram_ext_overhead(1);
@@ -1520,9 +1520,9 @@ mqvpn_server_test_reorder_next_seq(mqvpn_server_t *s, uint32_t off, const uint8_
     if (mqvpn_reorder_tx_peek(conn->reorder_tx, pkt, len, now_us(), (uint32_t)udp_mss,
                               &peek) != MQVPN_REORDER_TX_STAMP)
         return -1;
-    uint8_t type, flags;
+    uint8_t flags;
     uint64_t seq;
-    mqvpn_reorder_wire_decode(peek.hdr, sizeof(peek.hdr), &type, &flags, &seq);
+    mqvpn_reorder_wire_decode(peek.hdr, sizeof(peek.hdr), &flags, &seq);
     return (int64_t)seq;
 }
 
@@ -2188,24 +2188,42 @@ cb_dgram_read(xqc_h3_conn_t *h3_conn, const void *data, size_t data_len, void *u
         LOG_D(s, "dgram: qsid %" PRIu64 " is not the tunnel stream; dropping", qsid);
         return;
     }
-    if (ctx_id != MQVPN_CTX_IP) {
-        LOG_D(s, "dgram: unknown context ID %" PRIu64 "; dropping", ctx_id);
-        return;
-    }
-    if (payload_len < 1) return;
-
-    /* §5/§8.1 self-describing dispatch on payload[0]. */
-    switch (mqvpn_reorder_classify_byte(payload[0])) {
-    case MQVPN_REORDER_KIND_RAW: forward_inner_ip(conn, payload, payload_len); return;
-    case MQVPN_REORDER_KIND_REORDER_V1:
-        if (conn->reorder_rx) {
-            mqvpn_reorder_rx_on_packet(conn->reorder_rx, payload, payload_len, now_us());
-        } else {
-            LOG_D(s, "dgram: reorder packet but rx engine off; dropping");
+    switch (ctx_id) {
+    case MQVPN_CTX_IP: {
+        uint8_t ver = payload_len ? (uint8_t)(payload[0] >> 4) : 0;
+        if (ver != 4 && ver != 6) {
+            LOG_D(s, "dgram: context 0 payload is not an IP packet; dropping");
+            return;
         }
+        forward_inner_ip(conn, payload, payload_len);
         return;
-    default: LOG_D(s, "dgram: unknown reorder type 0x%02x; dropping", payload[0]); return;
     }
+    case MQVPN_CTX_REORDER:
+        /* the engine exists whenever the server has Reorder on; only the
+         * client's advertisement registers the context */
+        if (!conn->reorder_rx || !conn->peer_reorder_supported) {
+            LOG_D(s, "dgram: reorder context not registered; dropping");
+            return;
+        }
+        mqvpn_reorder_rx_on_packet(conn->reorder_rx, payload, payload_len, now_us());
+        return;
+    default: LOG_D(s, "dgram: unknown context ID %" PRIu64 "; dropping", ctx_id); return;
+    }
+}
+
+MQVPN_INTERNAL int
+mqvpn_server_test_dgram_read(mqvpn_server_t *s, uint32_t off, uint64_t ctx_id,
+                             const uint8_t *payload, size_t len)
+{
+    svr_conn_t *conn = off <= MQVPN_ADDR_POOL_MAX ? s->sessions[off] : NULL;
+    if (!conn) return -1;
+    uint8_t frame[2048];
+    size_t fw = 0;
+    if (xqc_h3_ext_masque_frame_udp(frame, sizeof(frame), &fw, conn->masque_stream_id,
+                                    ctx_id, payload, len) != XQC_OK)
+        return -1;
+    cb_dgram_read(NULL, frame, fw, conn, 0);
+    return 0;
 }
 
 static int
@@ -2844,7 +2862,7 @@ mqvpn_server_on_tun_packet(mqvpn_server_t *s, const uint8_t *pkt, size_t len)
      * on peer support (§19.3/§19.4): until the client advertised mqvpn-reorder,
      * everything stays RAW. The peek runs on the bare inner IP (5-tuple is
      * TTL-independent), with udp_mss as the "max inner without reorder" budget
-     * (§9 — a STAMP consumes 8 of those bytes). */
+     * (§9 — a STAMP consumes the reorder header's bytes of those). */
     size_t udp_mss = 0;
     if (target->dgram_mss > 0)
         udp_mss = xqc_h3_ext_masque_udp_mss(target->dgram_mss, target->masque_stream_id,
@@ -2907,9 +2925,9 @@ mqvpn_server_on_tun_packet(mqvpn_server_t *s, const uint8_t *pkt, size_t len)
         }
     }
 
-    /* MASQUE frame: on STAMP the 8-byte reorder header goes between the
-     * MASQUE header and the inner IP packet, on RAW the bare packet is
-     * framed. The TTL is then decremented in the frame's copy of the packet
+    /* MASQUE frame: on STAMP the reorder header goes between the MASQUE
+     * header (Context ID 2) and the inner IP packet, on RAW the bare packet
+     * is framed (ID 0). The TTL is then decremented in the frame's copy of the packet
      * (one copy of pkt; see dgram_frame.h). */
     uint8_t stack_buf[MQVPN_DGRAM_STACK_BUF];
     uint8_t *frame_buf = stack_buf;
@@ -2924,7 +2942,8 @@ mqvpn_server_on_tun_packet(mqvpn_server_t *s, const uint8_t *pkt, size_t len)
     }
     size_t frame_written = 0;
     xqc_int_t xret =
-        mqvpn_dgram_frame(frame_buf, cap, target->masque_stream_id, MQVPN_CTX_IP,
+        mqvpn_dgram_frame(frame_buf, cap, target->masque_stream_id,
+                          do_stamp ? MQVPN_CTX_REORDER : MQVPN_CTX_IP,
                           do_stamp ? peek.hdr : NULL, ext_len, pkt, len, &frame_written);
     if (xret != XQC_OK) {
         if (frame_buf != stack_buf) free(frame_buf);

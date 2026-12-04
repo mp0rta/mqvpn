@@ -9,7 +9,7 @@
  *
  * Every inner IP packet crosses the tunnel as one HTTP Datagram: the MASQUE
  * header (quarter stream ID, context ID), an optional extension header (the
- * 8-byte reorder header when the packet is stamped), then the packet.
+ * 7-byte reorder header when the packet is stamped), then the packet.
  * mqvpn_dgram_frame() writes the header first and copies the packet once
  * behind it, so a sender needs no staging copy for the extension header or
  * for the TTL decrement (the server decrements it in the frame itself).

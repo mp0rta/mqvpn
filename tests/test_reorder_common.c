@@ -3,7 +3,7 @@
 
 /*
  * test_reorder_common.c — unit tests for the reorder foundation header:
- *   wire header v1 codec + type dispatch (§8.1/§8.2/§8.3, §7)
+ *   wire header codec (§8.2/§8.3, §7)
  *
  * Build: see CMakeLists.txt (test_reorder_common target)
  */
@@ -52,13 +52,11 @@ static void
 test_wire_roundtrip(void)
 {
     uint8_t buf[MQVPN_REORDER_HDR_LEN];
-    mqvpn_reorder_wire_encode(buf, MQVPN_REORDER_TYPE_V1, MQVPN_REORDER_FLAG_RESET,
-                              0xFFFFFFFFFFULL);
-    uint8_t type = 0, flags = 0;
+    mqvpn_reorder_wire_encode(buf, MQVPN_REORDER_FLAG_RESET, 0xFFFFFFFFFFULL);
+    uint8_t flags = 0;
     uint64_t seq = 0;
-    int rc = mqvpn_reorder_wire_decode(buf, sizeof(buf), &type, &flags, &seq);
+    int rc = mqvpn_reorder_wire_decode(buf, sizeof(buf), &flags, &seq);
     ASSERT_EQ_INT(rc, 0, "wire_roundtrip decode rc");
-    ASSERT_EQ_INT(type, MQVPN_REORDER_TYPE_V1, "wire_roundtrip type");
     ASSERT_EQ_INT(flags, MQVPN_REORDER_FLAG_RESET, "wire_roundtrip flags");
     ASSERT_EQ_U64(seq, 0xFFFFFFFFFFULL, "wire_roundtrip seq");
 }
@@ -69,49 +67,42 @@ test_wire_seq_48bit(void)
     /* seq has high 16 bits set; only the low 48 bits should survive. */
     uint8_t buf[MQVPN_REORDER_HDR_LEN];
     uint64_t in = 0xABCD123456789AULL; /* high 16 = 0xABCD */
-    mqvpn_reorder_wire_encode(buf, MQVPN_REORDER_TYPE_V1, 0, in);
-    uint8_t type = 0, flags = 0;
+    mqvpn_reorder_wire_encode(buf, 0, in);
+    uint8_t flags = 0;
     uint64_t seq = 0;
-    mqvpn_reorder_wire_decode(buf, sizeof(buf), &type, &flags, &seq);
+    mqvpn_reorder_wire_decode(buf, sizeof(buf), &flags, &seq);
     ASSERT_EQ_U64(seq, in & 0xFFFFFFFFFFFFULL, "wire_seq_48bit low-48");
     ASSERT_TRUE((seq >> 48) == 0, "wire_seq_48bit high bits zero");
 }
 
 static void
-test_wire_dispatch_raw_v4(void)
+test_wire_encode_layout(void)
 {
-    ASSERT_EQ_INT(mqvpn_reorder_classify_byte(0x45), MQVPN_REORDER_KIND_RAW,
-                  "dispatch raw v4");
+    static const uint8_t want[7] = {0x01, 0xA1, 0xB2, 0xC3, 0xD4, 0xE5, 0xF6};
+    uint8_t out[7];
+    mqvpn_reorder_wire_encode(out, 0x01, 0x0000A1B2C3D4E5F6ULL);
+    ASSERT_EQ_INT(memcmp(out, want, 7), 0, "wire_encode_layout bytes");
 }
 
 static void
-test_wire_dispatch_raw_v6(void)
+test_wire_decode_roundtrip(void)
 {
-    ASSERT_EQ_INT(mqvpn_reorder_classify_byte(0x60), MQVPN_REORDER_KIND_RAW,
-                  "dispatch raw v6");
-}
-
-static void
-test_wire_dispatch_reorder(void)
-{
-    ASSERT_EQ_INT(mqvpn_reorder_classify_byte(0x01), MQVPN_REORDER_KIND_REORDER_V1,
-                  "dispatch reorder v1");
-}
-
-static void
-test_wire_dispatch_unknown(void)
-{
-    ASSERT_EQ_INT(mqvpn_reorder_classify_byte(0x02), MQVPN_REORDER_KIND_UNKNOWN,
-                  "dispatch unknown");
+    static const uint8_t in[7] = {0x01, 0xA1, 0xB2, 0xC3, 0xD4, 0xE5, 0xF6};
+    uint8_t flags = 0;
+    uint64_t seq = 0;
+    ASSERT_EQ_INT(mqvpn_reorder_wire_decode(in, sizeof(in), &flags, &seq), 0,
+                  "wire_decode_roundtrip rc");
+    ASSERT_EQ_INT(flags, 0x01, "wire_decode_roundtrip flags");
+    ASSERT_EQ_U64(seq, 0xA1B2C3D4E5F6ULL, "wire_decode_roundtrip seq");
 }
 
 static void
 test_wire_decode_short(void)
 {
-    uint8_t buf[7] = {0};
-    uint8_t type = 0, flags = 0;
+    uint8_t buf[6] = {0};
+    uint8_t flags = 0;
     uint64_t seq = 0;
-    int rc = mqvpn_reorder_wire_decode(buf, sizeof(buf), &type, &flags, &seq);
+    int rc = mqvpn_reorder_wire_decode(buf, sizeof(buf), &flags, &seq);
     ASSERT_EQ_INT(rc, -1, "wire_decode_short rc");
 }
 
@@ -565,9 +556,9 @@ test_parse_5tuple_wrapper_regression(void)
 static void
 test_header_match_ok(void)
 {
-    /* Canonical lowercase name + "v1" value matches. */
-    ASSERT_EQ_INT(mqvpn_reorder_header_match("mqvpn-reorder", 13, "v1", 2), 1,
-                  "header match canonical");
+    /* Canonical lowercase name + "v2" value matches. */
+    ASSERT_EQ_INT(mqvpn_reorder_header_match("mqvpn-reorder", 13, "v2", 2), 1,
+                  "hdr_match_v2");
     /* The constants the senders use must produce a match too. */
     ASSERT_EQ_INT(mqvpn_reorder_header_match(
                       MQVPN_REORDER_HDR_NAME, sizeof(MQVPN_REORDER_HDR_NAME) - 1,
@@ -578,20 +569,23 @@ test_header_match_ok(void)
 static void
 test_header_match_rejects(void)
 {
+    /* The retired v1 value. */
+    ASSERT_EQ_INT(mqvpn_reorder_header_match("mqvpn-reorder", 13, "v1", 2), 0,
+                  "hdr_match_rejects_v1");
     /* Wrong value. */
-    ASSERT_EQ_INT(mqvpn_reorder_header_match("mqvpn-reorder", 13, "v2", 2), 0,
+    ASSERT_EQ_INT(mqvpn_reorder_header_match("mqvpn-reorder", 13, "v3", 2), 0,
                   "header reject wrong value");
     /* Wrong name. */
-    ASSERT_EQ_INT(mqvpn_reorder_header_match("mqvpn-reordr", 12, "v1", 2), 0,
+    ASSERT_EQ_INT(mqvpn_reorder_header_match("mqvpn-reordr", 12, "v2", 2), 0,
                   "header reject wrong name");
     /* Uppercase name must NOT match (wire name is lowercase, §19.2). */
-    ASSERT_EQ_INT(mqvpn_reorder_header_match("MQVPN-REORDER", 13, "v1", 2), 0,
+    ASSERT_EQ_INT(mqvpn_reorder_header_match("MQVPN-REORDER", 13, "v2", 2), 0,
                   "header reject uppercase name");
     /* Length mismatch (prefix of value). */
     ASSERT_EQ_INT(mqvpn_reorder_header_match("mqvpn-reorder", 13, "v", 1), 0,
                   "header reject short value");
     /* Name length mismatch even if prefix equal. */
-    ASSERT_EQ_INT(mqvpn_reorder_header_match("mqvpn-reorder-x", 15, "v1", 2), 0,
+    ASSERT_EQ_INT(mqvpn_reorder_header_match("mqvpn-reorder-x", 15, "v2", 2), 0,
                   "header reject long name");
 }
 
@@ -623,10 +617,8 @@ main(void)
 {
     test_wire_roundtrip();
     test_wire_seq_48bit();
-    test_wire_dispatch_raw_v4();
-    test_wire_dispatch_raw_v6();
-    test_wire_dispatch_reorder();
-    test_wire_dispatch_unknown();
+    test_wire_encode_layout();
+    test_wire_decode_roundtrip();
     test_wire_decode_short();
 
     test_flowkey_eq();
