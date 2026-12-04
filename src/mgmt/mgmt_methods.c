@@ -42,6 +42,21 @@ static const mgmt_method_t k_table[] = {
      .requires_handshake = 1,
      .min_role = MGMT_ROLE_ADMIN,
      .fn = mgmt_path_get},
+    {.name = "stats.get",
+     .capability = "stats",
+     .requires_handshake = 1,
+     .min_role = MGMT_ROLE_ADMIN,
+     .fn = mgmt_stats_get},
+    {.name = "stats.hybrid",
+     .capability = "stats",
+     .requires_handshake = 1,
+     .min_role = MGMT_ROLE_ADMIN,
+     .fn = mgmt_stats_hybrid},
+    {.name = "stats.reorder",
+     .capability = "stats",
+     .requires_handshake = 1,
+     .min_role = MGMT_ROLE_ADMIN,
+     .fn = mgmt_stats_reorder},
 };
 
 const mgmt_method_t *

@@ -327,7 +327,7 @@ test_status_capability_advertised(void)
     CHECK(d != NULL);
     if (d) {
         yyjson_val *caps = path(result_of(d), "capabilities", NULL);
-        CHECK(yyjson_arr_size(caps) == 2 &&
+        CHECK(yyjson_arr_size(caps) == 3 &&
               strcmp(yyjson_get_str(yyjson_arr_get_first(caps)), "status") == 0);
         yyjson_doc_free(d);
     }

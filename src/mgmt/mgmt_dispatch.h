@@ -76,6 +76,9 @@ int mgmt_paths_build_counted(mgmt_call_t *c, const mgmt_snapshot_t *snap,
                              yyjson_mut_val **arr, mgmt_path_counts_t *counts);
 int mgmt_path_list(mgmt_call_t *c, yyjson_mut_val **result);
 int mgmt_path_get(mgmt_call_t *c, yyjson_mut_val **result);
+int mgmt_stats_get(mgmt_call_t *c, yyjson_mut_val **result);
+int mgmt_stats_hybrid(mgmt_call_t *c, yyjson_mut_val **result);
+int mgmt_stats_reorder(mgmt_call_t *c, yyjson_mut_val **result);
 /* ms since the epoch -> "2026-10-23T13:14:18.421Z"; len >= 32. */
 void mgmt_fmt_utc_ms(uint64_t ms, char *buf, size_t len);
 

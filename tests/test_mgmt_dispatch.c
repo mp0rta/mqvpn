@@ -205,7 +205,8 @@ dispatch_hello_ok(void)
     CHECK(strcmp(yyjson_get_str(yyjson_obj_get(r, "endpoint_version")),
                  g_core.endpoint_version) == 0);
     yyjson_val *caps = yyjson_obj_get(r, "capabilities");
-    CHECK(yyjson_is_arr(caps) && yyjson_arr_size(caps) == 2 /* status and paths */);
+    CHECK(yyjson_is_arr(caps) &&
+          yyjson_arr_size(caps) == 3 /* status, paths and stats */);
     CHECK(conn.handshake_done == 1);
     yyjson_doc_free(d);
 }
@@ -528,7 +529,7 @@ dispatch_table_sanity(void)
     puts("dispatch_table_sanity");
     size_t n = 0;
     const mgmt_method_t *t = mgmt_method_table(&n);
-    CHECK(t != NULL && n == 7);
+    CHECK(t != NULL && n == 10);
     for (size_t i = 0; t && i < n; i++) {
         CHECK(strncmp(t[i].name, "rpc.", 4) != 0);
         CHECK((t[i].requires_handshake == 0) == (strcmp(t[i].name, "system.hello") == 0));
