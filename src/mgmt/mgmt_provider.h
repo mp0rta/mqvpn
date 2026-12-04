@@ -57,8 +57,8 @@ typedef struct {
     char congestion_control[16];
     char server_host[256];
     int server_port;
-    char server_resolved[64]; /* "" = not resolved */
-    char tun_name[256];       /* a Windows adapter name is up to 255 characters */
+    char server_resolved[64];           /* "" = not resolved */
+    char tun_name[MGMT_IFACE_UTF8_MAX]; /* UTF-8, "" = unknown */
     int tun_up;
     int tun_mtu;
     char tun_ipv4[64]; /* "" = none */
