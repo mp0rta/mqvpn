@@ -156,12 +156,39 @@ test_stats_reorder(void)
     f.reorder.too_late_drop = 2;
     f.reorder.gap_timeout = 3;
     f.reorder.residence_max_us = 4;
+    f.reorder.buffered_p50_ms = 12.5;
+    f.reorder.buffered_p99_ms = 80.0;
     mgmt_core_t core = {.endpoint_version = "t", .provider = mgmt_fake_provider(&f)};
     yyjson_doc *d = call(&core, "stats.reorder");
     CHECK(d != NULL);
     if (!d) return;
     yyjson_val *r = result_of(d);
-    CHECK(yyjson_obj_size(r) == 15);
+    CHECK(yyjson_obj_size(r) == 17);
+    static const char *const first15[] = {"delivered",
+                                          "too_late_drop",
+                                          "duplicate_drop",
+                                          "per_flow_limit_drop",
+                                          "pool_drop",
+                                          "reset_discard",
+                                          "gap",
+                                          "gap_filled",
+                                          "gap_timeout",
+                                          "gap_overflow",
+                                          "gap_demote",
+                                          "gap_reset",
+                                          "ack_demote",
+                                          "window_slide",
+                                          "residence_max_us"};
+    size_t idx, max;
+    yyjson_val *key, *val;
+    yyjson_obj_foreach(r, idx, max, key, val)
+    {
+        if (idx < 15) CHECK(strcmp(yyjson_get_str(key), first15[idx]) == 0);
+    }
+    yyjson_val *p50 = yyjson_obj_get(r, "buffered_p50_ms");
+    yyjson_val *p99 = yyjson_obj_get(r, "buffered_p99_ms");
+    CHECK(p50 && yyjson_is_real(p50) && yyjson_get_real(p50) == 12.5);
+    CHECK(p99 && yyjson_is_real(p99) && yyjson_get_real(p99) == 80.0);
     CHECK(u(r, "delivered") == 1 && u(r, "too_late_drop") == 2);
     CHECK(u(r, "gap_timeout") == 3 && u(r, "residence_max_us") == 4);
     CHECK(yyjson_obj_get(r, "duplicate_drop") != NULL);

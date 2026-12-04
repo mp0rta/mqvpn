@@ -79,6 +79,8 @@ prov_reorder_stats(void *ctx, mgmt_reorder_stats_t *out)
     out->ack_demote = rs.ack_demote_count;
     out->window_slide = rs.window_slide_count;
     out->residence_max_us = rs.residence_max_us;
+    out->buffered_p50_ms = mqvpn_reorder_latency_buffered_percentile(&rs, 0.50);
+    out->buffered_p99_ms = mqvpn_reorder_latency_buffered_percentile(&rs, 0.99);
     return MGMT_PROV_OK;
 }
 

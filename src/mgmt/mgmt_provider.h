@@ -73,6 +73,7 @@ typedef struct { /* counters only */
     uint64_t delivered, too_late_drop, duplicate_drop, per_flow_limit_drop, pool_drop,
         reset_discard, gap, gap_filled, gap_timeout, gap_overflow, gap_demote, gap_reset,
         ack_demote, window_slide, residence_max_us;
+    double buffered_p50_ms, buffered_p99_ms; /* 0 when nothing was buffered */
 } mgmt_reorder_stats_t;
 
 /* Every op returns MGMT_PROV_*. The caller zero-fills *out before each op, so a
