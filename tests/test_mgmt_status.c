@@ -277,6 +277,25 @@ test_error_map(void)
     CHECK(mgmt_error_from_mqvpn(MQVPN_ERR_NO_MEMORY) == 1014);
 }
 
+static int
+no_secret_key(yyjson_val *v)
+{
+    size_t i, n;
+    yyjson_val *k, *x;
+    int ok = 1;
+    if (yyjson_is_obj(v)) {
+        yyjson_obj_foreach(v, i, n, k, x)
+        {
+            ok &= strcmp(yyjson_get_str(k), "auth_key") != 0 &&
+                  strcmp(yyjson_get_str(k), "psk") != 0 &&
+                  strcmp(yyjson_get_str(k), "key") != 0 && no_secret_key(x);
+        }
+    } else if (yyjson_is_arr(v)) {
+        yyjson_arr_foreach(v, i, n, x) ok &= no_secret_key(x);
+    }
+    return ok;
+}
+
 static void
 test_status_no_secret(void)
 {
@@ -287,9 +306,7 @@ test_status_no_secret(void)
     yyjson_doc *d = status_req(&core);
     CHECK(d != NULL);
     if (!d) return;
-    CHECK(strstr(g_line.buf, "\"auth_key\"") == NULL);
-    CHECK(strstr(g_line.buf, "\"psk\"") == NULL);
-    CHECK(strstr(g_line.buf, "\"key\"") == NULL);
+    CHECK(no_secret_key(yyjson_doc_get_root(d)));
     yyjson_doc_free(d);
 }
 
@@ -317,6 +334,74 @@ test_status_capability_advertised(void)
     free(out.buf);
 }
 
+/* provider writes only a few fields: the rest must read as empty, not stack bytes */
+static int
+sparse_snapshot(void *ctx, mgmt_snapshot_t *out)
+{
+    (void)ctx;
+    out->pid = 7;
+    out->now_ms = 1000;
+    strcpy(out->server_host, "h");
+    out->last_error_code = MQVPN_ERR_TLS; /* code without a message */
+    return MGMT_PROV_OK;
+}
+
+static void
+test_status_sparse_snapshot(void)
+{
+    puts("test_status_sparse_snapshot");
+    mgmt_fake_t f;
+    fake_init(&f);
+    mgmt_provider_t p = *mgmt_fake_provider(&f);
+    p.snapshot = sparse_snapshot;
+    mgmt_core_t core = {"9.9.9-test", &p};
+    yyjson_doc *d = status_req(&core);
+    CHECK(d != NULL);
+    if (!d) return;
+    yyjson_val *r = result_of(d);
+    CHECK(r != NULL);
+    if (r) {
+        CHECK(yyjson_is_null(path(r, "server", "resolved_address")));
+        CHECK(yyjson_is_null(path(r, "tunnel", "ipv4")));
+        CHECK(strcmp(yyjson_get_str(path(r, "tunnel", "name")), "") == 0);
+        CHECK(yyjson_obj_get(path(r, "tunnel", "dns"), "applied") == NULL);
+        CHECK(yyjson_obj_get(path(r, "tunnel", "dns"), "managed") == NULL);
+        CHECK(yyjson_is_null(path(path(r, "multipath", NULL), "scheduler", "requested")));
+        /* empty message falls back to the code's default text */
+        CHECK(strcmp(
+                  yyjson_get_str(path(path(r, "session", NULL), "last_error", "message")),
+                  "tls handshake failed") == 0);
+    }
+    yyjson_doc_free(d);
+}
+
+static void
+test_status_state_names(void)
+{
+    puts("test_status_state_names");
+    static const char *const want[MQVPN_STATE__COUNT] = {
+        [MQVPN_STATE_IDLE] = "starting",
+        [MQVPN_STATE_CONNECTING] = "connecting",
+        [MQVPN_STATE_AUTHENTICATING] = "authenticating",
+        [MQVPN_STATE_TUNNEL_READY] = "tunnel_ready",
+        [MQVPN_STATE_ESTABLISHED] = "connected",
+        [MQVPN_STATE_RECONNECTING] = "reconnecting",
+        [MQVPN_STATE_CLOSED] = "closed",
+    };
+    for (int s = 0; s < MQVPN_STATE__COUNT; s++) {
+        mgmt_fake_t f;
+        fake_init(&f);
+        f.state = (mqvpn_client_state_t)s;
+        mgmt_core_t core = {"9.9.9-test", mgmt_fake_provider(&f)};
+        yyjson_doc *d = status_req(&core);
+        CHECK(d != NULL);
+        if (!d) continue;
+        CHECK(strcmp(yyjson_get_str(path(result_of(d), "session", "state")), want[s]) ==
+              0);
+        yyjson_doc_free(d);
+    }
+}
+
 static void
 test_fmt_utc_ms(void)
 {
@@ -324,7 +409,7 @@ test_fmt_utc_ms(void)
     char b[32];
     mgmt_fmt_utc_ms(0, b, sizeof(b));
     CHECK(strcmp(b, "1970-01-01T00:00:00.000Z") == 0);
-    mgmt_fmt_utc_ms(1782864000999ULL, b, sizeof(b)); /* leap-day neighbourhood */
+    mgmt_fmt_utc_ms(1782864000999ULL, b, sizeof(b)); /* a month boundary */
     CHECK(strcmp(b, "2026-07-01T00:00:00.999Z") == 0);
     mgmt_fmt_utc_ms(951782400000ULL + 86399000ULL, b, sizeof(b)); /* 2000-02-29 */
     CHECK(strcmp(b, "2000-02-29T23:59:59.000Z") == 0);
@@ -344,6 +429,8 @@ main(void)
     test_error_map();
     test_status_no_secret();
     test_status_capability_advertised();
+    test_status_sparse_snapshot();
+    test_status_state_names();
     test_fmt_utc_ms();
     free(g_line.buf);
     return g_failed ? 1 : 0;

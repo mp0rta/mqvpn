@@ -114,7 +114,9 @@ mgmt_status_get(mgmt_call_t *c, yyjson_mut_val **result)
 {
     const mgmt_provider_t *p = c->core->provider;
     if (!p || !p->snapshot) return CMP_E_UNAVAILABLE;
-    mgmt_snapshot_t sn; /* ~9 KiB */
+    mgmt_snapshot_t sn;         /* ~9 KiB */
+    memset(&sn, 0, sizeof(sn)); /* a field the provider skips reads as ""/0/UNSUPPORTED */
+    /* the contract says snapshot cannot fail: this branch is a provider bug */
     if (p->snapshot(p->ctx, &sn) != MGMT_PROV_OK) return CMP_E_UNAVAILABLE;
 
     /* no client yet (or no state op) reads as "starting", not as an error */
@@ -157,9 +159,10 @@ mgmt_status_get(mgmt_call_t *c, yyjson_mut_val **result)
     } else {
         yyjson_mut_val *e = sub_obj(d, o, "last_error");
         OK_OR_OOM(e);
-        OK_OR_OOM(yyjson_mut_obj_add_sint(d, e, "code",
-                                          mgmt_error_from_mqvpn(sn.last_error_code)) &&
-                  yyjson_mut_obj_add_strcpy(d, e, "message", sn.last_error));
+        int code = mgmt_error_from_mqvpn(sn.last_error_code);
+        const char *msg = *sn.last_error ? sn.last_error : cmp_error_message(code);
+        OK_OR_OOM(yyjson_mut_obj_add_sint(d, e, "code", code) &&
+                  yyjson_mut_obj_add_strcpy(d, e, "message", msg ? msg : ""));
     }
 
     o = sub_obj(d, r, "server");

@@ -70,7 +70,9 @@ typedef struct { /* counters only */
         ack_demote, window_slide, residence_max_us;
 } mgmt_reorder_stats_t;
 
-/* Every op returns MGMT_PROV_*. */
+/* Every op returns MGMT_PROV_*. The caller zero-fills *out before each op, so a
+ * field the provider leaves alone reads as ""/0/MGMT_FIELD_UNSUPPORTED; every
+ * string the provider does write must be NUL-terminated. */
 typedef struct mgmt_provider {
     void *ctx;
     int (*snapshot)(void *ctx, mgmt_snapshot_t *out); /* must always succeed */
