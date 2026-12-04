@@ -690,24 +690,26 @@ else
     fail "T23 --bind-only --hold-lock start" "stderr: $(cat "$TMPD/b23.err")"
 fi
 
+# json_check NAME JSON PYEXPR : PYEXPR sees the parsed document as d. The bytes
+# are decoded by json itself, so the interpreter's stdin charset (Windows code
+# page) never matters; failure output is ASCII-escaped for the same reason.
+json_check() {
+    local name=$1 out=$2 expr=$3
+    if "$PY" -c 'import json, sys
+d = json.loads(sys.stdin.buffer.read())
+assert '"$expr" <<<"$out" 2>"$TMPD/jc.err"; then
+        pass "$name"
+    else
+        fail "$name" "check: $expr" "stdout: $(printf '%s' "$out" | "$PY" -c 'import sys; print(ascii(sys.stdin.buffer.read().decode("utf-8", "backslashreplace")))')" "py: $(cat "$TMPD/jc.err")"
+    fi
+}
+
 # ---- T24..T33: status / paths / stats against the fake provider (fixed values)
 FS=$TMPD/fake.sock
 JA=$(printf '\xe3\x82\xa4\xe3\x83\xbc\xe3\x82\xb5\xe3\x83\x8d\xe3\x83\x83\xe3\x83\x88 2')
 LONGNAME=0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789
 if start_host h24 "$FS" --fake-provider; then
     H24=$HPID
-
-    # json_check NAME JSON PYEXPR : PYEXPR sees the parsed document as d.
-    json_check() {
-        local name=$1 out=$2 expr=$3
-        if "$PY" -c 'import json, sys
-d = json.load(sys.stdin)
-assert '"$expr" <<<"$out" 2>"$TMPD/jc.err"; then
-            pass "$name"
-        else
-            fail "$name" "check: $expr" "stdout: $out" "py: $(cat "$TMPD/jc.err")"
-        fi
-    }
 
     out=$("$CTL" --endpoint "$FS" --json status 2>"$TMPD/err")
     rc=$?
@@ -729,7 +731,7 @@ assert '"$expr" <<<"$out" 2>"$TMPD/jc.err"; then
     out=$("$CTL" --endpoint "$FS" --json paths 2>"$TMPD/err")
     rc=$?
     if [ "$rc" -eq 0 ]; then
-        # Compare the raw bytes: the interpreter's stdin charset must not matter on Windows.
+        # Raw bytes first, then the parsed document.
         if [[ $out == *'"interface":"'"$JA"'"'* ]]; then
             json_check "T26 paths --json: 3 rows, handle 7 closed with the Japanese interface" "$out" \
                 'len(d["paths"]) == 3 and [p for p in d["paths"] if p["handle"] == 7][0]["state"] == "closed"'
@@ -739,12 +741,8 @@ assert '"$expr" <<<"$out" 2>"$TMPD/jc.err"; then
     else
         fail "T26 paths --json" "exit=$rc" "stdout: $out" "stderr: $(cat "$TMPD/err")"
     fi
-    if [ "$IS_WIN" -eq 0 ]; then
-        json_check "T26b paths --json: handle 7 interface equals the Japanese name" "$out" \
-            '[p for p in d["paths"] if p["handle"] == 7][0]["interface"].encode("utf-8") == bytes.fromhex("e382a4e383bce382b5e3838de38383e38388") + b" 2"'
-    else
-        skip "T26b Japanese interface via the interpreter" "Windows: bytes compared in T26 only"
-    fi
+    json_check "T26b paths --json: handle 7 interface equals the Japanese name" "$out" \
+        '[p for p in d["paths"] if p["handle"] == 7][0]["interface"].encode("utf-8") == bytes.fromhex("e382a4e383bce382b5e3838de38383e38388") + b" 2"'
 
     for spec in "3:path_id:1" "1:path_id:3" "eth0:handle:3" "$LONGNAME:handle:1"; do
         arg=${spec%%:*}
@@ -772,13 +770,14 @@ assert '"$expr" <<<"$out" 2>"$TMPD/jc.err"; then
     rc=$?
     if [ "$rc" -eq 6 ]; then pass "T27c paths show nosuch: exit 6"; else fail "T27c paths show nosuch" "exit=$rc" "output: $out"; fi
 
-    for spec in "stats:" "stats hybrid:hybrid" "stats reorder:reorder"; do
+    for spec in "stats:rx_bytes" "stats hybrid:tcp_flows_total" "stats reorder:gap_timeout"; do
         args=${spec%%:*}
+        key=${spec#*:}
         # shellcheck disable=SC2086
         out=$("$CTL" --endpoint "$FS" --json $args 2>"$TMPD/err")
         rc=$?
         if [ "$rc" -eq 0 ]; then
-            json_check "T28 $args --json: exit 0, result is a non-empty object" "$out" 'isinstance(d, dict) and len(d) > 0'
+            json_check "T28 $args --json: exit 0, has $key" "$out" "\"$key\" in d"
         else
             fail "T28 $args --json" "exit=$rc" "stdout: $out" "stderr: $(cat "$TMPD/err")"
         fi
@@ -788,6 +787,8 @@ assert '"$expr" <<<"$out" 2>"$TMPD/jc.err"; then
     if [ "$rc" -eq 2 ]; then pass "T28b stats bogus: exit 2"; else fail "T28b stats bogus" "exit=$rc" "output: $out"; fi
 
     out=$("$CTL" --endpoint "$FS" --json version 2>"$TMPD/err")
+    rc=$?
+    [ "$rc" -eq 0 ] || fail "T29 version --json" "exit=$rc" "stdout: $out"
     json_check "T29 hello capabilities are status, paths, stats" "$out" \
         'd["endpoint"]["capabilities"] == ["status", "paths", "stats"]'
 
