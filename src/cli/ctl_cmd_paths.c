@@ -44,12 +44,9 @@ show(const ctl_opts_t *o, const char *arg)
 {
 #ifdef _WIN32
     /* argv is in the ANSI code page, the endpoint's names are UTF-8; a name that does
-     * not convert cannot match anything (not even a path whose name is unknown) */
+     * not convert becomes "", which matches nothing */
     char arg_utf8[CTL_ACP_UTF8_MAX];
-    if (ctl_acp_to_utf8(arg, arg_utf8, sizeof(arg_utf8)) != 0) {
-        ctl_emit_error(o, CMP_E_PATH_NOT_FOUND, "path not found", NULL);
-        return ctl_exit_code_for(CTL_RPC_E_REMOTE, 0, CMP_E_PATH_NOT_FOUND);
-    }
+    if (ctl_acp_to_utf8(arg, arg_utf8, sizeof(arg_utf8)) != 0) arg_utf8[0] = '\0';
     arg = arg_utf8;
 #endif
     long long h;
@@ -60,7 +57,8 @@ show(const ctl_opts_t *o, const char *arg)
     size_t idx, max;
     yyjson_val *paths = yyjson_obj_get(r.result, "paths");
     /* a number is a handle first; only when no path has it is it an interface name */
-    if (parse_handle(arg, &h)) {
+    int is_handle = parse_handle(arg, &h);
+    if (is_handle) {
         yyjson_arr_foreach(paths, idx, max, p)
         {
             yyjson_val *hv = yyjson_obj_get(p, "handle");
@@ -70,8 +68,9 @@ show(const ctl_opts_t *o, const char *arg)
             }
         }
     }
-    /* first non-closed match, else the first match */
-    if (!pick) {
+    /* first non-closed match, else the first match; "" is no path's identity (a path
+     * whose interface is unknown reports "") */
+    if (!pick && *arg) {
         yyjson_arr_foreach(paths, idx, max, p)
         {
             const char *name = yyjson_get_str(yyjson_obj_get(p, "interface"));
@@ -89,7 +88,10 @@ show(const ctl_opts_t *o, const char *arg)
         int cut = (int)strnlen(arg, 100);
         while (cut > 0 && ((unsigned char)arg[cut] & 0xC0) == 0x80)
             cut--;
-        snprintf(msg, sizeof(msg), "path \"%.*s\" not found", cut, arg);
+        if (is_handle)
+            snprintf(msg, sizeof(msg), "path %.*s not found", cut, arg);
+        else
+            snprintf(msg, sizeof(msg), "path \"%.*s\" not found", cut, arg);
         /* synthesized the way the endpoint's PATH_NOT_FOUND reply looks */
         ctl_emit_error(o, CMP_E_PATH_NOT_FOUND, msg, NULL);
         rc = ctl_exit_code_for(CTL_RPC_E_REMOTE, 0, CMP_E_PATH_NOT_FOUND);

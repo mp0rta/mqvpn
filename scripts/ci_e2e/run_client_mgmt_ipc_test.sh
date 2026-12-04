@@ -762,9 +762,24 @@ if start_host h24 "$FS" --fake-provider; then
     out=$("$CTL" --endpoint "$FS" --json paths show 99 2>"$TMPD/err")
     rc=$?
     if [ "$rc" -eq 6 ]; then
-        json_check "T27b paths show 99: exit 6, error.code 1009" "$out" 'd["error"]["code"] == 1009'
+        json_check "T27b paths show 99: exit 6, error.code 1009, message 'path 99 not found'" "$out" 'd["error"]["code"] == 1009 and d["error"]["message"] == "path 99 not found"'
     else
         fail "T27b paths show 99" "exit=$rc" "stdout: $out" "stderr: $(cat "$TMPD/err")"
+    fi
+    out=$("$CTL" --endpoint "$FS" --json paths show nosuch 2>"$TMPD/err")
+    rc=$?
+    if [ "$rc" -eq 6 ]; then
+        json_check "T27c2 paths show nosuch: message quotes a name" "$out" 'd["error"]["message"] == "path \"nosuch\" not found"'
+    else
+        fail "T27c2 paths show nosuch --json" "exit=$rc" "stdout: $out" "stderr: $(cat "$TMPD/err")"
+    fi
+    # an empty name is no path's identity (a path with an unknown interface reports "")
+    out=$("$CTL" --endpoint "$FS" --json paths show "" 2>"$TMPD/err")
+    rc=$?
+    if [ "$rc" -eq 6 ]; then
+        json_check "T27c3 paths show \"\": exit 6, error.code 1009" "$out" 'd["error"]["code"] == 1009'
+    else
+        fail "T27c3 paths show \"\"" "exit=$rc" "stdout: $out" "stderr: $(cat "$TMPD/err")"
     fi
     out=$("$CTL" --endpoint "$FS" paths show nosuch 2>&1)
     rc=$?
