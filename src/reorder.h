@@ -99,9 +99,18 @@ mqvpn_reorder_wire_decode(const uint8_t *in, size_t len, uint8_t *flags, uint64_
 #define MQVPN_REORDER_HDR_NAME  "mqvpn-reorder"
 #define MQVPN_REORDER_HDR_VALUE "v2"
 
+/* Returns 1 iff name[0..name_len) is the lowercase header name "mqvpn-reorder". */
+static inline int
+mqvpn_reorder_header_name_match(const void *name, size_t name_len)
+{
+    const size_t n = sizeof(MQVPN_REORDER_HDR_NAME) - 1;
+    return name_len == n && memcmp(name, MQVPN_REORDER_HDR_NAME, n) == 0;
+}
+
 /*
  * Returns 1 iff (name[0..name_len), value[0..value_len)) is a well-formed
- * mqvpn-reorder advertisement: lowercase name "mqvpn-reorder" and value "v2".
+ * mqvpn-reorder advertisement: the header name above with the value
+ * MQVPN_REORDER_HDR_VALUE.
  * Used by both the client (response header) and server (request header) parse
  * sites so the match rule is defined in exactly one place. Unit-tested.
  */
@@ -109,10 +118,9 @@ static inline int
 mqvpn_reorder_header_match(const void *name, size_t name_len, const void *value,
                            size_t value_len)
 {
-    const size_t n = sizeof(MQVPN_REORDER_HDR_NAME) - 1;  /* 13 */
-    const size_t v = sizeof(MQVPN_REORDER_HDR_VALUE) - 1; /* 2 */
-    return name_len == n && memcmp(name, MQVPN_REORDER_HDR_NAME, n) == 0 &&
-           value_len == v && memcmp(value, MQVPN_REORDER_HDR_VALUE, v) == 0;
+    const size_t v = sizeof(MQVPN_REORDER_HDR_VALUE) - 1;
+    return mqvpn_reorder_header_name_match(name, name_len) && value_len == v &&
+           memcmp(value, MQVPN_REORDER_HDR_VALUE, v) == 0;
 }
 
 /* §19.3: a side advertises/echoes mqvpn-reorder only when it can actually RECEIVE

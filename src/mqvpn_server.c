@@ -1412,6 +1412,9 @@ svr_parse_request_headers(mqvpn_server_t *s, xqc_http_headers_t *headers,
                                        h->value.iov_base, h->value.iov_len)) {
             out->has_reorder_hdr = 1;
             LOG_I(s, "client advertised mqvpn-reorder");
+        } else if (mqvpn_reorder_header_name_match(h->name.iov_base, h->name.iov_len)) {
+            LOG_I(s, "client sent an unsupported mqvpn-reorder value; reorder is off "
+                     "for this connection");
         }
     }
 }

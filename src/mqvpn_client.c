@@ -2129,6 +2129,11 @@ cli_connect_ip_scan_headers(cli_conn_t *conn, const xqc_http_headers_t *headers)
     if (decided_200 && reorder_echo) {
         conn->peer_reorder_supported = 1;
         LOG_I(c, "peer advertised mqvpn-reorder; TX stamping enabled");
+    } else if (decided_200 &&
+               mqvpn_reorder_should_advertise(c->config.reorder.mode, conn->reorder_rx)) {
+        /* Reorder off on the server, or a server that speaks another format. */
+        LOG_I(c, "server did not accept mqvpn-reorder; reorder is off for this "
+                 "connection");
     }
     /* Same rule for the scheduler echo: deciding 200 section only. */
     if (decided_200 && sched_echo >= 0) {
