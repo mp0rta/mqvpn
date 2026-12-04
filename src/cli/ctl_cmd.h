@@ -39,7 +39,6 @@ int ctl_print_result_json(yyjson_val *result);
 void ctl_print_kv(yyjson_val *obj, const char *prefix);
 /* HANDLE IFACE STATE RTT RX TX, one row per element of a path array. */
 void ctl_print_path_table(yyjson_val *paths);
-/* "prefix" + "key: value" per scalar member, nested objects as "a.b"; null is "-". */
 
 /* open + one call + close, hello ignored. 0 = ok (reply released by the caller),
  * else the exit code. */

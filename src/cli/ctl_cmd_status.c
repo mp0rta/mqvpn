@@ -32,7 +32,7 @@ ctl_print_path_table(yyjson_val *paths)
         if (yyjson_is_int(v))
             snprintf(handle, sizeof(handle), "%" PRId64, yyjson_get_sint(v));
         v = yyjson_obj_get(p, "srtt_ms");
-        if (yyjson_is_num(v)) snprintf(rtt, sizeof(rtt), "%.1f ms", yyjson_get_num(v));
+        if (yyjson_is_num(v)) snprintf(rtt, sizeof(rtt), "%.2f ms", yyjson_get_num(v));
         v = yyjson_obj_get(p, "rx_bytes");
         if (yyjson_is_uint(v)) snprintf(rx, sizeof(rx), "%" PRIu64, yyjson_get_uint(v));
         v = yyjson_obj_get(p, "tx_bytes");

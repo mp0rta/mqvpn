@@ -128,8 +128,7 @@ ctl_print_result_json(yyjson_val *result)
     return 0;
 }
 
-/* Scalars as text; null and absent as "-". Containers print as "-" too: callers
- * flatten them first. */
+/* Scalars as text; null, absent, arrays and objects as "-". */
 static void
 print_scalar(yyjson_val *v)
 {
@@ -142,7 +141,7 @@ print_scalar(yyjson_val *v)
     } else if (yyjson_is_sint(v)) {
         printf("%" PRId64, yyjson_get_sint(v));
     } else if (yyjson_is_real(v)) {
-        printf("%.1f", yyjson_get_real(v));
+        printf("%.2f", yyjson_get_real(v));
     } else {
         fputc('-', stdout);
     }

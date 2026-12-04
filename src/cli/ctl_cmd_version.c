@@ -117,8 +117,8 @@ print_json(const ctl_opts_t *o, yyjson_val *hello)
 int
 ctl_cmd_version(const ctl_opts_t *o, int argc, char **argv)
 {
-    (void)argc;
     (void)argv;
+    if (argc != 0) return -1;
     ctl_sock_t s;
     ctl_reply_t hello;
     int rc = ctl_session_open(o, &s, &hello);

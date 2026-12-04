@@ -5,6 +5,7 @@
 
 #include "cmp_error.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,6 +31,9 @@ static int
 parse_handle(const char *s, long long *out)
 {
     char *end;
+    if (!*s) return 0;
+    for (const char *c = s; *c; c++)
+        if (!isdigit((unsigned char)*c)) return 0;
     errno = 0;
     *out = strtoll(s, &end, 10);
     return *s && !*end && !errno;
