@@ -11,8 +11,10 @@
  *   mgmt_endpoint_host <path> [--mode 0660] [--group NAME] [--version STR]
  *       [--budget N] [--handshake-ms N] [--max-conn N] [--silent] [--no-accept]
  *       [--stop-file PATH] [--fake-provider[=noclient]]
+ *       [--events N] [--event-interval-ms M]
  */
 #include "mgmt_conn.h"
+#include "mgmt_events.h"
 #include "mgmt_fake_provider.h"
 #include "mgmt_listen.h"
 
@@ -28,11 +30,14 @@
 #  include <sys/socket.h>
 #endif
 #include <sys/stat.h>
+#include <time.h>
 
 #define SILENT_MAX 64
 
 static struct event_base *g_eb;
 static const char *g_stop_file;
+static mgmt_events_t *g_ring;
+static unsigned long g_tick_no;
 static evutil_socket_t g_silent_fds[SILENT_MAX];
 static int g_silent_n;
 
@@ -53,6 +58,27 @@ poll_stop_file_cb(evutil_socket_t fd, short what, void *arg)
     (void)arg;
     struct stat st;
     if (g_stop_file && stat(g_stop_file, &st) == 0) event_base_loopbreak(g_eb);
+}
+
+/* The host is test code: it may read the wall clock the core never reads. */
+static void
+emit_tick(void)
+{
+    struct timespec ts;
+    timespec_get(&ts, TIME_UTC);
+    char msg[32];
+    snprintf(msg, sizeof(msg), "tick %lu", ++g_tick_no);
+    mgmt_events_emit(g_ring, (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000,
+                     MGMT_SEV_INFO, "test.tick", msg, NULL, NULL);
+}
+
+static void
+tick_cb(evutil_socket_t fd, short what, void *arg)
+{
+    (void)fd;
+    (void)what;
+    (void)arg;
+    emit_tick();
 }
 
 /* --silent: accept and keep the connection open, never read it. */
@@ -127,7 +153,8 @@ usage(void)
     fprintf(stderr,
             "usage: mgmt_endpoint_host <path> [--mode M] [--group G] [--version V]\n"
             "       [--budget N] [--handshake-ms N] [--max-conn N] [--silent]\n"
-            "       [--no-accept] [--stop-file PATH] [--fake-provider[=noclient]]\n");
+            "       [--no-accept] [--stop-file PATH] [--fake-provider[=noclient]]\n"
+            "       [--events N] [--event-interval-ms M]\n");
     return 1;
 }
 
@@ -135,7 +162,7 @@ int
 main(int argc, char **argv)
 {
     const char *path = NULL, *mode_s = NULL, *group = NULL, *version = "test";
-    long budget = -1, hs_ms = -1, max_conn = -1;
+    long budget = -1, hs_ms = -1, max_conn = -1, n_events = 0, event_ms = 0;
     int silent = 0, no_accept = 0, fake = 0, fake_noclient = 0;
 
     for (int i = 1; i < argc; i++) {
@@ -161,6 +188,10 @@ main(int argc, char **argv)
             hs_ms = atol(argv[++i]);
         } else if (!strcmp(a, "--max-conn") && has_val) {
             max_conn = atol(argv[++i]);
+        } else if (!strcmp(a, "--events") && has_val) {
+            n_events = atol(argv[++i]);
+        } else if (!strcmp(a, "--event-interval-ms") && has_val) {
+            event_ms = atol(argv[++i]);
         } else if (!strcmp(a, "--stop-file") && has_val) {
             g_stop_file = argv[++i];
         } else if (a[0] != '-' && !path) {
@@ -202,6 +233,17 @@ main(int argc, char **argv)
         fake_fill(&fk, fake_noclient);
         core.provider = mgmt_fake_provider(&fk);
     }
+    if (n_events > 0 || event_ms > 0) {
+        g_ring = mgmt_events_new();
+        if (!g_ring) {
+            fprintf(stderr, "mgmt_endpoint_host: cannot create the event ring\n");
+            mgmt_listen_close(l);
+            return 1;
+        }
+        core.events = g_ring;
+        for (long i = 0; i < n_events; i++)
+            emit_tick();
+    }
     mgmt_endpoint_t *ep = NULL;
     struct event *lev = NULL;
     if (!no_accept) {
@@ -231,6 +273,15 @@ main(int argc, char **argv)
         }
     }
 
+    struct event *etmr = NULL;
+    if (g_ring && event_ms > 0) {
+        struct timeval etv = {event_ms / 1000, (event_ms % 1000) * 1000};
+        etmr = event_new(g_eb, -1, EV_PERSIST, tick_cb, NULL);
+        if (!etmr || event_add(etmr, &etv) != 0) {
+            fprintf(stderr, "mgmt_endpoint_host: cannot start the event timer\n");
+            return 1;
+        }
+    }
     struct event *tmr = event_new(g_eb, -1, EV_PERSIST, poll_stop_file_cb, NULL);
     struct timeval tv = {0, 100 * 1000};
     if (tmr) event_add(tmr, &tv);
@@ -256,6 +307,8 @@ main(int argc, char **argv)
     event_base_loop(g_eb, EVLOOP_NONBLOCK);
     mgmt_listen_close(l);
     if (tmr) event_free(tmr);
+    if (etmr) event_free(etmr);
+    mgmt_events_free(g_ring); /* after the endpoint, which holds streams into it */
 #ifndef _WIN32
     if (sigt) event_free(sigt);
     if (sigi) event_free(sigi);

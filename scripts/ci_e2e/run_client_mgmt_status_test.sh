@@ -20,11 +20,13 @@
 #   S4   server back: connected, reconnect_count 1, last_error null
 #   S5   server unreachable: status.get answers before the first connection
 #
-# Event log (events.list through mgmt_raw_client until mqvpnctl has a command):
+# Event log (mqvpnctl --json events, and events --follow --json for S2-S4):
 #   S1e  client.started, session.connecting, session.connected in order; two path.active
 #   S2e  the removed interface's path.closed
 #   S3e  session.reconnecting with last_error 1012, then session.reconnect_scheduled
 #   S4e  a second session.connected; sequences are 1.. without gaps
+#   S4f  events --follow --json, started once the client is connected, saw every
+#        event up to path.closed once, in order
 #
 # Usage: sudo ./run_client_mgmt_status_test.sh [path-to-mqvpn-binary]
 #        (mqvpnctl is looked up next to the binary)
@@ -41,13 +43,8 @@ if [ ! -f "$MQVPN" ]; then
 fi
 MQVPN="$(realpath "$MQVPN")"
 CTL="$(dirname "$MQVPN")/mqvpnctl"
-RAW="$(dirname "$MQVPN")/tests/mgmt_raw_client"
 if [ ! -x "$CTL" ]; then
     echo "error: mqvpnctl not found at $CTL (build it first)"
-    exit 1
-fi
-if [ ! -x "$RAW" ]; then
-    echo "error: mgmt_raw_client not found at $RAW (build it first)"
     exit 1
 fi
 
@@ -173,18 +170,15 @@ check() {
     fi
 }
 
-# events_get: the event log (events.list, limit 100) to $WORK_DIR/events.json
-# as the list of records. Returns non-zero when the raw client or the reply fails.
+# events_get: the event log (mqvpnctl --json events) to $WORK_DIR/events.json as the
+# list of records. Returns non-zero when mqvpnctl or the reply fails.
 events_get() {
-    local req out
-    req='{"jsonrpc":"2.0","id":1,"method":"system.hello","params":{"cmp_versions":["1.0"]}}'
-    req+=$'\n''{"jsonrpc":"2.0","id":2,"method":"events.list","params":{"limit":100}}'$'\n'
-    out=$("$RAW" "$SOCK" --lines 2 --timeout-ms 3000 --payload "$req" 2>/dev/null) || return 1
+    local out
+    out=$("$CTL" --endpoint "$SOCK" --timeout 3 --json events 2>/dev/null) || return 1
     printf '%s\n' "$out" >"$WORK_DIR/events.raw"
     python3 -c '
 import json, sys
-lines = open(sys.argv[1]).read().splitlines()
-json.dump(json.loads(lines[1])["result"]["events"], open(sys.argv[2], "w"))
+json.dump(json.loads(open(sys.argv[1]).read())["events"], open(sys.argv[2], "w"))
 ' "$WORK_DIR/events.raw" "$WORK_DIR/events.json" 2>/dev/null
 }
 
@@ -194,7 +188,7 @@ json.dump(json.loads(lines[1])["result"]["events"], open(sys.argv[2], "w"))
 check_events() {
     local name="$1" body="$2" v
     if ! events_get; then
-        fail "$name" "events.list did not answer"
+        fail "$name" "mqvpnctl events did not answer"
         return
     fi
     v=$(python3 -c '
@@ -380,10 +374,15 @@ echo ""
 echo "=== S2-S4: path loss, server loss, server back ==="
 write_client_config "" "${SERVER_ADDR}:4433"
 start_client
+FOLLOW_PID=""
 if ! wait_status 20 "$READY"; then
     fail "S2-S4 setup: client did not reach connected with two active paths"
     dump_status
 else
+    # one capture across the server loss and the reconnect
+    "$CTL" --endpoint "$SOCK" --json events --follow >"$WORK_DIR/follow.out" \
+        2>"$WORK_DIR/follow.err" &
+    FOLLOW_PID=$!
     echo "Stopping server (PID $SERVER_PID)..."
     stop_and_check_sanitizer "$SERVER_PID" "server" "$SERVER_LOG" || SANITIZER_FAIL=1
     SERVER_PID=""
@@ -419,6 +418,29 @@ ok = types.count("session.connected") == 2 and [e["sequence"] for e in ev] == li
         "any(p['interface']=='${VETH_A0}' and p['state']=='closed' for p in r['paths'])"
     check_events "S2e path.closed for ${VETH_A0}" "
 ok = any(e['type'] == 'path.closed' and e['data']['interface'] == '${VETH_A0}' for e in ev)"
+    # the follow output must reach the last event the list saw, with no gap or repeat
+    follow_ok=0
+    for _ in $(seq 1 50); do
+        if python3 -c '
+import json, sys
+last = json.load(open(sys.argv[1]))[-1]["sequence"]
+seq = [json.loads(l)["sequence"] for l in open(sys.argv[2]).read().splitlines()]
+sys.exit(0 if seq == list(range(1, len(seq) + 1)) and len(seq) >= last else 1)
+' "$WORK_DIR/events.json" "$WORK_DIR/follow.out" 2>/dev/null; then
+            follow_ok=1
+            break
+        fi
+        sleep 0.1
+    done
+    if [ "$follow_ok" -eq 1 ]; then
+        pass "S4f events --follow --json: every sequence once, in order, up to the last listed"
+    else
+        fail "S4f events --follow --json" "follow.out sequences: $(python3 -c 'import json,sys; print([json.loads(l)["sequence"] for l in open(sys.argv[1]).read().splitlines()])' "$WORK_DIR/follow.out" 2>&1)" "stderr: $(cat "$WORK_DIR/follow.err")"
+    fi
+fi
+if [ -n "$FOLLOW_PID" ]; then
+    kill "$FOLLOW_PID" 2>/dev/null
+    wait "$FOLLOW_PID" 2>/dev/null
 fi
 stop_client
 

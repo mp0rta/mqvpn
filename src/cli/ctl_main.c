@@ -31,6 +31,7 @@ static const ctl_command_t commands[] = {
     {"status", ctl_cmd_status, "show the connection state and paths"},
     {"paths", ctl_cmd_paths, "list paths; \"paths show HANDLE|IFACE\" shows one"},
     {"stats", ctl_cmd_stats, "show traffic counters; \"stats reorder|hybrid\" for more"},
+    {"events", ctl_cmd_events, "list events; --follow keeps printing new ones"},
 };
 
 static void
@@ -96,7 +97,7 @@ run(int argc, char **argv)
             } else {
                 o.timeout_ms_override *= 1000;
             }
-        } else if (a[0] == '-') {
+        } else if (a[0] == '-' && npos == 0) { /* after the command: its own option */
             usage(stderr);
             return 2;
         } else {

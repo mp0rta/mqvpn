@@ -378,6 +378,72 @@ rpc_connect_enoent(void)
     CHECK(se == CTL_SOCK_E_NOENT);
 }
 
+static void
+read_notification_ok(void)
+{
+    pair_t p;
+    pair_open(&p);
+    peer_write(&p, "{\"jsonrpc\":\"2.0\",\"method\":\"events.notify\","
+                   "\"params\":{\"stream_id\":3}}\n");
+    yyjson_doc *doc = NULL;
+    const char *method = NULL;
+    yyjson_val *params = NULL;
+    ctl_sock_err_t se = CTL_SOCK_OK;
+    CHECK(ctl_rpc_read_notification(&p.s, 1000, &doc, &method, &params, &se) ==
+          CTL_RPC_OK);
+    CHECK(strcmp(method, "events.notify") == 0);
+    CHECK(yyjson_get_sint(yyjson_obj_get(params, "stream_id")) == 3);
+    yyjson_doc_free(doc);
+    pair_close(&p);
+}
+
+static void
+read_notification_rejects_reply(void)
+{
+    pair_t p;
+    pair_open(&p);
+    peer_write(&p, "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{}}\n");
+    yyjson_doc *doc = NULL;
+    const char *method = NULL;
+    yyjson_val *params = NULL;
+    ctl_sock_err_t se = CTL_SOCK_OK;
+    CHECK(ctl_rpc_read_notification(&p.s, 1000, &doc, &method, &params, &se) ==
+          CTL_RPC_E_PROTOCOL);
+    pair_close(&p);
+}
+
+static void
+read_notification_timeout(void)
+{
+    pair_t p;
+    pair_open(&p);
+    yyjson_doc *doc = NULL;
+    const char *method = NULL;
+    yyjson_val *params = NULL;
+    ctl_sock_err_t se = CTL_SOCK_OK;
+    CHECK(ctl_rpc_read_notification(&p.s, 50, &doc, &method, &params, &se) ==
+          CTL_RPC_E_TIMEOUT);
+    CHECK(se == CTL_SOCK_E_TIMEOUT);
+    pair_close(&p);
+}
+
+static void
+read_notification_eof(void)
+{
+    pair_t p;
+    pair_open(&p);
+    close(p.peer);
+    p.peer = -1;
+    yyjson_doc *doc = NULL;
+    const char *method = NULL;
+    yyjson_val *params = NULL;
+    ctl_sock_err_t se = CTL_SOCK_OK;
+    CHECK(ctl_rpc_read_notification(&p.s, 1000, &doc, &method, &params, &se) ==
+          CTL_RPC_E_SOCK);
+    CHECK(se == CTL_SOCK_E_EOF);
+    pair_close(&p);
+}
+
 int
 main(void)
 {
@@ -395,6 +461,10 @@ main(void)
     rpc_hello_params_shape();
     exit_code_table();
     rpc_connect_enoent();
+    read_notification_ok();
+    read_notification_rejects_reply();
+    read_notification_timeout();
+    read_notification_eof();
     printf("test_ctl_rpc: all passed\n");
     return 0;
 }

@@ -26,6 +26,7 @@ int ctl_cmd_version(const ctl_opts_t *o, int argc, char **argv);
 int ctl_cmd_status(const ctl_opts_t *o, int argc, char **argv);
 int ctl_cmd_paths(const ctl_opts_t *o, int argc, char **argv);
 int ctl_cmd_stats(const ctl_opts_t *o, int argc, char **argv);
+int ctl_cmd_events(const ctl_opts_t *o, int argc, char **argv);
 
 #ifdef _WIN32
 /* argv and getenv are in the ANSI code page; the endpoint code takes UTF-8.

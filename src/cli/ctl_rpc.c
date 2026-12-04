@@ -118,6 +118,32 @@ ctl_rpc_call(ctl_sock_t *s, int id, const char *method, yyjson_mut_doc *pdoc,
 }
 
 int
+ctl_rpc_read_notification(ctl_sock_t *s, int timeout_ms, yyjson_doc **doc,
+                          const char **method, yyjson_val **params,
+                          ctl_sock_err_t *sock_err)
+{
+    const char *line;
+    size_t line_len;
+    int e = ctl_sock_recv_line(s, CMP_MAX_RESPONSE_LINE, timeout_ms, &line, &line_len);
+    if (e != CTL_SOCK_OK) {
+        *sock_err = (ctl_sock_err_t)e;
+        return e == CTL_SOCK_E_TIMEOUT ? CTL_RPC_E_TIMEOUT : CTL_RPC_E_SOCK;
+    }
+    yyjson_doc *d = yyjson_read(line, line_len, 0);
+    yyjson_val *root = d ? yyjson_doc_get_root(d) : NULL;
+    yyjson_val *m = yyjson_obj_get(root, "method");
+    if (!yyjson_is_obj(root) || !yyjson_is_str(m) || yyjson_obj_get(root, "result") ||
+        yyjson_obj_get(root, "error")) {
+        yyjson_doc_free(d);
+        return CTL_RPC_E_PROTOCOL;
+    }
+    *doc = d;
+    *method = yyjson_get_str(m);
+    *params = yyjson_obj_get(root, "params");
+    return CTL_RPC_OK;
+}
+
+int
 ctl_rpc_hello(ctl_sock_t *s, int timeout_ms, ctl_reply_t *reply, ctl_sock_err_t *sock_err)
 {
     yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);

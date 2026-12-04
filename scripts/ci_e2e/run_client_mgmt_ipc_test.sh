@@ -904,6 +904,112 @@ else
     fail "T32 silent host start" "stderr: $(cat "$TMPD/h32.err")"
 fi
 
+# ---- T34..T40: events / events --follow
+EV=$TMPD/ev.sock
+if start_host h34 "$EV" --fake-provider --events 250; then
+    H34=$HPID
+    "$CTL" --endpoint "$EV" events >"$TMPD/ev.out" 2>"$TMPD/err"
+    rc=$?
+    n=$(wc -l <"$TMPD/ev.out")
+    if [ "$rc" -eq 0 ] && [ "$n" -eq 250 ]; then
+        pass "T34 events (text): exit 0, 250 lines"
+    else
+        fail "T34 events (text)" "exit=$rc" "lines=$n" "stderr: $(cat "$TMPD/err")"
+    fi
+
+    out=$("$CTL" --endpoint "$EV" --json events 2>"$TMPD/err")
+    rc=$?
+    if [ "$rc" -eq 0 ]; then
+        json_check "T35 events --json: 250 events, sequence 1..250, latest_sequence 250" "$out" \
+            'd["schema_version"] == 1 and [e["sequence"] for e in d["events"]] == list(range(1, 251)) and d["latest_sequence"] == 250 and d["oldest_sequence"] == 1'
+    else
+        fail "T35 events --json" "exit=$rc" "stderr: $(cat "$TMPD/err")"
+    fi
+
+    out=$("$CTL" --endpoint "$EV" --json events --since 240 2>"$TMPD/err")
+    rc=$?
+    if [ "$rc" -eq 0 ]; then
+        json_check "T36 events --since 240: 10 events" "$out" 'len(d["events"]) == 10 and d["events"][0]["sequence"] == 241'
+    else
+        fail "T36 events --since 240" "exit=$rc" "stderr: $(cat "$TMPD/err")"
+    fi
+
+    out=$("$CTL" --endpoint "$EV" --json events --type 'nope.*' 2>"$TMPD/err")
+    rc=$?
+    if [ "$rc" -eq 0 ]; then
+        json_check "T36b events --type nope.*: 0 events, exit 0" "$out" 'len(d["events"]) == 0'
+    else
+        fail "T36b events --type nope.*" "exit=$rc" "stdout: $out" "stderr: $(cat "$TMPD/err")"
+    fi
+
+    for args in "status --follow" "events --since x" "--follow events" "events --since -1" "events --bogus"; do
+        # shellcheck disable=SC2086
+        "$CTL" --endpoint "$EV" $args >"$TMPD/out" 2>"$TMPD/err"
+        rc=$?
+        if [ "$rc" -eq 2 ]; then pass "T37 '$args' -> exit 2"; else fail "T37 '$args'" "exit=$rc (want 2)" "stdout: $(cat "$TMPD/out")"; fi
+    done
+    stop_host "$H34"
+else
+    fail "T34 events host start" "stderr: $(cat "$TMPD/h34.err")"
+fi
+
+# --follow: paged read, then live events, none missing or repeated
+if start_host h38 "$EV" --fake-provider --events 3 --event-interval-ms 100; then
+    H38=$HPID
+    "$CTL" --endpoint "$EV" --json events --follow >"$TMPD/fol.out" 2>"$TMPD/fol.err" &
+    CPID=$!
+    PIDS+=("$CPID")
+    sleep 1
+    kill -KILL "$CPID" 2>/dev/null
+    wait "$CPID" 2>/dev/null
+    out=$(cat "$TMPD/fol.out")
+    if "$PY" -c 'import json, sys
+seq = [json.loads(l)["sequence"] for l in sys.stdin.buffer.read().splitlines()]
+assert len(seq) >= 8, seq
+assert seq == list(range(1, len(seq) + 1)), seq' <"$TMPD/fol.out" 2>"$TMPD/jc.err"; then
+        pass "T38 events --follow --json: sequence 1.. without gaps, 8 or more"
+    else
+        fail "T38 events --follow --json" "stdout: $out" "py: $(cat "$TMPD/jc.err")" "stderr: $(cat "$TMPD/fol.err")"
+    fi
+    stop_host "$H38"
+else
+    fail "T38 events follow host start" "stderr: $(cat "$TMPD/h38.err")"
+fi
+
+# --follow: the endpoint going away is exit 1
+if start_host h39 "$EV" --fake-provider --events 1; then
+    H39=$HPID
+    "$CTL" --endpoint "$EV" events --follow >"$TMPD/fol.out" 2>"$TMPD/fol.err" &
+    CPID=$!
+    PIDS+=("$CPID")
+    for i in $(seq 1 50); do
+        if [ -s "$TMPD/fol.out" ]; then break; fi
+        sleep 0.1
+    done
+    stop_host "$H39"
+    if wait_exit "$CPID" 5 && [ "$WRC" -eq 1 ] && grep -q 'endpoint closed the connection' "$TMPD/fol.err"; then
+        pass "T39 events --follow: host stops -> exit 1, endpoint closed the connection"
+    else
+        fail "T39 events --follow host stop" "exit=$WRC" "stdout: $(cat "$TMPD/fol.out")" "stderr: $(cat "$TMPD/fol.err")"
+    fi
+else
+    fail "T39 events host start" "stderr: $(cat "$TMPD/h39.err")"
+fi
+
+# a host without an event ring
+if start_host h40 "$EV" --fake-provider; then
+    "$CTL" --endpoint "$EV" --json events >"$TMPD/out" 2>"$TMPD/err"
+    rc=$?
+    if [ "$rc" -eq 6 ]; then
+        pass "T40 events without a ring -> exit 6"
+    else
+        fail "T40 events without a ring" "exit=$rc (want 6)" "stdout: $(cat "$TMPD/out")" "stderr: $(cat "$TMPD/err")"
+    fi
+    stop_host "$HPID"
+else
+    fail "T40 host start" "stderr: $(cat "$TMPD/h40.err")"
+fi
+
 # ---- last: the main host stops on SIGTERM and unlinks its socket
 stop_host "$H1"
 if [ "$WRC" -eq 0 ] && [ ! -e "$S" ]; then
