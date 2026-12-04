@@ -5,9 +5,11 @@
  * mgmt_obs.h — what the management endpoint reports about the session and
  * cannot read back from libmqvpn: when it connected, how often it
  * reconnected, the last error, the retry deadline. Fed from the platform's
- * existing callbacks; times are passed in so it can be tested. Every time it
- * stores is a reading of mgmt_obs_mono_ms(), so no step of the wall clock
- * can change a duration; the provider converts at snapshot time.
+ * existing callbacks; times are passed in so it can be tested. Durations come
+ * from the monotonic clock (mgmt_obs_mono_ms()), so no step of the wall clock
+ * changes them. The two instants (connected, next retry) are the wall-clock
+ * time recorded at the event: kept as recorded while the wall clock agrees
+ * with the monotonic clock to within the tolerance, replaced once when not.
  */
 #ifndef MQVPN_MGMT_OBS_H
 #define MQVPN_MGMT_OBS_H
@@ -49,7 +51,7 @@ void mgmt_obs_times(mgmt_obs_t *o, uint64_t mono_now_ms, uint64_t wall_now_ms,
                     mgmt_obs_times_t *out);
 
 /* Milliseconds on a clock that never steps and keeps counting through suspend
- * (CLOCK_BOOTTIME; QueryInterruptTime or GetTickCount64 on Windows). Origin
+ * (CLOCK_BOOTTIME; GetTickCount64 on Windows). Origin
  * unspecified; compare only with other readings. */
 uint64_t mgmt_obs_mono_ms(void);
 

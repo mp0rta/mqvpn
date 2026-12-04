@@ -41,8 +41,9 @@ typedef struct {
     int64_t pid;
     /* now_ms is the wall clock (UTC epoch ms) and labels the snapshot. The
      * uptimes are durations on a monotonic clock, so a wall-clock change never
-     * moves them. The two instants are on the wall clock, stable between
-     * reads (see mgmt_obs_times()); 0 = unset / not connected. */
+     * moves them. The two instants are wall-clock times that the provider
+     * keeps unchanged from read to read for one session / one retry wait, and
+     * follows a real change of the wall clock; 0 = unset / not connected. */
     uint64_t now_ms;
     uint64_t process_uptime_ms, session_uptime_ms;
     uint64_t connected_at_ms;

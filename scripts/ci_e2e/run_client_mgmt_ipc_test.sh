@@ -778,7 +778,8 @@ if start_host h24 "$FS" --fake-provider; then
     else
         fail "T27c2 paths show nosuch --json" "exit=$rc" "stdout: $out" "stderr: $(cat "$TMPD/err")"
     fi
-    # an empty name is no path's identity (a path with an unknown interface reports "")
+    # pins only the exit code and error for an empty argument; the fake host has no
+    # path with an unknown interface, so "must not match such a path" is not covered here
     out=$("$CTL" --endpoint "$FS" --json paths show "" 2>"$TMPD/err")
     rc=$?
     if [ "$rc" -eq 6 ]; then
