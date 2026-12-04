@@ -16,6 +16,7 @@
 #  include "libmqvpn.h"
 #  include "mqvpn_bind_winsock.h"
 #  include "tun_wintun.h"
+#  include "../common/mgmt_obs.h" /* relative: matches the posix header */
 
 #  include <winsock2.h>
 #  include <ws2tcpip.h>
@@ -36,6 +37,8 @@
 #  endif
 
 typedef struct platform_win_ctx platform_win_ctx_t;
+struct mqvpn_client_cfg_s;
+struct mgmt_provider;
 
 /* One platform path slot — the Windows sibling of the POSIX platform_path_t
  * (src/platform/posix/platform_internal.h): the socket this platform owns
@@ -72,6 +75,13 @@ typedef struct platform_path {
 
 struct platform_win_ctx {
     mqvpn_client_t *client;
+
+    /* Management endpoint: what the session reports that the client cannot
+     * be asked for. obs and cfg survive client_ctx_reset(); cfg is the
+     * caller's config, borrowed for the run (set by mgmt_provider_win_init)
+     * and read by the provider. */
+    mgmt_obs_t obs;
+    const struct mqvpn_client_cfg_s *cfg;
 
     /* Event loop */
     struct event_base *eb;
@@ -145,6 +155,12 @@ struct platform_win_ctx {
 #  define PLATFORM_FATAL_TUNNEL_SETUP 1
 #  define PLATFORM_FATAL_PATH_RELEASE 2
 #  define PLATFORM_FATAL_CLOSED       3
+
+/* mgmt_provider_win.c — fills *out so the management protocol core reads this
+ * client. Also stores cfg in p->cfg; p and cfg must outlive the management
+ * endpoint. */
+void mgmt_provider_win_init(struct mgmt_provider *out, platform_win_ctx_t *p,
+                            const struct mqvpn_client_cfg_s *cfg);
 
 /* routing.c */
 int win_setup_routes(platform_win_ctx_t *p);

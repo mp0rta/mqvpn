@@ -556,6 +556,7 @@ add_executable(mqvpn
     src/cli_connect.c
     src/platform/client_config_bridge.c
     src/platform/windows/platform_windows.c
+    src/platform/windows/mgmt_provider_win.c
     src/platform/windows/tun_wintun.c
     src/platform/windows/routing.c
     src/platform/windows/firewall.c
@@ -566,6 +567,7 @@ add_executable(mqvpn
     src/platform/windows/mgmt_listen.c
     src/platform/common/mgmt_conn.c
     src/platform/common/mgmt_runtime.c
+    src/platform/common/mgmt_obs.c
     src/config.c
     src/compat/getopt.c
     src/qr_term.c
