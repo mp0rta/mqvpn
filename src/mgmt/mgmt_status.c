@@ -138,24 +138,6 @@ session_state_name(mqvpn_client_state_t s)
     return (int)s >= 0 && (int)s < MQVPN_STATE__COUNT ? names[s] : NULL;
 }
 
-static uint64_t
-secs_between(uint64_t from_ms, uint64_t to_ms)
-{
-    return to_ms > from_ms ? (to_ms - from_ms) / 1000 : 0;
-}
-
-/* Wall-clock instant of a monotonic reading, relative to the snapshot's
- * (now_ms, mono_now_ms) pair; 0 = unset stays 0. Never returns 0 for a set
- * reading, so "unset" stays unambiguous. */
-static uint64_t
-wall_of_mono(const mgmt_snapshot_t *sn, uint64_t mono_ms)
-{
-    if (!mono_ms) return 0;
-    if (mono_ms >= sn->mono_now_ms) return sn->now_ms + (mono_ms - sn->mono_now_ms);
-    uint64_t ago = sn->mono_now_ms - mono_ms;
-    return sn->now_ms > ago ? sn->now_ms - ago : 1;
-}
-
 #define OK_OR_OOM(x)                           \
     do {                                       \
         if (!(x)) return CMP_E_INTERNAL_ERROR; \
@@ -188,31 +170,23 @@ mgmt_status_get(mgmt_call_t *c, yyjson_mut_val **result)
 
     yyjson_mut_val *o = sub_obj(d, r, "client_process");
     OK_OR_OOM(o);
-    OK_OR_OOM(yyjson_mut_obj_add_strcpy(d, o, "version", c->core->endpoint_version) &&
-              yyjson_mut_obj_add_sint(d, o, "pid", sn.pid) &&
-              yyjson_mut_obj_add_uint(d, o, "uptime_seconds",
-                                      secs_between(sn.started_mono_ms, sn.mono_now_ms)) &&
-              yyjson_mut_obj_add_str(d, o, "state", "running"));
+    OK_OR_OOM(
+        yyjson_mut_obj_add_strcpy(d, o, "version", c->core->endpoint_version) &&
+        yyjson_mut_obj_add_sint(d, o, "pid", sn.pid) &&
+        yyjson_mut_obj_add_uint(d, o, "uptime_seconds", sn.process_uptime_ms / 1000) &&
+        yyjson_mut_obj_add_str(d, o, "state", "running"));
 
-    /* a retry time already past reads as now */
-    uint64_t retry_mono = sn.next_retry_mono_ms && sn.next_retry_mono_ms < sn.mono_now_ms
-                              ? sn.mono_now_ms
-                              : sn.next_retry_mono_ms;
     int connected = st == MQVPN_STATE_ESTABLISHED;
     o = sub_obj(d, r, "session");
     OK_OR_OOM(o);
     OK_OR_OOM(
         yyjson_mut_obj_add_str(d, o, "state", state) &&
         yyjson_mut_obj_add_str(d, o, "health", connected ? "healthy" : "unknown") &&
-        add_time_or_null(d, o, "connected_at", wall_of_mono(&sn, sn.connected_mono_ms)) &&
-        yyjson_mut_obj_add_uint(d, o, "uptime_seconds",
-                                sn.connected_mono_ms
-                                    ? secs_between(sn.connected_mono_ms, sn.mono_now_ms)
-                                    : 0) &&
+        add_time_or_null(d, o, "connected_at", sn.connected_at_ms) &&
+        yyjson_mut_obj_add_uint(d, o, "uptime_seconds", sn.session_uptime_ms / 1000) &&
         yyjson_mut_obj_add_uint(d, o, "reconnect_count", sn.reconnect_count) &&
         add_time_or_null(d, o, "next_retry_at",
-                         st == MQVPN_STATE_RECONNECTING ? wall_of_mono(&sn, retry_mono)
-                                                        : 0));
+                         st == MQVPN_STATE_RECONNECTING ? sn.next_retry_at_ms : 0));
     if (sn.last_error_code == 0) {
         OK_OR_OOM(yyjson_mut_obj_add_null(d, o, "last_error"));
     } else {

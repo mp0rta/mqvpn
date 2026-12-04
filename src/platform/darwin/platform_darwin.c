@@ -259,7 +259,8 @@ cb_state_changed(mqvpn_client_state_t old_state, mqvpn_client_state_t new_state,
                  void *user_ctx)
 {
     platform_ctx_t *p = (platform_ctx_t *)user_ctx;
-    mgmt_obs_on_state(&p->obs, old_state, new_state, mgmt_obs_mono_ms());
+    mgmt_obs_on_state(&p->obs, old_state, new_state, mgmt_obs_mono_ms(),
+                      mgmt_obs_now_ms());
     LOG_INF("state: %s → %s", mqvpn_client_state_string(old_state),
             mqvpn_client_state_string(new_state));
 
@@ -337,7 +338,8 @@ static void
 cb_reconnect_scheduled(int delay_sec, void *user_ctx)
 {
     platform_ctx_t *p = (platform_ctx_t *)user_ctx;
-    mgmt_obs_on_reconnect_scheduled(&p->obs, delay_sec, mgmt_obs_mono_ms());
+    mgmt_obs_on_reconnect_scheduled(&p->obs, delay_sec, mgmt_obs_mono_ms(),
+                                    mgmt_obs_now_ms());
     LOG_INF("reconnect scheduled in %d seconds", delay_sec);
 }
 

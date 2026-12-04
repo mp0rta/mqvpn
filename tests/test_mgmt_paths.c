@@ -67,8 +67,7 @@ fake_init(mgmt_fake_t *f)
     memset(f, 0, sizeof(*f));
     f->state = MQVPN_STATE_ESTABLISHED;
     f->snap.now_ms = 1761219245000ULL;
-    f->snap.mono_now_ms = 500000000;
-    f->snap.started_mono_ms = f->snap.mono_now_ms - 1000;
+    f->snap.process_uptime_ms = 1000;
     strcpy(f->snap.server_resolved, "203.0.113.10");
     f->snap.server_port = 443;
 }

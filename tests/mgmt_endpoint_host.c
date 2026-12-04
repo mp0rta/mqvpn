@@ -81,12 +81,11 @@ fake_fill(mgmt_fake_t *f, int noclient)
 {
     memset(f, 0, sizeof(*f));
     f->snap.now_ms = 1761219245000ULL;
-    f->snap.mono_now_ms = 500000000;
-    f->snap.started_mono_ms = f->snap.mono_now_ms - 60000;
+    f->snap.process_uptime_ms = 60000;
     f->snap.reconnect_count = 2;
     f->snap.last_error_code = MQVPN_ERR_AUTH;
     snprintf(f->snap.last_error, sizeof(f->snap.last_error), "authentication failed");
-    f->snap.next_retry_mono_ms = f->snap.mono_now_ms + 4000;
+    f->snap.next_retry_at_ms = f->snap.now_ms + 4000;
     snprintf(f->snap.scheduler_requested, sizeof(f->snap.scheduler_requested), "wlb");
     snprintf(f->snap.scheduler_applied, sizeof(f->snap.scheduler_applied), "minrtt");
     snprintf(f->snap.server_host, sizeof(f->snap.server_host), "vpn.example.net");

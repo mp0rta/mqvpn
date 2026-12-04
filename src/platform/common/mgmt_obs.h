@@ -18,6 +18,8 @@
 
 typedef struct {
     uint64_t started_mono_ms, connected_mono_ms, next_retry_mono_ms;
+    /* wall clock at the same events, kept so repeated reads report one value */
+    uint64_t connected_wall_ms, next_retry_wall_ms;
     uint32_t reconnect_count;
     int established_once;
     int32_t last_error_code; /* mqvpn_error_t, 0 = none */
@@ -25,10 +27,26 @@ typedef struct {
 } mgmt_obs_t;
 
 void mgmt_obs_on_state(mgmt_obs_t *o, mqvpn_client_state_t old_s,
-                       mqvpn_client_state_t new_s, uint64_t mono_ms);
+                       mqvpn_client_state_t new_s, uint64_t mono_ms, uint64_t wall_ms);
 void mgmt_obs_on_closed(mgmt_obs_t *o, mqvpn_error_t reason);
-void mgmt_obs_on_reconnect_scheduled(mgmt_obs_t *o, int delay_sec, uint64_t mono_ms);
+void mgmt_obs_on_reconnect_scheduled(mgmt_obs_t *o, int delay_sec, uint64_t mono_ms,
+                                     uint64_t wall_ms);
 void mgmt_obs_on_tunnel_info(mgmt_obs_t *o, const mqvpn_tunnel_info_t *info);
+
+/* What a snapshot reports, from one monotonic and one wall reading taken
+ * together. The uptimes are monotonic differences and never see a wall-clock
+ * change. The two instants (UTC epoch ms, 0 = unset) are the wall time
+ * recorded at the event, returned unchanged while it agrees with the
+ * monotonic clock to within 2 s (the two samples are taken apart and
+ * truncated to ms); when the wall clock was stepped they are replaced once by
+ * the value the monotonic clock implies, so they move with the clock and
+ * stay stable afterwards. */
+typedef struct {
+    uint64_t process_uptime_ms, session_uptime_ms;
+    uint64_t connected_at_ms, next_retry_at_ms;
+} mgmt_obs_times_t;
+void mgmt_obs_times(mgmt_obs_t *o, uint64_t mono_now_ms, uint64_t wall_now_ms,
+                    mgmt_obs_times_t *out);
 
 /* Milliseconds on a clock that never steps and keeps counting through suspend
  * (CLOCK_BOOTTIME; QueryInterruptTime or GetTickCount64 on Windows). Origin

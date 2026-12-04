@@ -39,19 +39,17 @@ typedef struct {
 
 typedef struct {
     int64_t pid;
-    /* Two clocks. now_ms is the wall clock (UTC epoch ms) and only labels the
-     * snapshot and the two instants derived from it. The *_mono_ms fields are
-     * readings of one monotonic clock that counts through suspend, taken
-     * together with now_ms: every duration is a difference of them, so a step
-     * of the wall clock never changes an uptime. */
+    /* now_ms is the wall clock (UTC epoch ms) and labels the snapshot. The
+     * uptimes are durations on a monotonic clock, so a wall-clock change never
+     * moves them. The two instants are on the wall clock, stable between
+     * reads (see mgmt_obs_times()); 0 = unset / not connected. */
     uint64_t now_ms;
-    uint64_t mono_now_ms;
-    uint64_t started_mono_ms;
-    uint64_t connected_mono_ms; /* 0 = not connected */
+    uint64_t process_uptime_ms, session_uptime_ms;
+    uint64_t connected_at_ms;
     uint32_t reconnect_count;
-    int32_t last_error_code;     /* mqvpn_error_t, 0 = none */
-    char last_error[128];        /* display message, "" = none */
-    uint64_t next_retry_mono_ms; /* 0 = none scheduled */
+    int32_t last_error_code;   /* mqvpn_error_t, 0 = none */
+    char last_error[128];      /* display message, "" = none */
+    uint64_t next_retry_at_ms; /* 0 = none scheduled */
     char scheduler_requested[24];
     char scheduler_applied[24]; /* "" = server did not say */
     char congestion_control[16];
