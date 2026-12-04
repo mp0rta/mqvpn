@@ -12,6 +12,7 @@ Requirements
 Files in this archive (keep them together in one directory)
 -----------------------------------------------------------
   mqvpn                           client binary (Apache 2.0)
+  mqvpnctl                        command-line tool for the client's management socket
   client.conf.example             sample configuration file (INI format)
   README.txt                      this file
   LICENSE                         mqvpn license (Apache 2.0)
