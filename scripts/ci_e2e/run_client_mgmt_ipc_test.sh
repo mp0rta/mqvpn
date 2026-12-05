@@ -942,6 +942,18 @@ if start_host h34 "$EV" --fake-provider --events 250; then
         fail "T36b events --type nope.*" "exit=$rc" "stdout: $out" "stderr: $(cat "$TMPD/err")"
     fi
 
+    # --type takes 1..47 bytes; the CLI rejects the rest itself (exit 2)
+    p47=$(printf 'a%.0s' $(seq 1 47))
+    p48=${p47}a
+    for pat in "" "$p48"; do
+        "$CTL" --endpoint "$EV" events --type "$pat" >"$TMPD/out" 2>"$TMPD/err"
+        rc=$?
+        if [ "$rc" -eq 2 ]; then pass "T37b events --type (${#pat} bytes) -> exit 2"; else fail "T37b events --type (${#pat} bytes)" "exit=$rc (want 2)" "stderr: $(cat "$TMPD/err")"; fi
+    done
+    "$CTL" --endpoint "$EV" events --type "$p47" >"$TMPD/out" 2>"$TMPD/err"
+    rc=$?
+    if [ "$rc" -eq 0 ]; then pass "T37c events --type (47 bytes) -> exit 0"; else fail "T37c events --type (47 bytes)" "exit=$rc (want 0)" "stderr: $(cat "$TMPD/err")"; fi
+
     for args in "status --follow" "events --since x" "--follow events" "events --since -1" "events --bogus"; do
         # shellcheck disable=SC2086
         "$CTL" --endpoint "$EV" $args >"$TMPD/out" 2>"$TMPD/err"
@@ -980,12 +992,12 @@ else
 fi
 
 # --follow: the endpoint going away is exit 1
-if start_host h39 "$EV" --fake-provider --events 1 --event-interval-ms 300; then
+if start_host h39 "$EV" --fake-provider --events 1 --event-interval-ms 1000; then
     H39=$HPID
     "$CTL" --endpoint "$EV" events --follow >"$TMPD/fol.out" 2>"$TMPD/fol.err" &
     CPID=$!
     PIDS+=("$CPID")
-    # the 2nd line can only be a live notification, so the CLI is subscribed by then
+    # the 2nd line is a live notification (unless the CLI starts over a second late), so the CLI is subscribed by then
     for i in $(seq 1 100); do
         if [ "$(wc -l <"$TMPD/fol.out")" -ge 2 ]; then break; fi
         sleep 0.1
@@ -1063,8 +1075,9 @@ for l in lines:
     done
     kill -KILL "$CPID" 2>/dev/null
     wait "$CPID" 2>/dev/null
-    first=$(grep '^Rate:' "$TMPD/w.out" | sed -n 1p)
-    second=$(grep '^Rate:' "$TMPD/w.out" | sed -n 2p)
+    # mqvpnctl.exe ends text lines with CRLF
+    first=$(grep '^Rate:' "$TMPD/w.out" | tr -d '\r' | sed -n 1p)
+    second=$(grep '^Rate:' "$TMPD/w.out" | tr -d '\r' | sed -n 2p)
     if [ "$first" = "Rate: -" ] && grep -Eq '^Rate: rx [0-9]+\.[0-9] Mbit/s, tx [0-9]+\.[0-9] Mbit/s$' <<<"$second"; then
         pass "T44 status --watch text: first Rate '-', then a value"
     else

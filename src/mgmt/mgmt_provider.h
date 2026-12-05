@@ -69,7 +69,7 @@ typedef struct {
     int n_paths;
 } mgmt_snapshot_t; /* in-tree only: no struct_size */
 
-typedef struct { /* counters only */
+typedef struct { /* integers, then two percentiles */
     uint64_t delivered, too_late_drop, duplicate_drop, per_flow_limit_drop, pool_drop,
         reset_discard, gap, gap_filled, gap_timeout, gap_overflow, gap_demote, gap_reset,
         ack_demote, window_slide, residence_max_us;

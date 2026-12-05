@@ -23,6 +23,9 @@ typedef struct {
     int follow;
 } events_args_t;
 
+/* events.list accepts type patterns of 1..47 bytes */
+#define TYPE_PATTERN_MAX 47
+
 static int
 parse_args(int argc, char **argv, events_args_t *a)
 {
@@ -40,6 +43,8 @@ parse_args(int argc, char **argv, events_args_t *a)
             if (*end || errno) return -1;
         } else if (strcmp(argv[i], "--type") == 0 && i + 1 < argc) {
             if (a->ntypes >= MAX_TYPES) return -1;
+            size_t len = strlen(argv[i + 1]);
+            if (len < 1 || len > TYPE_PATTERN_MAX) return -1;
             a->types[a->ntypes++] = argv[++i];
         } else {
             return -1;
