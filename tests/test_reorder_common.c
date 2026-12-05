@@ -567,6 +567,19 @@ test_header_match_ok(void)
 }
 
 static void
+test_header_name_match(void)
+{
+    ASSERT_EQ_INT(mqvpn_reorder_header_name_match("mqvpn-reorder", 13), 1, "hdr_name_ok");
+    ASSERT_EQ_INT(mqvpn_reorder_header_name_match("mqvpn-reordr", 12), 0,
+                  "hdr_name_short");
+    ASSERT_EQ_INT(mqvpn_reorder_header_name_match("mqvpn-reorderx", 14), 0,
+                  "hdr_name_long");
+    ASSERT_EQ_INT(mqvpn_reorder_header_name_match("MQVPN-REORDER", 13), 0,
+                  "hdr_name_case");
+    ASSERT_EQ_INT(mqvpn_reorder_header_name_match("", 0), 0, "hdr_name_empty");
+}
+
+static void
 test_header_match_rejects(void)
 {
     /* The retired v1 value. */
@@ -645,6 +658,7 @@ main(void)
     test_parse_5tuple_wrapper_regression();
 
     test_header_match_ok();
+    test_header_name_match();
     test_header_match_rejects();
     test_should_advertise();
     test_ext_overhead_values();

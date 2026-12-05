@@ -1413,6 +1413,8 @@ svr_parse_request_headers(mqvpn_server_t *s, xqc_http_headers_t *headers,
                                        h->value.iov_base, h->value.iov_len)) {
             out->has_reorder_hdr = 1;
             LOG_I(s, "client advertised mqvpn-reorder");
+        } else if (mqvpn_reorder_header_name_match(h->name.iov_base, h->name.iov_len)) {
+            out->has_other_reorder_value = 1;
         }
     }
 }
@@ -1640,6 +1642,12 @@ svr_connect_ip_on_request(mqvpn_server_t *s, svr_stream_t *stream,
 
     LOG_I(s, "Extended CONNECT for connect-ip received");
     if (svr_masque_send_response(h3_request, stream, hdrs) < 0) return -1;
+    /* After the response: a request turned away (403, no address) sets up no
+     * tunnel and logs nothing about reorder. */
+    if (!hdrs->has_reorder_hdr && hdrs->has_other_reorder_value) {
+        LOG_I(s, "client sent an unsupported mqvpn-reorder value; reorder is off "
+                 "for this connection");
+    }
     return 0;
 }
 

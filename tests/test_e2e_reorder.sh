@@ -228,6 +228,13 @@ else
     fail=1
 fi
 
+if grep -q "server did not accept mqvpn-reorder" "$CLIENT_LOG"; then
+    echo "FAIL: client logged 'server did not accept mqvpn-reorder' although it was negotiated"
+    fail=1
+else
+    echo "PASS: no 'not accepted' line when reorder is negotiated"
+fi
+
 mtu_on="$(extract_client_mtu "$CLIENT_LOG")"
 if [ -n "$mtu_on" ]; then
     echo "INFO: client TUN MTU with reorder ON = $mtu_on"
@@ -513,6 +520,13 @@ if grep -q "peer advertised mqvpn-reorder" "$CLIENT_LOG_MIX"; then
     fail=1
 else
     echo "PASS: not negotiated (server has reorder OFF)"
+fi
+
+if grep -q "server did not accept mqvpn-reorder" "$CLIENT_LOG_MIX"; then
+    echo "PASS: client logged that reorder is off for this connection"
+else
+    echo "FAIL: client did NOT log 'server did not accept mqvpn-reorder'"
+    fail=1
 fi
 
 # Nothing is stamped without the server's echo, so no header to make room for.
