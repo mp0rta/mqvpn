@@ -253,8 +253,8 @@ test_bad_params(void)
         "{\"types\":\"a\"}",
         "{\"types\":[1]}",
         "{\"types\":[\"\"]}",
-        "{\"types\":[\"a\",\"b\",\"c\",\"d\",\"e\",\"f\",\"g\",\"h\",\"i\",\"j\",\"k\","
-        "\"l\",\"m\",\"n\",\"o\",\"p\",\"q\"]}",
+        ("{\"types\":[\"a\",\"b\",\"c\",\"d\",\"e\",\"f\",\"g\",\"h\",\"i\",\"j\",\"k\","
+         "\"l\",\"m\",\"n\",\"o\",\"p\",\"q\"]}"),
     };
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
         yyjson_doc *d = list(&core, bad[i]);
