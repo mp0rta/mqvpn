@@ -186,6 +186,11 @@ stream_matches(const mgmt_stream_t *st, const char *type)
 static int
 stream_enqueue(mgmt_stream_t *st, const ev_entry_t *e)
 {
+    /* the count cap needs no line, so a full queue drops before building one */
+    if (st->count >= MGMT_STREAM_MAX_EVENTS) {
+        st->dropped++;
+        return 0;
+    }
     qline_t *q = NULL;
     yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
     yyjson_mut_val *p = d ? yyjson_mut_obj(d) : NULL;
@@ -203,8 +208,7 @@ stream_enqueue(mgmt_stream_t *st, const ev_entry_t *e)
         st->dropped++;
         return 0;
     }
-    if (st->count >= MGMT_STREAM_MAX_EVENTS ||
-        st->bytes + q->line.len > MGMT_STREAM_MAX_BYTES) {
+    if (st->bytes + q->line.len > MGMT_STREAM_MAX_BYTES) {
         free(q->line.buf);
         free(q);
         st->dropped++;

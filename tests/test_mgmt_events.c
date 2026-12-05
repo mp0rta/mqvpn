@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 static int g_failed = 0;
 
@@ -511,6 +512,39 @@ test_overflow_counts(void)
 }
 
 static void
+test_replay_overflow_full_ring(void)
+{
+    puts("test_replay_overflow_full_ring");
+    mgmt_events_t *ev = mgmt_events_new();
+    mgmt_core_t core = {.endpoint_version = "t", .events = ev};
+    emit_n(ev, 1024);
+    int wakes = 0;
+    mgmt_conn_state_t conn = new_conn(&wakes);
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    CHECK(subscribe(&core, &conn, "{\"since\":0}") != 0);
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    /* informational only: lines past the queue limit must not be built */
+    printf("  subscribe(since=0) on a full ring: %ld us\n",
+           (long)((t1.tv_sec - t0.tv_sec) * 1000000 + (t1.tv_nsec - t0.tv_nsec) / 1000));
+    yyjson_doc *o = pop(&conn, NULL);
+    CHECK(o != NULL);
+    if (o) {
+        yyjson_val *r = yyjson_doc_get_root(o);
+        CHECK(strcmp(yyjson_get_str(yyjson_obj_get(r, "method")), "stream.overflow") ==
+              0);
+        CHECK(yyjson_get_uint(
+                  yyjson_obj_get(yyjson_obj_get(r, "params"), "dropped_events")) == 768);
+        yyjson_doc_free(o);
+    }
+    for (uint64_t s = 1; s <= 256; s++)
+        CHECK(pop_seq(&conn) == s);
+    CHECK(pop_seq(&conn) == 0);
+    mgmt_conn_closed(&core, &conn);
+    mgmt_events_free(ev);
+}
+
+static void
 test_overflow_bytes(void)
 {
     puts("test_overflow_bytes");
@@ -681,6 +715,7 @@ main(void)
     test_filter();
     test_since_replays();
     test_overflow_counts();
+    test_replay_overflow_full_ring();
     test_overflow_bytes();
     test_second_subscribe_is_busy();
     test_cancel();
