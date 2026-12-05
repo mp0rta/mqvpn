@@ -2,17 +2,28 @@
 // Copyright (c) 2026 mp0rta and mqvpn contributors
 
 #include "mgmt_runtime.h"
+#include "mgmt_events.h"
 #include "log.h"
 #include "vpn_client.h"
 
 #include <stdio.h>
 #include <string.h>
 
+struct mgmt_events *
+mgmt_runtime_init(mgmt_runtime_t *rt, const mqvpn_client_cfg_t *cfg, uint64_t wall_ms)
+{
+    if (!cfg->client_mgmt_enabled) return NULL;
+    rt->events = mgmt_events_new(); /* NULL: events.* answer UNAVAILABLE */
+    mgmt_events_emit(rt->events, wall_ms, MGMT_SEV_INFO, "client.started",
+                     "Client started", NULL, NULL);
+    return rt->events;
+}
+
 int
 mgmt_runtime_start(mgmt_runtime_t *rt, struct event_base *eb,
-                   const mqvpn_client_cfg_t *cfg, const mgmt_provider_t *provider,
-                   struct mgmt_events *events)
+                   const mgmt_runtime_opts_t *opts)
 {
+    const mqvpn_client_cfg_t *cfg = opts->cfg;
     char err[256] = {0};
     mgmt_conn_limits_t limits;
     mgmt_listen_opts_t lo;
@@ -35,8 +46,8 @@ mgmt_runtime_start(mgmt_runtime_t *rt, struct event_base *eb,
     }
 
     rt->core.endpoint_version = mqvpn_version_string();
-    rt->core.provider = provider;
-    rt->core.events = events;
+    rt->core.provider = opts->provider;
+    rt->core.events = rt->events;
     mgmt_conn_limits_default(&limits);
     rt->endpoint = mgmt_endpoint_new(eb, &rt->core, &limits);
     if (!rt->endpoint ||
@@ -58,10 +69,13 @@ mgmt_runtime_start(mgmt_runtime_t *rt, struct event_base *eb,
 void
 mgmt_runtime_stop(mgmt_runtime_t *rt)
 {
-    if (!rt->listener) return;
-    mgmt_endpoint_free(rt->endpoint);
-    rt->endpoint = NULL;
-    mgmt_listen_close(rt->listener);
-    rt->listener = NULL;
-    LOG_INF("mgmt ipc stopped");
+    if (rt->listener) {
+        mgmt_endpoint_free(rt->endpoint);
+        rt->endpoint = NULL;
+        mgmt_listen_close(rt->listener);
+        rt->listener = NULL;
+        LOG_INF("mgmt ipc stopped");
+    }
+    mgmt_events_free(rt->events); /* after the endpoint: its connections hold streams */
+    rt->events = NULL;
 }

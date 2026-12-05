@@ -13,32 +13,46 @@
 #include "mgmt_dispatch.h"
 #include "mgmt_listen.h"
 
+#include <stdint.h>
+
 struct event_base;
+struct mgmt_events;
 struct mqvpn_client_cfg_s;
 
 typedef struct {
     mgmt_listen_t *listener;
     mgmt_endpoint_t *endpoint;
-    mgmt_core_t core; /* the endpoint keeps a pointer to it */
+    mgmt_core_t core;           /* the endpoint keeps a pointer to it */
+    struct mgmt_events *events; /* owned; NULL = events are not recorded */
     char path[CMP_ENDPOINT_MAX];
 } mgmt_runtime_t;
 
+typedef struct {
+    const struct mqvpn_client_cfg_s *cfg; /* client_mgmt_* are read during start */
+    const mgmt_provider_t *provider;
+} mgmt_runtime_opts_t; /* later tasks and stages add fields here, not parameters */
+
+/* Process start: creates the event log when the endpoint is enabled and
+ * records client.started. Returns the log (NULL = events are not recorded).
+ * Zero-initialise rt first. */
+struct mgmt_events *mgmt_runtime_init(mgmt_runtime_t *rt,
+                                      const struct mqvpn_client_cfg_s *cfg,
+                                      uint64_t wall_ms);
+
 /*
- * cfg->client_mgmt_enabled == 0: does nothing and returns 1. Otherwise
+ * opts->cfg->client_mgmt_enabled == 0: does nothing and returns 1. Otherwise
  * resolves the path, parses the mode, opens the listener and the endpoint.
  * A failure logs "mgmt ipc disabled: <reason>" once, undoes what was created
  * and returns -1; the caller carries on without the endpoint. 0 = listening.
- * Only the client_mgmt_* fields of cfg are read, during the call. provider
- * and events may be NULL; both are kept by pointer and must outlive
- * mgmt_runtime_stop() (free the event log after it).
- * Zero-initialise rt first.
+ * Only the client_mgmt_* fields of cfg are read, during the call. The
+ * provider may be NULL; it is kept by pointer and must outlive
+ * mgmt_runtime_stop(). Call mgmt_runtime_init() first.
  */
 int mgmt_runtime_start(mgmt_runtime_t *rt, struct event_base *eb,
-                       const struct mqvpn_client_cfg_s *cfg,
-                       const mgmt_provider_t *provider, struct mgmt_events *events);
+                       const mgmt_runtime_opts_t *opts);
 
-/* Endpoint first (connections), then the listener (fd, unlink, lock). No-op
- * when not started. */
+/* Endpoint, then listener, then the event log: the order the connections need.
+ * Safe when not started. */
 void mgmt_runtime_stop(mgmt_runtime_t *rt);
 
 #endif /* MQVPN_MGMT_RUNTIME_H */
