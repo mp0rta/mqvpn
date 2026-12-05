@@ -33,7 +33,9 @@
 #include "log.h"
 #include "helper_proc.h"
 
+#include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -54,15 +56,14 @@ run_iptables_cmd(const char *const argv[])
 }
 
 /* Remove one family's rule and chain. Every step is tried: this also undoes
- * a setup that stopped half way, and what a killed client with our pid left
- * behind. */
+ * a setup that stopped half way. */
 static void
-ks_family_remove(const platform_ctx_t *p, const char *ipt)
+ks_family_remove(const char *ipt, const char *ks_chain, const char *ks_comment)
 {
-    const char *jump[] = {ipt,  "-D",      "OUTPUT",    "-j",          p->ks_chain,
-                          "-m", "comment", "--comment", p->ks_comment, NULL};
-    const char *flush[] = {ipt, "-F", p->ks_chain, NULL};
-    const char *del[] = {ipt, "-X", p->ks_chain, NULL};
+    const char *jump[] = {ipt,  "-D",      "OUTPUT",    "-j",       ks_chain,
+                          "-m", "comment", "--comment", ks_comment, NULL};
+    const char *flush[] = {ipt, "-F", ks_chain, NULL};
+    const char *del[] = {ipt, "-X", ks_chain, NULL};
     (void)run_iptables_cmd(jump);
     (void)run_iptables_cmd(flush);
     (void)run_iptables_cmd(del);
@@ -90,7 +91,8 @@ ks_family_install(const platform_ctx_t *p, const char *ipt)
     const char *jump[] = {ipt,  "-I",      "OUTPUT",    "-j",          p->ks_chain,
                           "-m", "comment", "--comment", p->ks_comment, NULL};
 
-    ks_family_remove(p, ipt); /* -N fails on a chain left by an earlier run */
+    /* -N fails on a chain that a firewall reload left without its jump */
+    ks_family_remove(ipt, p->ks_chain, p->ks_comment);
     int ok = run_iptables_cmd(chain) == 0 && run_iptables_cmd(lo) == 0 &&
              (!with_server || run_iptables_cmd(srv) == 0);
     for (size_t i = 0; ok && v6 && i < sizeof(KS_ICMP6_LINK) / sizeof(*KS_ICMP6_LINK);
@@ -108,7 +110,7 @@ ks_family_install(const platform_ctx_t *p, const char *ipt)
         ok = run_iptables_cmd(icmp) == 0;
     }
     if (ok && run_iptables_cmd(drop) == 0 && run_iptables_cmd(jump) == 0) return 0;
-    ks_family_remove(p, ipt);
+    ks_family_remove(ipt, p->ks_chain, p->ks_comment);
     return -1;
 }
 
@@ -136,7 +138,7 @@ setup_killswitch(platform_ctx_t *p)
         p->ks_v6_active = 1;
     } else if (server_v6 || host_has_ipv6()) {
         LOG_WRN("failed to set up ip6tables kill switch rules");
-        ks_family_remove(p, KS_IPV4);
+        ks_family_remove(KS_IPV4, p->ks_chain, p->ks_comment);
         return -1;
     }
     p->killswitch_active = 1;
@@ -199,10 +201,88 @@ cleanup_killswitch(platform_ctx_t *p)
 {
     if (!p->killswitch_active) return;
 
-    ks_family_remove(p, KS_IPV4);
-    if (p->ks_v6_active) ks_family_remove(p, KS_IPV6);
+    ks_family_remove(KS_IPV4, p->ks_chain, p->ks_comment);
+    if (p->ks_v6_active) ks_family_remove(KS_IPV6, p->ks_chain, p->ks_comment);
     p->ks_v6_active = 0;
     p->ks_tun[0] = '\0';
     p->killswitch_active = 0;
     LOG_INF("kill switch rules removed");
+}
+
+/* Whether the client that set up MQVPN-KS-<pid> is still running. A pid that
+ * now belongs to another program does not count. When /proc cannot say, the
+ * answer is yes: taking down a live kill switch lets traffic out, leaving a
+ * dead one only keeps the host blocked. */
+static int
+ks_owner_running(long pid)
+{
+    char path[40], theirs[32] = "", ours[32] = "";
+    if (pid == (long)getpid()) return 0; /* we have not set ours up yet */
+    snprintf(path, sizeof(path), "/proc/%ld/comm", pid);
+    FILE *f = fopen(path, "r");
+    if (!f) return errno != ENOENT;
+    if (!fgets(theirs, sizeof(theirs), f)) theirs[0] = '\0';
+    fclose(f);
+    f = fopen("/proc/self/comm", "r");
+    if (!f) return 1;
+    if (!fgets(ours, sizeof(ours), f)) ours[0] = '\0';
+    fclose(f);
+    return ours[0] == '\0' || strcmp(theirs, ours) == 0;
+}
+
+static void
+ks_family_remove_stale(const char *ipt)
+{
+    int fds[2];
+    if (pipe(fds) < 0) return;
+    const char *const argv[] = {ipt, "-S", NULL};
+    pid_t helper = helper_spawn(argv, (helper_opts_t){.stdout_fd = fds[1]});
+    close(fds[1]);
+    FILE *out = helper < 0 ? NULL : fdopen(fds[0], "r");
+    if (!out) {
+        close(fds[0]);
+        if (helper >= 0) (void)helper_wait(helper);
+        return;
+    }
+
+    /* Collected first and removed after the listing ends: iptables-legacy
+     * holds the xtables lock while it lists.
+     * shortcut: 16 leftover chains per start, the rest go at the next one. */
+    long stale[16];
+    size_t n_stale = 0, cap = 0;
+    char *line = NULL;
+    while (getline(&line, &cap, out) >= 0) {
+        long pid;
+        if (sscanf(line, "-N MQVPN-KS-%ld", &pid) != 1) continue;
+        if (ks_owner_running(pid))
+            LOG_WRN("%s: the kill switch of another running client (pid %ld) is in "
+                    "place and blocks what leaves outside its tunnel",
+                    ipt, pid);
+        else if (n_stale < sizeof(stale) / sizeof(*stale))
+            stale[n_stale++] = pid;
+    }
+    free(line);
+    fclose(out);
+    (void)helper_wait(helper);
+
+    for (size_t i = 0; i < n_stale; i++) {
+        char chain[32], comment[64];
+        snprintf(chain, sizeof(chain), "MQVPN-KS-%ld", stale[i]);
+        snprintf(comment, sizeof(comment), "mqvpn-ks:%ld", stale[i]);
+        LOG_WRN("%s: kill switch %s was left by a client that is gone, removing it", ipt,
+                chain);
+        ks_family_remove(ipt, chain, comment);
+    }
+}
+
+/* Startup recovery, before this run sends anything. A client that was killed
+ * leaves its kill switch in place, and with it the block: the next client
+ * could reach the same server through it, but not resolve a name or reach
+ * another server, and the leftover would outlive that client too. Runs
+ * whether or not this run has a kill switch of its own. */
+void
+killswitch_remove_stale(void)
+{
+    ks_family_remove_stale(KS_IPV4);
+    if (host_has_ipv6()) ks_family_remove_stale(KS_IPV6);
 }
