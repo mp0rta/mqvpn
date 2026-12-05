@@ -495,3 +495,35 @@ for ipt in iptables ip6tables; do
 done
 echo ""
 echo "=== Test 6 (IPv6 server): PASS ==="
+
+echo ""
+echo "=== Test 7: Kill switch rules that cannot be removed are reported ==="
+# An iptables that refuses to remove anything while the flag file exists.
+mkdir "${WORK_DIR}/shim"
+cat > "${WORK_DIR}/shim/iptables" <<SHIM
+#!/bin/sh
+if [ -e "${WORK_DIR}/ks-fail" ]; then
+    case " \$* " in *" -D "*|*" -F "*|*" -X "*) exit 4 ;; esac
+fi
+exec "$(command -v iptables)" "\$@"
+SHIM
+chmod +x "${WORK_DIR}/shim/iptables"
+start_ks_client "${WORK_DIR}/client_stuck.log" "env PATH=${WORK_DIR}/shim:${PATH}"
+wait_tunnel "rules that cannot be removed"
+touch "${WORK_DIR}/ks-fail"
+rc=0
+kill "$CLIENT_PID"
+wait "$CLIENT_PID" 2>/dev/null || rc=$?
+CLIENT_PID=""
+rm "${WORK_DIR}/ks-fail"
+if [ "$rc" -ne 1 ] || [ -z "$(ks_rules)" ] ||
+        ! grep -q "kill switch rules could not be removed" "${WORK_DIR}/client_stuck.log" ||
+        ! grep -q "exiting: cleanup failed" "${WORK_DIR}/client_stuck.log" ||
+        grep -q "kill switch rules removed" "${WORK_DIR}/client_stuck.log"; then
+    echo "=== Test 7: FAIL — exit code ${rc}, rules left: ==="
+    ks_rules
+    cat "${WORK_DIR}/client_stuck.log"
+    exit 1
+fi
+echo ""
+echo "=== Test 7 (Rules that cannot be removed are reported): PASS ==="

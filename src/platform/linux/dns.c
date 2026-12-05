@@ -274,7 +274,9 @@ mqvpn_dns_restore(mqvpn_dns_t *dns)
         return;
     }
 
-    if (copy_file(dns->backup_path, dns->resolv_path) < 0) {
+    /* A failure leaves the backup for the next start to restore from. */
+    dns->restore_failed = copy_file(dns->backup_path, dns->resolv_path) < 0;
+    if (dns->restore_failed) {
         LOG_ERR("dns: failed to restore %s from %s", dns->resolv_path, dns->backup_path);
     } else {
         unlink(dns->backup_path);

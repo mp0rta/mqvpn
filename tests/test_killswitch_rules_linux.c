@@ -72,8 +72,12 @@ tagged(char *buf, const char *prefix)
 static void
 setup_fixture(fake_cmd_env_t *e)
 {
-    fake_cmd_install(e, "iptables", ":");
-    fake_cmd_install(e, "ip6tables", ":");
+    /* "-S <chain>" asks whether the chain is still there: it is not, unless
+     * a test sets KS_FAKE_LEFT. */
+    fake_cmd_install(e, "iptables",
+                     "if [ \"$1\" = -S ] && [ -z \"$KS_FAKE_LEFT\" ]; then exit 1; fi");
+    fake_cmd_install(e, "ip6tables",
+                     "if [ \"$1\" = -S ] && [ -z \"$KS_FAKE_LEFT\" ]; then exit 1; fi");
 }
 
 static void
@@ -379,6 +383,26 @@ test_gating_noops(fake_cmd_env_t *e)
     ASSERT_TRUE(log[0] == '\0', "already-active setup runs no commands");
 }
 
+/* ================================================================
+ * 6. rules that survive their removal are reported, not called removed
+ * ================================================================ */
+static void
+test_cleanup_reports_leftover(fake_cmd_env_t *e)
+{
+    fake_cmd_reset(e);
+    platform_ctx_t p;
+    init_ctx_v4(&p);
+    ASSERT_EQ_INT(setup_killswitch(&p), 0, "leftover: setup rc");
+
+    setenv("KS_FAKE_LEFT", "1", 1);
+    cleanup_killswitch(&p);
+    ASSERT_EQ_INT(p.killswitch_active, 1, "rules still in place keep killswitch_active");
+
+    unsetenv("KS_FAKE_LEFT");
+    cleanup_killswitch(&p);
+    ASSERT_EQ_INT(p.killswitch_active, 0, "a removal that worked clears it");
+}
+
 int
 main(void)
 {
@@ -397,6 +421,7 @@ main(void)
     test_tun_rule_follows_tun(&e);
     test_setup_failure_undoes(&e);
     test_gating_noops(&e);
+    test_cleanup_reports_leftover(&e);
 
     fake_cmd_env_cleanup(&e);
 
