@@ -285,7 +285,8 @@ cb_path_event(mqvpn_path_handle_t path, mqvpn_path_status_t status, void *user_c
     char line[PLATFORM_PATH_LINE_MAX];
     platform_fmt_path_line(line, sizeof(line), path, iface, status);
     LOG_INF("%s", line);
-    mgmt_obs_on_path_event(&p->obs, path, status, iface, mgmt_obs_now_ms());
+    if (p->obs.events)
+        mgmt_obs_on_path_event(&p->obs, path, status, iface, mgmt_obs_now_ms());
 }
 
 static void
