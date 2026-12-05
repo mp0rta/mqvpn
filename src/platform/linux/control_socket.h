@@ -27,7 +27,7 @@
 struct event_base;
 
 /* Maximum response size. Worst-case get_status with MQVPN_ADDR_POOL_MAX=254
- * clients and MQVPN_MAX_PATHS=8 produces ~835 KiB; round up to 1 MiB, the
+ * clients and MQVPN_MAX_PATHS=8 produces ~853 KiB; round up to 1 MiB, the
  * most --status reads (STATUS_BUF_MAX in src/platform/posix/status.c). The
  * exact bound is verified by tests/test_control_socket.c — if either limit
  * grows, raise both constants. */

@@ -21,7 +21,7 @@
 
 /* Read buffer for one control-API reply. It starts small and doubles up to
  * STATUS_BUF_MAX: the server caps a reply at CTRL_MAX_RESP_BYTES (1 MiB,
- * src/platform/linux/control_socket.h), and get_status reaches ~835 KiB with
+ * src/platform/linux/control_socket.h), and get_status reaches ~853 KiB with
  * MQVPN_ADDR_POOL_MAX clients on MQVPN_MAX_PATHS paths each. */
 #define STATUS_BUF_INITIAL 32768
 #define STATUS_BUF_MAX     (1024 * 1024)

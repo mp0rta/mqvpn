@@ -86,7 +86,7 @@ connection immediately after writing the response.
 
 **Overflow guard:** if an internal response would exceed 1 MiB
 (`CTRL_MAX_RESP_BYTES`; the worst-case `get_status`, 254 clients on 8 paths
-each, is about 835 KiB), the server instead returns:
+each, is about 853 KiB), the server instead returns:
 
 ```json
 {"ok":false,"error":"response too large"}
@@ -239,7 +239,7 @@ datagram counters and uptime.
 |--------------|---------|----------------------------------------------------------------|
 | `n_clients`  | integer | Number of currently connected clients                          |
 | `bytes_tx`   | uint64  | Total bytes written to the TUN interface (server → clients)    |
-| `bytes_rx`   | uint64  | Total bytes read from the TUN interface (clients → server)     |
+| `bytes_rx`   | uint64  | Total bytes read from the TUN interface (clients → server). Like `dgram_recv`, excludes redundant copies dropped by dedup. |
 | `dgram_sent` | uint64  | QUIC datagrams the server successfully sent (xret == XQC_OK), all sessions |
 | `dgram_recv` | uint64  | QUIC datagrams the server forwarded to the TUN interface, all sessions. Excludes datagrams dropped before forwarding (TTL ≤ 1, source-IP mismatch, malformed frame, a redundant copy dropped by dedup). |
 | `dgram_lost` | uint64  | Total QUIC datagrams declared lost, all sessions               |
@@ -309,6 +309,7 @@ Return per-client and per-path detail for all currently connected clients.
       "vpn_ip":"10.0.0.2","vpn_ip6":"fd00::2","scheduler":"wlb",
       "connected_sec":42,
       "bytes_tx":1000,"bytes_rx":2000,
+      "dedup_dropped":0,"dedup_too_old":0,
       "n_paths":1,"paths":[
         {
           "path_id":0,"srtt_ms":31,"min_rtt_ms":18,
@@ -343,7 +344,7 @@ Return per-client and per-path detail for all currently connected clients.
 | `connected_sec` | uint64 | Seconds since the session was established          |
 | `bytes_tx`      | uint64 | TUN bytes sent to this client                      |
 | `bytes_rx`      | uint64 | TUN bytes received from this client                |
-| `dedup_dropped` | uint64 | Redundant copies of a packet the server dropped because it had already forwarded the first one (this session). Added in v0.22.0. |
+| `dedup_dropped` | uint64 | Redundant-mode packets the server dropped this session because it had already received a packet with the same sequence number. Added in v0.22.0. |
 | `dedup_too_old` | uint64 | Redundant-mode packets the server dropped this session because they arrived after the dedup window had moved past them. It cannot tell these from copies, so some may have been first copies. Added in v0.22.0. |
 | `n_paths`       | int    | Number of entries in `paths`                       |
 | `paths`         | array  | Per-path objects (see below), at most 8, in xquic's order: the paths that are not closed first, in the order they were created, then the closed ones, in the order they closed. A closed path stays in the connection until it ends, so a client can have more than 8: then every path that is not closed is listed (the first 8 if there are more), and the first closed ones fill the entries left. |
@@ -583,7 +584,10 @@ mqvpn follows semantic versioning for the control API:
   JSON consumers remain unaffected.
 - `get_status` client objects gained `dedup_dropped` and `dedup_too_old` in
   v0.22.0 (JSON only; the C struct `mqvpn_client_info_t` is unchanged).
-  Additive; existing JSON consumers remain unaffected.
+  Additive; existing JSON consumers remain unaffected, except that the
+  worst-case `get_status` reply grows from about 835 KiB to about 853 KiB.
+  With dedup negotiated, `get_stats`' `bytes_rx` and `dgram_recv` no longer
+  count the dropped copies.
 - `get_stats` gained `udp_rx_drops` in v0.19.1. Additive; existing JSON
   consumers remain unaffected. Like the other `udp_rx_*` fields it comes from
   the POSIX bind, not from `mqvpn_stats_t`: `mqvpn_bind_posix_stats_t` gained
