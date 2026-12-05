@@ -148,15 +148,15 @@ mqvpn_build_conn_settings(const mqvpn_conn_settings_input_t *in, xqc_conn_settin
     if (in->path_mtu > 0 && out->max_pkt_out_size < MQVPN_XQC_MAX_PKT_OUT_SIZE)
         out->max_udp_payload_size = out->max_pkt_out_size + MQVPN_PKT_OUT_OVERHEAD;
     /* PMTUD: start at the smallest size that still gives an IPv6 inner MTU
-     * of 1280, with the reorder header when reorder may be negotiated, and
+     * of 1280, with the reorder or dedup header when either may be negotiated, and
      * let xquic grow it while its probes are acknowledged, up to the PathMTU
      * size, or the xquic cap when no PathMTU is set. It is also the size
      * xquic goes back to when a path shrinks. */
     if (in->pmtud) {
         size_t cap =
             in->path_mtu > 0 ? out->max_pkt_out_size : MQVPN_XQC_MAX_PKT_OUT_SIZE;
-        size_t base =
-            MQVPN_PMTUD_BASE_PKT_OUT_SIZE + mqvpn_dgram_ext_overhead(in->reorder);
+        size_t base = MQVPN_PMTUD_BASE_PKT_OUT_SIZE +
+                      mqvpn_dgram_ext_overhead(in->reorder, in->dedup);
 
         out->enable_pmtud = 0x3;
         out->probing_pkt_out_size = cap;

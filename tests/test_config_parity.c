@@ -314,6 +314,7 @@ test_defaults_agree(void)
     SAME(f.request_server_scheduler, l->request_server_scheduler,
          "request_server_scheduler");
     SAME(f.redundant, l->redundant, "redundant");
+    SAME(f.redundant_dedup, l->redundant_dedup, "redundant_dedup");
     SAME(f.init_max_path_id, l->init_max_path_id, "init_max_path_id");
     SAME(f.bbr2_fast_convergence, l->bbr2_fast_convergence, "bbr2_fast_convergence");
     SAME(f.bbr2_rttvar_compensation, l->bbr2_rttvar_compensation,

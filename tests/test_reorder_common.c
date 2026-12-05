@@ -620,9 +620,27 @@ test_should_advertise(void)
 static void
 test_ext_overhead_values(void)
 {
-    ASSERT_EQ_INT(mqvpn_dgram_ext_overhead(0), 0, "no extension, no overhead");
-    ASSERT_EQ_INT(mqvpn_dgram_ext_overhead(1), MQVPN_REORDER_HDR_LEN,
+    ASSERT_EQ_INT(mqvpn_dgram_ext_overhead(0, 0), 0, "no extension, no overhead");
+    ASSERT_EQ_INT(mqvpn_dgram_ext_overhead(1, 0), 7,
                   "reorder on takes the reorder header");
+    ASSERT_EQ_INT(mqvpn_dgram_ext_overhead(0, 1), 4, "dedup on takes the dedup header");
+    ASSERT_EQ_INT(mqvpn_dgram_ext_overhead(1, 1), 7, "both on take the larger header");
+}
+
+static void
+test_dedup_header_match(void)
+{
+    ASSERT_EQ_INT(mqvpn_dedup_header_match("mqvpn-dedup", 11, "v1", 2), 1, "v1 matches");
+    ASSERT_EQ_INT(mqvpn_dedup_header_match(
+                      MQVPN_DEDUP_HDR_NAME, sizeof(MQVPN_DEDUP_HDR_NAME) - 1,
+                      MQVPN_DEDUP_HDR_VALUE, sizeof(MQVPN_DEDUP_HDR_VALUE) - 1),
+                  1, "match via constants");
+    ASSERT_EQ_INT(mqvpn_dedup_header_match("mqvpn-dedup", 11, "v2", 2), 0, "v2 rejected");
+    ASSERT_EQ_INT(mqvpn_dedup_header_match("mqvpn-dedup", 11, "", 0), 0, "empty value");
+    ASSERT_EQ_INT(mqvpn_dedup_header_match("Mqvpn-Dedup", 11, "v1", 2), 0, "name case");
+    ASSERT_EQ_INT(mqvpn_dedup_header_match("mqvpn-dedup", 11, "V1", 2), 0, "value case");
+    ASSERT_EQ_INT(mqvpn_dedup_header_match("mqvpn-dedu", 10, "v1", 2), 0, "short name");
+    ASSERT_EQ_INT(mqvpn_dedup_header_match("mqvpn-dedup", 11, "v1x", 3), 0, "long value");
 }
 
 int
@@ -662,6 +680,7 @@ main(void)
     test_header_match_rejects();
     test_should_advertise();
     test_ext_overhead_values();
+    test_dedup_header_match();
 
     fprintf(stderr, "test_reorder_common: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;

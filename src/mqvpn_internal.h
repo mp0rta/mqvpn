@@ -142,6 +142,7 @@ struct mqvpn_config_s {
 
     /* Redundant mode (client only); empty port list = all UDP. */
     int redundant;
+    int redundant_dedup; /* both roles; default 1 */
     uint16_t redundant_ports[MQVPN_REDUNDANT_MAX_PORTS];
     int n_redundant_ports;
 
@@ -302,6 +303,17 @@ typedef int (*mqvpn_test_send_fn)(void *ud, uint64_t xqc_path_id, const uint8_t 
 MQVPN_INTERNAL int mqvpn_client_test_redundant_fixture(mqvpn_client_t *c, int n_paths,
                                                        size_t dgram_mss,
                                                        int reorder_peer);
+/* Dedup on the test connection: set whether the peer echoed mqvpn-dedup and
+ * decide as the tunnel would at the current datagram MSS (needs the fixture);
+ * an address of that family assigned (4 or 6); the decision (0/1, -1 without a
+ * connection); the next sequence number. */
+MQVPN_INTERNAL int mqvpn_client_test_set_dedup(mqvpn_client_t *c, int peer);
+MQVPN_INTERNAL int mqvpn_client_test_set_addr(mqvpn_client_t *c, int family);
+/* Runs the datagram queue's drain with the send stub (see _redundant_send). */
+MQVPN_INTERNAL int mqvpn_client_test_drain(mqvpn_client_t *c, mqvpn_test_send_fn send,
+                                           void *ud);
+MQVPN_INTERNAL int mqvpn_client_test_dedup_active(const mqvpn_client_t *c);
+MQVPN_INTERNAL uint32_t mqvpn_client_test_dedup_next_seq(const mqvpn_client_t *c);
 /* Drives the datagram MSS update callback on a test connection (masque
  * stream 4, TUN active) and returns the client's TUN MTU after it, or -1. */
 MQVPN_INTERNAL int mqvpn_client_test_mss_updated(mqvpn_client_t *c, size_t dgram_mss,
@@ -378,6 +390,8 @@ MQVPN_INTERNAL int mqvpn_client_test_set_shutting_down(mqvpn_client_t *c, int v)
 MQVPN_INTERNAL int mqvpn_client_test_scan_headers(mqvpn_client_t *c, const char **names,
                                                   const char **values, int n);
 MQVPN_INTERNAL int mqvpn_client_test_conn_peer_reorder(const mqvpn_client_t *c);
+MQVPN_INTERNAL int mqvpn_client_test_conn_peer_dedup(const mqvpn_client_t *c);
+MQVPN_INTERNAL int mqvpn_client_test_set_dedup_advertised(mqvpn_client_t *c, int v);
 MQVPN_INTERNAL int mqvpn_client_test_request_close_connect_ip(mqvpn_client_t *c);
 MQVPN_INTERNAL int mqvpn_client_test_conn_peer_sched(mqvpn_client_t *c, int *out_sched);
 MQVPN_INTERNAL void mqvpn_client_test_set_hold_extra_paths(mqvpn_client_t *c, int v);
@@ -524,5 +538,20 @@ typedef struct {
 MQVPN_INTERNAL int mqvpn_server_get_client_sched(const mqvpn_server_t *s,
                                                  mqvpn_internal_client_sched_t *out,
                                                  int max);
+
+/* Per-client duplicate-copy counters of the receive-side dedup (the server
+ * drops redundant copies on Context ID 4). Side channel: the public
+ * mqvpn_client_info_t cannot grow (fixed array stride). */
+typedef struct {
+    uint64_t dedup_dropped; /* duplicate copies dropped */
+    uint64_t dedup_too_old; /* packets behind the window, dropped unchecked */
+} mqvpn_internal_client_dedup_t;
+
+/* Same session-iteration order and tunnel_established guard as
+ * mqvpn_server_get_client_info() (index-aligned within one control-command
+ * handler). Fills out[0..*n); returns 0, or -1 on bad arguments. */
+MQVPN_INTERNAL int mqvpn_server_get_client_dedup(const mqvpn_server_t *s,
+                                                 mqvpn_internal_client_dedup_t *out,
+                                                 int max, int *n);
 
 #endif /* MQVPN_INTERNAL_H */

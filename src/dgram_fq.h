@@ -41,10 +41,10 @@ uint64_t mqvpn_dgram_fq_dropped(const mqvpn_dgram_fq_t *q);
 
 /* Copy one framed packet into the FIFO of flow_key. flow_hash is kept with
  * the packet and passed back on send (the hint xquic schedules by, which can
- * be the same for many flows), as is stamp_off: where the reorder header sits
- * in the frame, 0 when it has none. Over max_bytes, drop from the head of the flow
- * with the most bytes (possibly this one) until it fits. Returns the number of
- * packets dropped, 0 when none. */
+ * be the same for many flows), as is stamp_off: where the reorder or dedup
+ * header sits in the frame, 0 when it has none. Over max_bytes, drop from the
+ * head of the flow with the most bytes (possibly this one) until it fits.
+ * Returns the number of packets dropped, 0 when none. */
 int mqvpn_dgram_fq_enqueue(mqvpn_dgram_fq_t *q, uint32_t flow_key, uint32_t flow_hash,
                            size_t stamp_off, const uint8_t *frame, size_t len);
 

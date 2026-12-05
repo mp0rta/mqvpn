@@ -131,11 +131,7 @@ mqvpn_rgate_restamp(mqvpn_reorder_tx_t *reorder_tx, int peer_reorder_supported,
     if (rv == MQVPN_RGATE_STAMP) {
         memcpy(frame + off, peek->hdr, MQVPN_REORDER_HDR_LEN);
     } else if (rv == MQVPN_RGATE_RAW) {
-        memmove(frame + MQVPN_REORDER_HDR_LEN, frame, off);
-        *out = frame + MQVPN_REORDER_HDR_LEN;
-        *out_len = len - MQVPN_REORDER_HDR_LEN;
-        /* the Context ID is the byte before the header, now moved */
-        (*out)[off - 1] = MQVPN_CTX_IP;
+        mqvpn_dgram_strip_ext(frame, len, off, MQVPN_REORDER_HDR_LEN, out, out_len);
     }
     return rv;
 }
@@ -143,8 +139,7 @@ mqvpn_rgate_restamp(mqvpn_reorder_tx_t *reorder_tx, int peer_reorder_supported,
 static inline void
 mqvpn_rgate_unmove(uint8_t *frame, size_t off)
 {
-    memmove(frame, frame + MQVPN_REORDER_HDR_LEN, off);
-    frame[off - 1] = MQVPN_CTX_REORDER;
+    mqvpn_dgram_unstrip_ext(frame, off, MQVPN_REORDER_HDR_LEN, MQVPN_CTX_REORDER);
 }
 
 /*

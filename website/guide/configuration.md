@@ -147,7 +147,8 @@ top-level keys in JSON: `mtu` (`MTU`), `path_mtu` (`PathMTU`), `pmtud`
 (`Reinjection`), `reinjection_srtt_factor_pct` (`ReinjectionSrttFactorPct`),
 `reinjection_hard_deadline_ms` (`ReinjectionHardDeadlineMs`),
 `reinjection_deadline_lower_bound_ms` (`ReinjectionDeadlineLowerBoundMs`),
-`redundant` (`Redundant`) and `redundant_ports` (`RedundantPorts`).
+`redundant` (`Redundant`), `redundant_ports` (`RedundantPorts`) and
+`redundant_dedup` (`RedundantDedup`).
 
 ## Multi-User Authentication
 
@@ -246,6 +247,7 @@ In JSON, use `auth_key` on both client and server (as in the examples above).
 | `ReinjectionDeadlineLowerBoundMs` | `deadline` mode: lower clamp; values above the hard deadline are clamped down to it (`1`–`60000`) | `20` |
 | `Redundant` | Client only. When `true`, copies of outgoing UDP packets are sent over more than one path at once, which helps live streams keep going when a path drops. That traffic uses up to twice the data with two paths, three times with three. Every connection should be fast enough to carry that traffic on its own (recommended); if your connections are often slower, leave it off. See [Redundant mode](./multipath#redundant-mode). | `false` |
 | `RedundantPorts` | Client only. Comma-separated destination ports (at most 16 entries) to duplicate when `Redundant = true`; empty duplicates all UDP. With `Redundant = true`, an invalid list stops the client at startup. | empty |
+| `RedundantDedup` | With `Redundant = true`, the server forwards only the first copy of each packet. Needs this version on both ends; otherwise copies reach the application as before. Set `false` on either end to let copies through. | `true` |
 
 A server of this version tells each connected client which scheduler it uses for that client, even when `AllowClientScheduler` is `false`. A client that sets `RequestServerScheduler` logs `server scheduler: <name> (requested <name>)` after it connects.
 
@@ -508,7 +510,7 @@ IPv6 inside the tunnel requires room for a complete 1280-byte packet. With IPv6 
 
 With `PMTUD = true` on both ends, mqvpn finds the packet size the path carries instead of relying on a fixed one:
 
-- Packets start at the smallest size that still gives a 1280-byte inner MTU (IPv6's minimum): 1358 bytes on the path over IPv4, 1378 over IPv6, and 7 bytes more with `[Reorder]` on, for its header.
+- Packets start at the smallest size that still gives a 1280-byte inner MTU (IPv6's minimum): 1358 bytes on the path over IPv4, 1378 over IPv6, and 7 bytes more with `[Reorder]` on, for its header. With `Redundant = true` and `RedundantDedup` on (and `[Reorder]` off) it is 4 bytes more, for the header that numbers the copies.
 - If the path is smaller than that, mqvpn goes down to QUIC's minimum packet size (1200 bytes) and searches up from there, so an IPv4-only tunnel keeps working with a TUN MTU below 1280. A tunnel that carries IPv6 cannot: the client closes the connection with an error saying IPv6 needs an inner MTU of 1280.
 - Larger probe packets are sent at increasing sizes. A probe that gets through raises the packet size; a lost one only means it does not fit, and does not slow the connection down. The search takes a few round trips per size tried and stops within 4 bytes of the largest size that fits, at most the `PathMTU` size if one is set, or 1436 bytes (TUN MTU 1418).
 - The UDP sockets send with the Don't Fragment bit set, so packets are never fragmented on the way. Discovery does not need ICMP: it works on networks that filter it.

@@ -92,8 +92,9 @@ rules belong here, reasons there.
   measurement on a shaped pair, not an argument. Aggregation is expected only
   where a single path cannot absorb the load. [DD §7]
 - Datagram extensions are told apart by the RFC 9484 Context ID, not by
-  payload bytes: 0 is IP only, 2 is Reorder (7-byte header), all at most 63
-  (`src/dgram_ctx.h`). [DD §8]
+  payload bytes: 0 is IP only, 2 is Reorder (7-byte header), 4 is
+  redundant-mode dedup (4-byte header), all even and at most 63
+  (`src/dgram_ctx.h`). [DD §17]
 - The reorder buffer serves a single inner QUIC connection only; DATAGRAM
   bypasses ordering at every layer; inner TCP and FEC are out of scope.
   [DD §8]

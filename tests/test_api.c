@@ -770,6 +770,20 @@ TEST(config_set_redundant_validates)
     mqvpn_config_free(cfg);
 }
 
+TEST(config_redundant_dedup)
+{
+    mqvpn_config_t *cfg = mqvpn_config_new();
+    ASSERT_EQ(cfg->redundant_dedup, 1);
+    ASSERT_EQ(mqvpn_config_set_redundant_dedup(NULL, 1), MQVPN_ERR_INVALID_ARG);
+    ASSERT_EQ(mqvpn_config_set_redundant_dedup(cfg, 0), MQVPN_OK);
+    ASSERT_EQ(cfg->redundant_dedup, 0);
+    ASSERT_EQ(mqvpn_config_set_redundant_dedup(cfg, 5), MQVPN_OK);
+    ASSERT_EQ(cfg->redundant_dedup, 1);
+    ASSERT_EQ(mqvpn_config_load_json(cfg, "{\"redundant_dedup\":false}"), MQVPN_OK);
+    ASSERT_EQ(cfg->redundant_dedup, 0);
+    mqvpn_config_free(cfg);
+}
+
 TEST(config_json_redundant)
 {
     mqvpn_config_t *cfg = mqvpn_config_new();
@@ -3042,6 +3056,97 @@ TEST(reorder_echo_in_deciding_200_section_sets_flag)
     mqvpn_client_destroy(c);
 }
 
+TEST(dedup_echo_in_deciding_200_section_sets_flag)
+{
+    mqvpn_client_t *c = make_test_client_with_closed_cb();
+    ASSERT_EQ(mqvpn_client_test_conn_alloc(c), 0);
+    ASSERT_EQ(mqvpn_client_test_set_dedup_advertised(c, 1), 0);
+    const char *n1[] = {"mqvpn-dedup", ":status"};
+    const char *v1[] = {"v1", "200"};
+    ASSERT_EQ(mqvpn_client_test_scan_headers(c, n1, v1, 2), 0);
+    ASSERT_EQ(mqvpn_client_test_conn_peer_dedup(c), 1);
+    ASSERT_EQ(mqvpn_client_test_conn_free(c), 0);
+    mqvpn_client_destroy(c);
+}
+
+TEST(dedup_echo_ignored_outside_deciding_200_section)
+{
+    mqvpn_client_t *c = make_test_client_with_closed_cb();
+    ASSERT_EQ(mqvpn_client_test_conn_alloc(c), 0);
+    ASSERT_EQ(mqvpn_client_test_set_dedup_advertised(c, 1), 0);
+    const char *n1[] = {":status", "mqvpn-dedup"};
+    const char *v1[] = {"103", "v1"};
+    ASSERT_EQ(mqvpn_client_test_scan_headers(c, n1, v1, 2), 0);
+    const char *n2[] = {":status"};
+    const char *v2[] = {"200"};
+    ASSERT_EQ(mqvpn_client_test_scan_headers(c, n2, v2, 1), 0);
+    ASSERT_EQ(mqvpn_client_test_conn_tunnel_ok(c), 1);
+    ASSERT_EQ(mqvpn_client_test_conn_peer_dedup(c), 0);
+    ASSERT_EQ(mqvpn_client_test_conn_free(c), 0);
+    mqvpn_client_destroy(c);
+}
+
+TEST(dedup_echo_wrong_value_rejected)
+{
+    mqvpn_client_t *c = make_test_client_with_closed_cb();
+    ASSERT_EQ(mqvpn_client_test_conn_alloc(c), 0);
+    ASSERT_EQ(mqvpn_client_test_set_dedup_advertised(c, 1), 0);
+    const char *n1[] = {"mqvpn-dedup", ":status"};
+    const char *v1[] = {"v2", "200"};
+    ASSERT_EQ(mqvpn_client_test_scan_headers(c, n1, v1, 2), 0);
+    ASSERT_EQ(mqvpn_client_test_conn_tunnel_ok(c), 1);
+    ASSERT_EQ(mqvpn_client_test_conn_peer_dedup(c), 0);
+    ASSERT_EQ(mqvpn_client_test_conn_free(c), 0);
+    mqvpn_client_destroy(c);
+}
+
+static mqvpn_client_t *
+make_dedup_log_client(void)
+{
+    g_log_n = 0;
+    mqvpn_config_t *cfg = mqvpn_config_new();
+    mqvpn_config_set_server(cfg, "1.2.3.4", 443);
+    mqvpn_client_callbacks_t cbs = MQVPN_CLIENT_CALLBACKS_INIT;
+    cbs.tun_output = dummy_tun_output;
+    cbs.tunnel_config_ready = dummy_config_ready;
+    cbs.log = mock_log;
+    mqvpn_client_t *c = mqvpn_client_new(cfg, &cbs, NULL);
+    mqvpn_config_free(cfg);
+    return c;
+}
+
+TEST(dedup_echo_not_advertised_ignored)
+{
+    mqvpn_client_t *c = make_dedup_log_client();
+    ASSERT_EQ(mqvpn_client_test_conn_alloc(c), 0);
+    const char *n1[] = {"mqvpn-dedup", ":status"};
+    const char *v1[] = {"v1", "200"};
+    ASSERT_EQ(mqvpn_client_test_scan_headers(c, n1, v1, 2), 0);
+    ASSERT_EQ(mqvpn_client_test_conn_tunnel_ok(c), 1);
+    ASSERT_EQ(mqvpn_client_test_conn_peer_dedup(c), 0);
+    ASSERT_EQ(mock_log_count_containing("mqvpn-dedup"), 0);
+    ASSERT_EQ(mqvpn_client_test_conn_free(c), 0);
+    mqvpn_client_destroy(c);
+}
+
+TEST(dedup_advertised_not_accepted_logged_once)
+{
+    mqvpn_client_t *c = make_dedup_log_client();
+    ASSERT_EQ(mqvpn_client_test_conn_alloc(c), 0);
+    ASSERT_EQ(mqvpn_client_test_set_dedup_advertised(c, 1), 0);
+    const char *n1[] = {":status"};
+    const char *v1[] = {"200"};
+    ASSERT_EQ(mqvpn_client_test_scan_headers(c, n1, v1, 1), 0);
+    ASSERT_EQ(mqvpn_client_test_conn_tunnel_ok(c), 1);
+    ASSERT_EQ(mqvpn_client_test_conn_peer_dedup(c), 0);
+    ASSERT_EQ(mock_log_count_containing(
+                  "server did not accept mqvpn-dedup; copies reach the application"),
+              1);
+    ASSERT_EQ(mock_log_count_containing("peer advertised mqvpn-dedup"), 0);
+    ASSERT_EQ(mqvpn_client_test_conn_free(c), 0);
+    mqvpn_client_destroy(c);
+}
+
 TEST(echo_v1_rejected)
 {
     mqvpn_client_t *c = make_test_client_with_closed_cb();
@@ -4812,6 +4917,567 @@ TEST(frame_raw_fallback_matches_plain_frame)
     }
 }
 
+
+/* ── Redundant mode: sequence numbers on Context ID 4 ── */
+
+#define DD_MAX 1100
+
+/* Every offer to xquic, accepted or not. */
+typedef struct {
+    int n, accepted;
+    int refuse;           /* every send is EAGAIN */
+    int refuse_n;         /* the next refuse_n sends are EAGAIN */
+    uint64_t refuse_mask; /* send number i (from 0) is EAGAIN when bit i is set */
+    int hard_pinned;      /* a send pinned to a path fails for good */
+    int hard_all;         /* every send fails for good */
+    int ok[DD_MAX];
+    uint64_t path[DD_MAX];
+    size_t len[DD_MAX];
+    uint8_t frame[DD_MAX][1500];
+    int icmp_n;
+    uint8_t icmp[128];
+} dd_rec_t;
+
+static int
+dd_send(void *ud, uint64_t path, const uint8_t *frame, size_t len, uint64_t *id)
+{
+    dd_rec_t *r = ud;
+    int i = r->n++;
+    int ok = !(r->refuse || r->refuse_n > 0 || (i < 64 && ((r->refuse_mask >> i) & 1)));
+    if (r->refuse_n > 0) r->refuse_n--;
+    if (i < DD_MAX) {
+        r->path[i] = path;
+        r->len[i] = len < 1500 ? len : 1500;
+        memcpy(r->frame[i], frame, r->len[i]);
+        r->ok[i] = ok;
+    }
+    if (!ok) return -XQC_EAGAIN;
+    if (r->hard_all) {
+        if (i < DD_MAX) r->ok[i] = 0;
+        return -XQC_EMP_PATH_NOT_FOUND;
+    }
+    if (r->hard_pinned && path != UINT64_MAX) {
+        if (i < DD_MAX) r->ok[i] = 0;
+        return -XQC_EMP_PATH_NOT_FOUND;
+    }
+    r->accepted++;
+    *id = (uint64_t)i + 1;
+    return 0;
+}
+
+static void
+dd_tun_output(const uint8_t *p, size_t l, void *u)
+{
+    dd_rec_t *r = u;
+    r->icmp_n++;
+    memcpy(r->icmp, p, l < sizeof(r->icmp) ? l : sizeof(r->icmp));
+}
+
+/* A redundant-mode client (every UDP packet) with two paths, MSS 1400 and
+ * the datagram queue; dedup is on when the peer echoed it. */
+static mqvpn_client_t *
+dd_client_mss(int dedup_peer, dd_rec_t *rec, size_t dgram_mss)
+{
+    g_log_n = 0;
+    mqvpn_config_t *cfg = mqvpn_config_new();
+    mqvpn_config_set_server(cfg, "1.2.3.4", 443);
+    mqvpn_config_set_clock(cfg, rt_clock, NULL);
+    ASSERT_EQ(mqvpn_config_set_redundant(cfg, 1, NULL, 0), MQVPN_OK);
+    mqvpn_client_callbacks_t cbs = MQVPN_CLIENT_CALLBACKS_INIT;
+    cbs.tun_output = dd_tun_output;
+    cbs.tunnel_config_ready = dummy_config_ready;
+    cbs.state_changed = mock_state_changed;
+    cbs.path_event = mock_path_event;
+    cbs.log = mock_log;
+    mqvpn_client_t *c = mqvpn_client_new(cfg, &cbs, rec);
+    mqvpn_config_free(cfg);
+    ASSERT_NOT_NULL(c);
+    ASSERT_EQ(mqvpn_client_test_redundant_fixture(c, 2, dgram_mss, 0), 0);
+    ASSERT_EQ(mqvpn_client_test_set_dgram_fq(c, 1), 0);
+    if (dedup_peer) ASSERT_EQ(mqvpn_client_test_set_dedup(c, 1), 0);
+    return c;
+}
+
+static mqvpn_client_t *
+dd_client(int dedup_peer, dd_rec_t *rec)
+{
+    return dd_client_mss(dedup_peer, rec, 1400);
+}
+
+#define DD_OFF_LOG "dedup off for this connection: no room for its header"
+
+static uint32_t
+dd_seq_of(const uint8_t *frame)
+{
+    return ((uint32_t)frame[2] << 24) | ((uint32_t)frame[3] << 16) |
+           ((uint32_t)frame[4] << 8) | frame[5];
+}
+
+/* [qsid 1][ctx 4][seq32][pkt] */
+static void
+dd_expect_stamped(const uint8_t *frame, size_t len, uint32_t seq, const uint8_t *pkt,
+                  size_t pkt_len)
+{
+    ASSERT_EQ(len, pkt_len + 6);
+    ASSERT_EQ(frame[0], 1);
+    ASSERT_EQ(frame[1], MQVPN_CTX_DEDUP);
+    ASSERT_EQ(dd_seq_of(frame), seq);
+    ASSERT_EQ(memcmp(frame + 6, pkt, pkt_len), 0);
+}
+
+/* [qsid 1][ctx 0][pkt] */
+static void
+dd_expect_plain(const uint8_t *frame, size_t len, const uint8_t *pkt, size_t pkt_len)
+{
+    ASSERT_EQ(len, pkt_len + 2);
+    ASSERT_EQ(frame[0], 1);
+    ASSERT_EQ(frame[1], MQVPN_CTX_IP);
+    ASSERT_EQ(memcmp(frame + 2, pkt, pkt_len), 0);
+}
+
+static int
+dd_send_pkt(mqvpn_client_t *c, dd_rec_t *r, uint8_t *pkt, size_t len, uint16_t dport,
+            uint8_t tag)
+{
+    rt_udp_pkt(pkt, len, dport);
+    pkt[len - 1] = tag; /* tell packets apart */
+    uint32_t sum = 0;   /* a valid header checksum, so an ICMP error may quote it */
+    for (int i = 0; i < 20; i += 2)
+        sum += ((uint32_t)pkt[i] << 8) | pkt[i + 1];
+    while (sum >> 16)
+        sum = (sum & 0xFFFF) + (sum >> 16);
+    pkt[10] = (uint8_t)(~sum >> 8);
+    pkt[11] = (uint8_t)~sum;
+    return mqvpn_client_test_redundant_send(c, pkt, len, dd_send, r);
+}
+
+static void
+dd_done(mqvpn_client_t *c, dd_rec_t *r)
+{
+    rt_done(c);
+    free(r);
+}
+
+TEST(dedup_copies_share_seq)
+{
+    dd_rec_t *r = calloc(1, sizeof(*r));
+    mqvpn_client_t *c = dd_client(1, r);
+    ASSERT_EQ(mqvpn_client_test_dedup_active(c), 1);
+    uint8_t pkt[100];
+    for (int k = 0; k < 3; k++) {
+        ASSERT_EQ(dd_send_pkt(c, r, pkt, sizeof(pkt), 5000, (uint8_t)k), MQVPN_OK);
+        ASSERT_EQ(r->n, 2 * (k + 1));
+        for (int i = 0; i < 2; i++) {
+            int at = 2 * k + i;
+            ASSERT_EQ(r->path[at], (uint64_t)(100 + i));
+            dd_expect_stamped(r->frame[at], r->len[at], (uint32_t)k, pkt, sizeof(pkt));
+        }
+    }
+    ASSERT_EQ(mqvpn_client_test_dedup_next_seq(c), 3);
+    dd_done(c, r);
+}
+
+TEST(dedup_off_without_peer)
+{
+    dd_rec_t *r = calloc(1, sizeof(*r));
+    mqvpn_client_t *c = dd_client(0, r);
+    ASSERT_EQ(mqvpn_client_test_dedup_active(c), 0);
+    uint8_t pkt[100];
+    for (int k = 0; k < 2; k++) {
+        ASSERT_EQ(dd_send_pkt(c, r, pkt, sizeof(pkt), 5000, (uint8_t)k), MQVPN_OK);
+        for (int i = 0; i < 2; i++)
+            dd_expect_plain(r->frame[2 * k + i], r->len[2 * k + i], pkt, sizeof(pkt));
+    }
+    ASSERT_EQ(mqvpn_client_test_dedup_next_seq(c), 0);
+    dd_done(c, r);
+}
+
+TEST(dedup_partial_accept_commits_once)
+{
+    dd_rec_t *r = calloc(1, sizeof(*r));
+    mqvpn_client_t *c = dd_client(1, r);
+    uint8_t pkt[100];
+    r->refuse_mask = 1u << 1; /* the copy on the second path is refused */
+    ASSERT_EQ(dd_send_pkt(c, r, pkt, sizeof(pkt), 5000, 0), MQVPN_OK);
+    ASSERT_EQ(r->n, 2);
+    ASSERT_EQ(r->accepted, 1);
+    dd_expect_stamped(r->frame[0], r->len[0], 0, pkt, sizeof(pkt));
+    dd_expect_stamped(r->frame[1], r->len[1], 0, pkt, sizeof(pkt));
+    ASSERT_EQ(mqvpn_client_test_dedup_next_seq(c), 1);
+    ASSERT_EQ(dd_send_pkt(c, r, pkt, sizeof(pkt), 5000, 1), MQVPN_OK);
+    dd_expect_stamped(r->frame[2], r->len[2], 1, pkt, sizeof(pkt));
+    ASSERT_EQ(mqvpn_client_test_dedup_next_seq(c), 2);
+    dd_done(c, r);
+}
+
+TEST(dedup_none_accept_then_fallback)
+{
+    dd_rec_t *r = calloc(1, sizeof(*r));
+    mqvpn_client_t *c = dd_client(1, r);
+    uint8_t pkt[100];
+    r->hard_pinned = 1; /* both pinned copies fail for good */
+    ASSERT_EQ(dd_send_pkt(c, r, pkt, sizeof(pkt), 5000, 0), MQVPN_OK);
+    ASSERT_EQ(r->n, 3);
+    ASSERT_EQ(r->path[2], UINT64_MAX);
+    ASSERT_EQ(r->ok[2], 1);
+    dd_expect_stamped(r->frame[2], r->len[2], 0, pkt, sizeof(pkt));
+    ASSERT_EQ(mqvpn_client_test_dedup_next_seq(c), 1);
+    ASSERT_EQ(dd_send_pkt(c, r, pkt, sizeof(pkt), 5000, 1), MQVPN_OK);
+    dd_expect_stamped(r->frame[5], r->len[5], 1, pkt, sizeof(pkt));
+    ASSERT_EQ(mqvpn_client_test_dedup_next_seq(c), 2);
+    dd_done(c, r);
+}
+
+/* Everything refused: two packets wait in the queue and take no number; they
+ * take 0 and 1 as they leave. */
+TEST(dedup_all_eagain_queued_seq_at_exit)
+{
+    dd_rec_t *r = calloc(1, sizeof(*r));
+    mqvpn_client_t *c = dd_client(1, r);
+    uint8_t a[100], b[100];
+    r->refuse = 1;
+    ASSERT_EQ(dd_send_pkt(c, r, a, sizeof(a), 5000, 0xA1), MQVPN_OK);
+    ASSERT_EQ(dd_send_pkt(c, r, b, sizeof(b), 5001, 0xB2), MQVPN_OK);
+    ASSERT_EQ(r->accepted, 0);
+    ASSERT_EQ(mqvpn_client_test_dedup_next_seq(c), 0);
+    r->refuse = 0;
+    int mark = r->n;
+    ASSERT_EQ(mqvpn_client_test_drain(c, dd_send, r), 0);
+    ASSERT_EQ(r->n - mark, 2);
+    ASSERT_EQ(r->accepted, 2);
+    ASSERT_EQ(r->path[mark], UINT64_MAX);
+    for (int j = 0; j < 2; j++) {
+        const uint8_t *f = r->frame[mark + j];
+        const uint8_t *want = f[6 + 99] == 0xA1 ? a : b;
+        ASSERT_EQ(f[6 + 99] == 0xA1 || f[6 + 99] == 0xB2, 1);
+        dd_expect_stamped(f, r->len[mark + j], (uint32_t)j, want, 100);
+    }
+    ASSERT_EQ(r->frame[mark][6 + 99] != r->frame[mark + 1][6 + 99], 1);
+    ASSERT_EQ(mqvpn_client_test_dedup_next_seq(c), 2);
+    dd_done(c, r);
+}
+
+/* A flow that floods the queue loses packets from it; none of them took a
+ * number, so the ones that leave are numbered without a hole. */
+TEST(dedup_queue_drop_leaves_no_hole)
+{
+    dd_rec_t *r = calloc(1, sizeof(*r));
+    mqvpn_client_t *c = dd_client(1, r);
+    uint8_t pkt[1000];
+    r->refuse = 1;
+    for (int k = 0; k < 400; k++)
+        ASSERT_EQ(dd_send_pkt(c, r, pkt, sizeof(pkt), 5000, (uint8_t)k), MQVPN_OK);
+    for (int k = 0; k < 3; k++)
+        ASSERT_EQ(dd_send_pkt(c, r, pkt, 200, 5001, (uint8_t)k), MQVPN_OK);
+    int64_t dropped = mqvpn_client_test_dgram_fq_dropped(c);
+    ASSERT_EQ(dropped > 0 && dropped < 400, 1);
+    ASSERT_EQ(mqvpn_client_test_dedup_next_seq(c), 0);
+    r->refuse = 0;
+    int mark = r->n;
+    ASSERT_EQ(mqvpn_client_test_drain(c, dd_send, r), 0);
+    ASSERT_EQ(r->n < DD_MAX, 1);
+    ASSERT_EQ(r->accepted, 403 - (int)dropped);
+    for (int j = 0; j < r->accepted; j++) {
+        ASSERT_EQ(r->ok[mark + j], 1);
+        ASSERT_EQ(r->frame[mark + j][1], MQVPN_CTX_DEDUP);
+        ASSERT_EQ(dd_seq_of(r->frame[mark + j]), (uint32_t)j);
+    }
+    ASSERT_EQ(mqvpn_client_test_dedup_next_seq(c), (uint32_t)r->accepted);
+    dd_done(c, r);
+}
+
+/* The queue offers the same frame again after each refusal and takes the
+ * number once, when xquic accepts. */
+TEST(dedup_queue_refused_repeatedly)
+{
+    dd_rec_t *r = calloc(1, sizeof(*r));
+    mqvpn_client_t *c = dd_client(1, r);
+    uint8_t pkt[100];
+    r->refuse = 1;
+    ASSERT_EQ(dd_send_pkt(c, r, pkt, sizeof(pkt), 5000, 7), MQVPN_OK);
+    for (int k = 0; k < 3; k++) {
+        ASSERT_EQ(mqvpn_client_test_drain(c, dd_send, r), 0);
+        ASSERT_EQ(mqvpn_client_test_dedup_next_seq(c), 0);
+    }
+    r->refuse = 0;
+    ASSERT_EQ(mqvpn_client_test_drain(c, dd_send, r), 0);
+    ASSERT_EQ(r->accepted, 1);
+    ASSERT_EQ(r->n >= 6, 1);
+    for (int i = 1; i < r->n; i++) {
+        ASSERT_EQ(r->len[i], r->len[0]);
+        ASSERT_EQ(memcmp(r->frame[i], r->frame[0], r->len[0]), 0);
+    }
+    dd_expect_stamped(r->frame[r->n - 1], r->len[r->n - 1], 0, pkt, sizeof(pkt));
+    ASSERT_EQ(mqvpn_client_test_dedup_next_seq(c), 1);
+    dd_done(c, r);
+}
+
+TEST(dedup_overload_single_send_stamped)
+{
+    dd_rec_t *r = calloc(1, sizeof(*r));
+    mqvpn_client_t *c = dd_client(1, r);
+    mqvpn_redundant_tx_t *t = mqvpn_client_test_redundant_tx(c);
+    ASSERT_NOT_NULL(t);
+    int u[2] = {0, 1}, entered = 0;
+    for (uint64_t ms = 4; ms <= 4000 && !entered; ms += 4) {
+        uint64_t ids[2] = {1000000 + 2 * ms, 1000001 + 2 * ms};
+        mqvpn_redundant_tx_commit(t, ids, u, 2, ms * 1000, 1400);
+        if (ms % 100 == 0)
+            entered = mqvpn_redundant_tx_update_mode(t, u, 2, ms * 1000) > 0;
+    }
+    ASSERT_EQ(entered, 1);
+    uint8_t pkt[100];
+    ASSERT_EQ(dd_send_pkt(c, r, pkt, sizeof(pkt), 5000, 0), MQVPN_OK);
+    ASSERT_EQ(r->n, 1);
+    ASSERT_EQ(r->path[0], UINT64_MAX);
+    dd_expect_stamped(r->frame[0], r->len[0], 0, pkt, sizeof(pkt));
+    ASSERT_EQ(mqvpn_client_test_dedup_next_seq(c), 1);
+    dd_done(c, r);
+}
+
+/* With dedup the inner packet is at most udp_mss - 4; a larger one is
+ * refused with a Packet Too Big that says so. */
+TEST(dedup_mtu_edges)
+{
+    dd_rec_t *r = calloc(1, sizeof(*r));
+    mqvpn_client_t *c = dd_client(1, r);
+    ASSERT_EQ(mqvpn_client_test_set_addr(c, 4), 0);
+    size_t m = xqc_h3_ext_masque_udp_mss(1400, RT_STREAM_ID, MQVPN_CTX_IP);
+    uint8_t pkt[1500];
+    ASSERT_EQ(dd_send_pkt(c, r, pkt, m - 4, 5000, 1), MQVPN_OK);
+    ASSERT_EQ(r->n, 2);
+    ASSERT_EQ(r->icmp_n, 0);
+    dd_expect_stamped(r->frame[0], r->len[0], 0, pkt, m - 4);
+    ASSERT_EQ(r->len[0], 1400);
+    ASSERT_EQ(dd_send_pkt(c, r, pkt, m - 3, 5000, 2), MQVPN_OK);
+    ASSERT_EQ(r->n, 2);
+    ASSERT_EQ(r->icmp_n, 1);
+    ASSERT_EQ(r->icmp[20], 3);
+    ASSERT_EQ(r->icmp[21], 4);
+    ASSERT_EQ(((unsigned)r->icmp[26] << 8) | r->icmp[27], (unsigned)(m - 4));
+    ASSERT_EQ(mqvpn_client_test_dedup_next_seq(c), 1);
+    dd_done(c, r);
+}
+
+/* IPv6 needs 1280 for the inner packet: with no room for the header at the
+ * start, dedup is off for the connection, and stays off when the MSS grows. */
+TEST(dedup_ipv6_no_room_starts_off)
+{
+    dd_rec_t *r = calloc(1, sizeof(*r));
+    mqvpn_client_t *c = dd_client(0, r);
+    ASSERT_EQ(mqvpn_client_test_set_addr(c, 6), 0);
+    ASSERT_EQ(xqc_h3_ext_masque_udp_mss(1285, RT_STREAM_ID, MQVPN_CTX_IP), 1283);
+    ASSERT_EQ(mqvpn_client_test_mss_updated(c, 1285, 0), 1283);
+    ASSERT_EQ(mqvpn_client_test_set_dedup(c, 1), 0);
+    ASSERT_EQ(mqvpn_client_test_dedup_active(c), 0);
+    ASSERT_EQ(mock_log_count_containing(DD_OFF_LOG), 1);
+    ASSERT_EQ(mqvpn_client_test_mss_updated(c, 1285, 0), 1283);
+    uint8_t pkt[100];
+    ASSERT_EQ(dd_send_pkt(c, r, pkt, sizeof(pkt), 5000, 0), MQVPN_OK);
+    ASSERT_EQ(r->n, 2);
+    for (int i = 0; i < 2; i++)
+        dd_expect_plain(r->frame[i], r->len[i], pkt, sizeof(pkt));
+    /* the MSS grows: off for this connection, TUN MTU not reduced, no new log */
+    ASSERT_EQ(mqvpn_client_test_mss_updated(c, 1400, 0), 1398);
+    ASSERT_EQ(mqvpn_client_test_dedup_active(c), 0);
+    ASSERT_EQ(mock_log_count_containing(DD_OFF_LOG), 1);
+    ASSERT_EQ(dd_send_pkt(c, r, pkt, sizeof(pkt), 5000, 1), MQVPN_OK);
+    ASSERT_EQ(r->n, 4);
+    for (int i = 2; i < 4; i++)
+        dd_expect_plain(r->frame[i], r->len[i], pkt, sizeof(pkt));
+    ASSERT_EQ(mqvpn_client_test_dedup_next_seq(c), 0);
+    dd_done(c, r);
+}
+
+/* Until the datagram capacity is known the choice is not made: dedup is off
+ * for now, nothing is logged, and the first known capacity decides. */
+TEST(dedup_undecided_until_capacity_known)
+{
+    dd_rec_t *r = calloc(1, sizeof(*r));
+    mqvpn_client_t *c = dd_client_mss(0, r, 0);
+    ASSERT_EQ(mqvpn_client_test_set_addr(c, 6), 0);
+    /* IPv6 with no datagram MSS at all: undecided, not "no room at 1280" */
+    ASSERT_EQ(mqvpn_client_test_set_dedup(c, 1), 0);
+    ASSERT_EQ(mqvpn_client_test_dedup_active(c), 0);
+    ASSERT_EQ(mock_log_count_containing(DD_OFF_LOG), 0);
+    /* an MSS too small to carry anything decides nothing either */
+    (void)mqvpn_client_test_mss_updated(c, 60, 0);
+    ASSERT_EQ(mqvpn_client_test_set_dedup(c, 1), 0);
+    ASSERT_EQ(mqvpn_client_test_dedup_active(c), 0);
+    ASSERT_EQ(mock_log_count_containing(DD_OFF_LOG), 0);
+    ASSERT_EQ(mqvpn_client_test_mss_updated(c, 1400, 0), 1398 - MQVPN_DEDUP_HDR_LEN);
+    ASSERT_EQ(mqvpn_client_test_dedup_active(c), 1);
+    ASSERT_EQ(mock_log_count_containing(DD_OFF_LOG), 0);
+    dd_done(c, r);
+    /* a peer that did not accept dedup logs nothing, whatever the capacity */
+    r = calloc(1, sizeof(*r));
+    c = dd_client(0, r);
+    ASSERT_EQ(mqvpn_client_test_set_addr(c, 6), 0);
+    ASSERT_EQ(mqvpn_client_test_mss_updated(c, 1285, 0), 1283);
+    ASSERT_EQ(mqvpn_client_test_dedup_active(c), 0);
+    ASSERT_EQ(mock_log_count_containing(DD_OFF_LOG), 0);
+    dd_done(c, r);
+}
+
+/* Tunnel decided "on" as IPv4-only, then an IPv6 address arrives (a later
+ * capsule) where the capacity has no room: the room is lost, so off. */
+TEST(dedup_late_ipv6_address_turns_off)
+{
+    dd_rec_t *r = calloc(1, sizeof(*r));
+    mqvpn_client_t *c = dd_client(1, r);
+    ASSERT_EQ(mqvpn_client_test_mss_updated(c, 1285, 0), 1283 - MQVPN_DEDUP_HDR_LEN);
+    ASSERT_EQ(mqvpn_client_test_dedup_active(c), 1);
+    ASSERT_EQ(mock_log_count_containing(DD_OFF_LOG), 0);
+    ASSERT_EQ(mqvpn_client_test_set_addr(c, 6), 0);
+    ASSERT_EQ(mqvpn_client_test_set_dedup(c, 1), 0); /* the decision runs again */
+    ASSERT_EQ(mqvpn_client_test_dedup_active(c), 0);
+    ASSERT_EQ(mock_log_count_containing(DD_OFF_LOG), 1);
+    ASSERT_EQ(mqvpn_client_test_mss_updated(c, 1400, 0), 1398);
+    ASSERT_EQ(mqvpn_client_test_dedup_active(c), 0);
+    ASSERT_EQ(mock_log_count_containing(DD_OFF_LOG), 1);
+    dd_done(c, r);
+}
+
+/* No path takes the packet and the ordinary send fails for good: the packet
+ * is lost and takes no number. */
+TEST(dedup_fallback_hard_fail_takes_no_seq)
+{
+    dd_rec_t *r = calloc(1, sizeof(*r));
+    mqvpn_client_t *c = dd_client(1, r);
+    uint8_t pkt[100];
+    r->hard_all = 1;
+    ASSERT_EQ(dd_send_pkt(c, r, pkt, sizeof(pkt), 5000, 0), MQVPN_ERR_ENGINE);
+    ASSERT_EQ(r->n, 3);
+    ASSERT_EQ(r->accepted, 0);
+    ASSERT_EQ(mqvpn_client_test_dedup_next_seq(c), 0);
+    r->hard_all = 0;
+    ASSERT_EQ(dd_send_pkt(c, r, pkt, sizeof(pkt), 5000, 1), MQVPN_OK);
+    dd_expect_stamped(r->frame[3], r->len[3], 0, pkt, sizeof(pkt));
+    ASSERT_EQ(mqvpn_client_test_dedup_next_seq(c), 1);
+    dd_done(c, r);
+}
+
+/* Dedup that was on and loses its room (the datagram MSS shrinks under an
+ * IPv6 tunnel) goes off for good: queued stamped frames leave as plain ones. */
+TEST(dedup_ipv6_shrink_latches_off)
+{
+    dd_rec_t *r = calloc(1, sizeof(*r));
+    mqvpn_client_t *c = dd_client(0, r);
+    ASSERT_EQ(mqvpn_client_test_set_addr(c, 6), 0);
+    ASSERT_EQ(mqvpn_client_test_set_dedup(c, 1), 0);
+    ASSERT_EQ(mqvpn_client_test_dedup_active(c), 1);
+    uint8_t a[100], b[100];
+    r->refuse = 1;
+    ASSERT_EQ(dd_send_pkt(c, r, a, sizeof(a), 5000, 0xA1), MQVPN_OK);
+    ASSERT_EQ(dd_send_pkt(c, r, b, sizeof(b), 5001, 0xB2), MQVPN_OK);
+    ASSERT_EQ(r->frame[0][1], MQVPN_CTX_DEDUP);
+    ASSERT_EQ(mqvpn_client_test_mss_updated(c, 1285, 0), 1283);
+    ASSERT_EQ(mqvpn_client_test_dedup_active(c), 0);
+    ASSERT_EQ(mock_log_count_containing(DD_OFF_LOG), 1);
+    /* one drain is refused after the shrink: the frame is offered again as the
+     * same plain frame, and the queue entry is whole when it is finally sent */
+    r->refuse = 0;
+    r->refuse_n = 1;
+    int mark = r->n;
+    ASSERT_EQ(mqvpn_client_test_drain(c, dd_send, r), 0);
+    ASSERT_EQ(r->n - mark, 1);
+    ASSERT_EQ(r->ok[mark], 0);
+    const uint8_t *f0 = r->frame[mark];
+    dd_expect_plain(f0, r->len[mark], f0[2 + 99] == 0xA1 ? a : b, 100);
+    ASSERT_EQ(mqvpn_client_test_drain(c, dd_send, r), 0);
+    ASSERT_EQ(r->n - mark, 3);
+    ASSERT_EQ(r->len[mark + 1], r->len[mark]);
+    ASSERT_EQ(memcmp(r->frame[mark + 1], f0, r->len[mark]), 0);
+    for (int j = 1; j < 3; j++) {
+        const uint8_t *f = r->frame[mark + j];
+        ASSERT_EQ(r->ok[mark + j], 1);
+        dd_expect_plain(f, r->len[mark + j], f[2 + 99] == 0xA1 ? a : b, 100);
+    }
+    ASSERT_EQ(r->frame[mark + 1][2 + 99] != r->frame[mark + 2][2 + 99], 1);
+    ASSERT_EQ(mqvpn_client_test_dedup_next_seq(c), 0);
+    /* the MSS grows and shrinks again: still off, still one log line */
+    ASSERT_EQ(mqvpn_client_test_mss_updated(c, 1400, 0), 1398);
+    ASSERT_EQ(mqvpn_client_test_dedup_active(c), 0);
+    ASSERT_EQ(mqvpn_client_test_mss_updated(c, 1285, 0), 1283);
+    ASSERT_EQ(mqvpn_client_test_dedup_active(c), 0);
+    ASSERT_EQ(mock_log_count_containing(DD_OFF_LOG), 1);
+    dd_done(c, r);
+}
+
+/* A queued stamped frame the shrunken MSS no longer holds is dropped at the
+ * queue exit with a Packet Too Big for what is left, and takes no number. */
+TEST(dedup_queue_exit_oversize_icmp)
+{
+    dd_rec_t *r = calloc(1, sizeof(*r));
+    mqvpn_client_t *c = dd_client(1, r);
+    ASSERT_EQ(mqvpn_client_test_set_addr(c, 4), 0);
+    size_t m = xqc_h3_ext_masque_udp_mss(1400, RT_STREAM_ID, MQVPN_CTX_IP);
+    uint8_t pkt[1500];
+    r->refuse = 1;
+    ASSERT_EQ(dd_send_pkt(c, r, pkt, m - 4, 5000, 9), MQVPN_OK);
+    ASSERT_EQ(r->icmp_n, 0);
+    ASSERT_EQ(mqvpn_client_test_mss_updated(c, 1340, 0), 1338 - MQVPN_DEDUP_HDR_LEN);
+    r->refuse = 0;
+    int accepted = r->accepted;
+    ASSERT_EQ(mqvpn_client_test_drain(c, dd_send, r), 0);
+    ASSERT_EQ(r->accepted, accepted);
+    ASSERT_EQ(r->icmp_n, 1);
+    ASSERT_EQ(r->icmp[20], 3);
+    ASSERT_EQ(r->icmp[21], 4);
+    ASSERT_EQ(((unsigned)r->icmp[26] << 8) | r->icmp[27], 1338u - 4);
+    ASSERT_EQ(memcmp(r->icmp + 28, pkt, 28), 0);
+    ASSERT_EQ(mqvpn_client_test_dedup_next_seq(c), 0);
+    dd_done(c, r);
+}
+
+TEST(tun_mtu_dedup)
+{
+    size_t m = xqc_h3_ext_masque_udp_mss(1400, RT_STREAM_ID, MQVPN_CTX_IP);
+    mqvpn_client_t *c = rt_client(NULL, 0, 0, 0);
+    ASSERT_EQ(mqvpn_client_test_mss_updated(c, 1400, 0), (int)m);
+    rt_done(c);
+    c = rt_client(NULL, 0, 0, 0);
+    ASSERT_EQ(mqvpn_client_test_set_dedup(c, 1), 0);
+    ASSERT_EQ(mqvpn_client_test_mss_updated(c, 1400, 0), (int)m - MQVPN_DEDUP_HDR_LEN);
+    rt_done(c);
+    c = rt_client(NULL, 0, 1, 1);
+    ASSERT_EQ(mqvpn_client_test_set_dedup(c, 1), 0);
+    ASSERT_EQ(mqvpn_client_test_mss_updated(c, 1400, 1), (int)m - MQVPN_REORDER_HDR_LEN);
+    rt_done(c);
+}
+
+TEST(strip_unstrip_roundtrip)
+{
+    static const size_t prefixes[] = {1, 2, 4, 8};
+    static const size_t exts[] = {4, 7};
+    for (size_t pi = 0; pi < 4; pi++) {
+        for (size_t ei = 0; ei < 2; ei++) {
+            size_t off = prefixes[pi] + 1, ext = exts[ei], pk = 20;
+            uint8_t frame[64], orig[64], plain[64];
+            size_t len = off + ext + pk;
+            for (size_t i = 0; i < off - 1; i++)
+                frame[i] = (uint8_t)(0x80 + i);
+            frame[off - 1] = MQVPN_CTX_DEDUP;
+            for (size_t i = 0; i < ext; i++)
+                frame[off + i] = (uint8_t)(0xE0 + i);
+            for (size_t i = 0; i < pk; i++)
+                frame[off + ext + i] = (uint8_t)(0x10 + i);
+            memcpy(orig, frame, len);
+            memcpy(plain, orig, off - 1);
+            plain[off - 1] = MQVPN_CTX_IP;
+            memcpy(plain + off, orig + off + ext, pk);
+            uint8_t *out = NULL;
+            size_t out_len = 0;
+            mqvpn_dgram_strip_ext(frame, len, off, ext, &out, &out_len);
+            ASSERT_EQ(out_len, off + pk);
+            ASSERT_EQ(memcmp(out, plain, out_len), 0);
+            mqvpn_dgram_unstrip_ext(frame, off, ext, MQVPN_CTX_DEDUP);
+            ASSERT_EQ(memcmp(frame, orig, off), 0);
+            ASSERT_EQ(memcmp(frame + off + ext, orig + off + ext, pk), 0);
+        }
+    }
+}
+
 TEST(dgram_frame_rejects_bad_params)
 {
     uint8_t out[64], pkt[4] = {0}, ext[1] = {0};
@@ -5069,6 +5735,18 @@ TEST(client_ctx2_short_dropped)
         0);
 }
 
+TEST(client_ctx4_dropped)
+{
+    /* the client never receives Context ID 4 */
+    uint8_t buf[MQVPN_DEDUP_HDR_LEN + 40] = {0};
+    uint8_t pkt[40];
+    rt_udp_pkt(pkt, sizeof(pkt), 5000);
+    memcpy(buf + MQVPN_DEDUP_HDR_LEN, pkt, sizeof(pkt));
+    ASSERT_EQ(
+        dgram_to_connected_client(1, 1, MQVPN_CTX_DEDUP, buf, sizeof(buf), NULL, NULL),
+        0);
+}
+
 /* ── Main ── */
 
 int
@@ -5092,6 +5770,7 @@ main(void)
     run_config_load_json();
     run_config_set_redundant_validates();
     run_config_json_redundant();
+    run_config_redundant_dedup();
     run_config_load_json_pin();
     run_config_load_json_duplicate_users_last_wins();
     run_config_load_json_invalid_users();
@@ -5249,6 +5928,11 @@ main(void)
     run_headers_interim_1xx_not_a_failure();
     run_headers_malformed_status_length_latches_failure();
     run_reorder_echo_ignored_outside_deciding_200_section();
+    run_dedup_echo_in_deciding_200_section_sets_flag();
+    run_dedup_echo_ignored_outside_deciding_200_section();
+    run_dedup_echo_wrong_value_rejected();
+    run_dedup_echo_not_advertised_ignored();
+    run_dedup_advertised_not_accepted_logged_once();
     run_echo_v1_rejected();
     run_reorder_echo_in_deciding_200_section_sets_flag();
     run_mss_update_reserves_reorder_header();
@@ -5326,6 +6010,23 @@ main(void)
     run_redundant_non_matching_untouched();
     run_redundant_tables_full_fall_back();
     run_dgram_queue_drops_leave_no_reorder_gap();
+    run_dedup_copies_share_seq();
+    run_dedup_off_without_peer();
+    run_dedup_partial_accept_commits_once();
+    run_dedup_none_accept_then_fallback();
+    run_dedup_all_eagain_queued_seq_at_exit();
+    run_dedup_queue_drop_leaves_no_hole();
+    run_dedup_queue_refused_repeatedly();
+    run_dedup_overload_single_send_stamped();
+    run_dedup_mtu_edges();
+    run_dedup_ipv6_no_room_starts_off();
+    run_dedup_ipv6_shrink_latches_off();
+    run_dedup_fallback_hard_fail_takes_no_seq();
+    run_dedup_late_ipv6_address_turns_off();
+    run_dedup_undecided_until_capacity_known();
+    run_dedup_queue_exit_oversize_icmp();
+    run_tun_mtu_dedup();
+    run_strip_unstrip_roundtrip();
     run_dgram_frame_rejects_bad_params();
     run_frame_raw_fallback_matches_plain_frame();
     run_redundant_lane_raw_with_reorder();
@@ -5337,6 +6038,7 @@ main(void)
     run_client_ctx2_reorder_off_dropped();
     run_client_ctx0_non_ip_dropped();
     run_client_ctx2_short_dropped();
+    run_client_ctx4_dropped();
     run_set_server_addr_learns_dialed_address();
     run_set_server_addr_reads_only_what_it_is_given();
 

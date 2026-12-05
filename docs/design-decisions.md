@@ -256,17 +256,7 @@ Out of scope:
 
 FEC is a separate, sender-side mechanism in another layer.
 
-Datagram extensions are told apart by the RFC 9484 Context ID, never by
-looking at the payload. Context ID 0 carries only IP packets; a Context ID 0
-payload that does not start with an IP version nibble is dropped. A sequenced
-packet uses Context ID 2 and a 7-byte header, `[flags][seq48]`, before the IP
-packet. Unknown flag bits are sent as 0 and ignored on receipt. The IDs in use
-are listed in `src/dgram_ctx.h`. Every one is at most 63, so it is a single
-varint byte and the datagram queue can rewrite it in place when a queued frame
-loses its sequence number. A context is registered by the `mqvpn-reorder: v2`
-request header (RFC 9484 §5): the server accepts Context ID 2 only from a
-client that sent it, and the client only when it sent it. A peer that does not
-answer `v2` gets a tunnel without Reorder.
+Datagram extensions are told apart by the RFC 9484 Context ID; see §17.
 
 ## §9 Spec compliance, draft-21 and xquic naming (2026-05)
 
@@ -443,3 +433,60 @@ Permission is the listener's role, stamped on the connection,
 not a per-call check. There is no fixed buffer: one response is in flight per
 connection, and a per-loop request budget keeps the data plane running while
 clients flood the socket.
+
+## §17 Datagram Context IDs and redundant-mode dedup (2026-12)
+
+Datagram extensions are told apart by the RFC 9484 Context ID, never by
+looking at the payload. The IDs in use are listed in `src/dgram_ctx.h`:
+
+- 0: an IP packet (RFC 9484 §6). A Context ID 0 payload that does not start
+  with an IP version nibble is dropped.
+- 2: a sequenced packet for Reorder, with a 7-byte header, `[flags][seq48]`,
+  before the IP packet. Unknown flag bits are sent as 0 and ignored on
+  receipt.
+- 4: a redundant-mode copy, with a 4-byte header, `[seq32]`, before the IP
+  packet.
+
+A new ID is even (client-allocated, RFC 9484 §5) and at most 63, so it is a
+single varint byte and the datagram queue can rewrite it in place when a
+queued frame loses its header; a static assert in `src/dgram_ctx.h`
+holds each ID to this. A context is registered by a request header: the
+server accepts Context ID 2 only from a client that sent `mqvpn-reorder: v2`
+and Context ID 4 only from one that sent `mqvpn-dedup: v1`. The client
+accepts Context ID 2 only when it sent `mqvpn-reorder: v2` (it drops Context
+ID 4: the server never sends it), and sends Context ID 2 or 4 only when the
+server's answer echoed the header. A peer that does not answer gets a tunnel
+without that extension.
+
+Redundant mode sends each selected uplink packet on every path, so the
+server sees several copies. With dedup the client numbers each packet with a
+32-bit sequence number and the server forwards the first copy of each number
+and drops later ones, so the application behind the server sees each packet
+once. It covers the client-to-server direction only; the server never sends
+Context ID 4. `RedundantDedup = false` on either end, or an older peer,
+leaves the copies to reach the application.
+
+The server keeps a sliding window of the last 262144 sequence numbers per
+tunnel. A packet whose number is behind the window cannot be told from a copy
+of an older one, so it is dropped and counted as `dedup_too_old` (dropped
+copies are `dedup_dropped`); forwarding it could deliver a duplicate. The
+window sets a capacity rule: redundant packets per second times the delay
+difference between the paths must stay below 262144.
+
+The client takes the sequence number when a send is accepted, not when the
+frame is built. A frame the datagram queue drops therefore leaves no gap in
+the numbering, and no older number leaves after a newer one.
+
+The header costs 4 bytes of the datagram. The client's tunnel MTU is smaller
+by the larger of the enabled extension headers, so with Reorder (7 bytes)
+also negotiated dedup takes nothing more; redundant packets do not go through
+Reorder. On a tunnel with an inner IPv6 address the inner packet must still
+fit the IPv6 minimum MTU of 1280. When the datagram capacity is below 1284,
+the 4 bytes do not fit, and the client turns dedup off for that connection
+instead of failing the tunnel. Without dedup the tunnel still works and the
+only cost is that copies reach the application, whereas an IPv6 tunnel below
+1280 cannot work at all. The client logs one line when it turns dedup off. It
+stays off for the rest of the connection, because a frame already made plain
+at the queue exit never gets its header back. While the capacity is not known
+yet, dedup is not used and nothing is decided. The server's tunnel MTU is not
+reduced, because it never sends Context ID 4.
