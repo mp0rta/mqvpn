@@ -26,6 +26,19 @@ typedef struct {
 /* events.list accepts type patterns of 1..47 bytes */
 #define TYPE_PATTERN_MAX 47
 
+/* The request writer refuses invalid UTF-8; ask it first so the user gets a usage error.
+ */
+static int
+utf8_valid(const char *s)
+{
+    yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
+    yyjson_mut_val *v = d ? yyjson_mut_str(d, s) : NULL;
+    char *out = v ? yyjson_mut_val_write_opts(v, 0, NULL, NULL, NULL) : NULL;
+    free(out);
+    yyjson_mut_doc_free(d);
+    return out != NULL;
+}
+
 static int
 parse_args(int argc, char **argv, events_args_t *a)
 {
@@ -44,7 +57,7 @@ parse_args(int argc, char **argv, events_args_t *a)
         } else if (strcmp(argv[i], "--type") == 0 && i + 1 < argc) {
             if (a->ntypes >= MAX_TYPES) return -1;
             size_t len = strlen(argv[i + 1]);
-            if (len < 1 || len > TYPE_PATTERN_MAX) return -1;
+            if (len < 1 || len > TYPE_PATTERN_MAX || !utf8_valid(argv[i + 1])) return -1;
             a->types[a->ntypes++] = argv[++i];
         } else {
             return -1;

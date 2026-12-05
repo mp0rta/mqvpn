@@ -950,6 +950,13 @@ if start_host h34 "$EV" --fake-provider --events 250; then
         rc=$?
         if [ "$rc" -eq 2 ]; then pass "T37b events --type (${#pat} bytes) -> exit 2"; else fail "T37b events --type (${#pat} bytes)" "exit=$rc (want 2)" "stderr: $(cat "$TMPD/err")"; fi
     done
+    badpat=$(printf 'path.\xff')
+    for jf in "" "--json"; do
+        # shellcheck disable=SC2086
+        "$CTL" --endpoint "$EV" $jf events --type "$badpat" >"$TMPD/out" 2>"$TMPD/err"
+        rc=$?
+        if [ "$rc" -eq 2 ]; then pass "T37d events ${jf:-text} --type invalid UTF-8 -> exit 2"; else fail "T37d events ${jf:-text} --type invalid UTF-8" "exit=$rc (want 2)" "stderr: $(cat "$TMPD/err")"; fi
+    done
     "$CTL" --endpoint "$EV" events --type "$p47" >"$TMPD/out" 2>"$TMPD/err"
     rc=$?
     if [ "$rc" -eq 0 ]; then pass "T37c events --type (47 bytes) -> exit 0"; else fail "T37c events --type (47 bytes)" "exit=$rc (want 0)" "stderr: $(cat "$TMPD/err")"; fi
