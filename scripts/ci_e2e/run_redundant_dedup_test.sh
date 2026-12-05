@@ -68,7 +68,7 @@ S4_MIN_PCT="${S4_MIN_PCT:-50}"
 cleanup() {
     local _rc=$?
     bench_cleanup
-    if (( _rc != 0 )); then
+    if (( _rc != 0 || SANITIZER_FAIL != 0 )); then
         echo "Logs preserved at: $LOG_DIR" >&2
     else
         rm -rf "$LOG_DIR"
@@ -236,9 +236,11 @@ send_numbered() {
     local sent="${LOG_DIR}/${tag}_send.out"
     local v6=()
     if [[ "$dst" == *:* ]]; then v6=(--v6); fi
+    # Twice the nominal duration covers a sender at the S4_MIN_PCT floor.
+    local tmo=$(( 2 * count / pps + 60 ))
 
     ip netns exec "$NS_SERVER" python3 "$SEQGEN" recv --port "$UDP_PORT" \
-        --count "$count" --bind "$dst" "${v6[@]}" --idle 3 >"$out" 2>"$err" &
+        --count "$count" --bind "$dst" "${v6[@]}" --idle 3 --timeout "$tmo" >"$out" 2>"$err" &
     local rpid=$!
     if ! wait_for 10 grep -F "ready" "$err"; then
         echo "  ERROR: receiver never became ready"; cat "$err"
