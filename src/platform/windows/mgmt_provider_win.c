@@ -79,14 +79,16 @@ prov_reorder_stats(void *ctx, mgmt_reorder_stats_t *out)
     out->ack_demote = rs.ack_demote_count;
     out->window_slide = rs.window_slide_count;
     out->residence_max_us = rs.residence_max_us;
+    out->buffered_p50_ms = mqvpn_reorder_latency_buffered_percentile(&rs, 0.50);
+    out->buffered_p99_ms = mqvpn_reorder_latency_buffered_percentile(&rs, 0.99);
     return MGMT_PROV_OK;
 }
 
 /* An ANSI-code-page string (adapter names come from the configuration, command line or
  * file, and are only passed to Wintun) as UTF-8; "" when it is not valid in that code
  * page or does not fit dst. */
-static void
-acp_to_utf8(const char *src, char *dst, size_t dstlen)
+void
+mgmt_win_acp_to_utf8(const char *src, char *dst, size_t dstlen)
 {
     WCHAR w[IFNAMSIZ];
     dst[0] = '\0';
@@ -159,7 +161,7 @@ prov_snapshot(void *ctx, mgmt_snapshot_t *out)
     /* client_session_start() fills server_ip_str whether or not routes are managed */
     snprintf(out->server_resolved, sizeof(out->server_resolved), "%s", p->server_ip_str);
 
-    acp_to_utf8(p->tun.name, out->tun_name, sizeof(out->tun_name));
+    mgmt_win_acp_to_utf8(p->tun.name, out->tun_name, sizeof(out->tun_name));
     out->tun_up = p->tun_up;
     if (p->tun_up) {
         out->tun_mtu = p->tun.mtu;
@@ -180,7 +182,7 @@ prov_snapshot(void *ctx, mgmt_snapshot_t *out)
         if (s->handle < 0) continue;
         d = &out->paths[out->n_paths++];
         d->handle = s->handle;
-        acp_to_utf8(s->iface, d->iface, sizeof(d->iface));
+        mgmt_win_acp_to_utf8(s->iface, d->iface, sizeof(d->iface));
         fmt_local_address(s->sock, d->local_address, sizeof(d->local_address));
     }
     return MGMT_PROV_OK;

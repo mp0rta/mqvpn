@@ -1049,7 +1049,7 @@ jobs:
                      test_tcp_lane test_tcp_lane_rto test_config test_conn_settings \
                      test_bind_posix_socket test_path_line \
                      mqvpnctl mgmt_endpoint_host mgmt_raw_client test_cmp_error test_cmp_endpoint \
-                     test_mgmt_dispatch test_mgmt_status test_mgmt_paths test_mgmt_stats test_mgmt_obs \
+                     test_mgmt_dispatch test_mgmt_status test_mgmt_paths test_mgmt_stats test_mgmt_events test_mgmt_obs \
                      test_mgmt_conn test_mgmt_listen test_ctl_rpc \
             -j "$(sysctl -n hw.ncpu)"
 

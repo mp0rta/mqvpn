@@ -11,6 +11,7 @@
 #include "cmp_error.h"
 #include "cmp_proto.h"
 #include "log.h"
+#include "mgmt_events.h"
 
 #include <errno.h>
 #include <stdint.h>
@@ -250,7 +251,8 @@ dir_remove(const char *path)
 #endif
 
 /* ---- fixture ---- */
-static mgmt_core_t k_core = {"9.9.9-test", NULL}; /* outlives g_ep */
+static mgmt_core_t k_core = {.endpoint_version = "9.9.9-test",
+                             .provider = NULL}; /* outlives g_ep */
 
 static struct event_base *g_eb;
 static mgmt_endpoint_t *g_ep;
@@ -1229,6 +1231,344 @@ conn_crlf_tolerated(void)
     fixture_stop();
 }
 
+/* ---- event notifications ---- */
+static void
+ev_start(const mgmt_conn_limits_t *lim)
+{
+    k_core.events = mgmt_events_new();
+    CHECK(k_core.events != NULL);
+    fixture_start(lim);
+}
+
+/* The endpoint goes first: the event log frees streams without touching connections. */
+static void
+ev_stop(void)
+{
+    fixture_stop();
+    mgmt_events_free(k_core.events);
+    k_core.events = NULL;
+}
+
+/* One event whose data.interface is `pad` bytes long. */
+static void
+emit_event(size_t pad)
+{
+    yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
+    yyjson_mut_val *o = yyjson_mut_obj(d);
+    char *s = malloc(pad + 1);
+    CHECK(d && o && s);
+    memset(s, 'x', pad);
+    s[pad] = 0;
+    if (pad) CHECK(yyjson_mut_obj_add_strcpy(d, o, "interface", s));
+    CHECK(mgmt_events_emit(k_core.events, 0, MGMT_SEV_INFO, "path.active", "m", d, o) !=
+          0);
+    free(s);
+    yyjson_mut_doc_free(d);
+}
+
+/* events.notify -> its sequence, stream.overflow -> 0, anything else -> -1 */
+static int64_t
+line_kind(const char *line, int64_t *dropped)
+{
+    yyjson_doc *d = yyjson_read(line, strlen(line), 0);
+    yyjson_val *root = d ? yyjson_doc_get_root(d) : NULL;
+    const char *m = root ? yyjson_get_str(yyjson_obj_get(root, "method")) : NULL;
+    yyjson_val *p = root ? yyjson_obj_get(root, "params") : NULL;
+    int64_t r = -1;
+    if (m && strcmp(m, "events.notify") == 0)
+        r = (int64_t)yyjson_get_uint(
+            yyjson_obj_get(yyjson_obj_get(p, "event"), "sequence"));
+    else if (m && strcmp(m, "stream.overflow") == 0) {
+        r = 0;
+        *dropped = (int64_t)yyjson_get_uint(yyjson_obj_get(p, "dropped_events"));
+    }
+    yyjson_doc_free(d);
+    return r;
+}
+
+static uint64_t
+do_subscribe(cl_t *c, int id, const char *params)
+{
+    char req[200], line[1024];
+    yyjson_doc *d;
+    uint64_t sid;
+    snprintf(req, sizeof(req),
+             "{\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":\"events.subscribe\","
+             "\"params\":%s}\n",
+             id, params);
+    CHECK(pump_send(c, req, strlen(req)) == 0);
+    CHECK(pump_recv_line(c, line, sizeof(line)) == 1);
+    CHECK(resp_id(line) == id && resp_err(line) == 0);
+    d = yyjson_read(line, strlen(line), 0);
+    sid = yyjson_get_uint(
+        yyjson_obj_get(yyjson_obj_get(yyjson_doc_get_root(d), "result"), "stream_id"));
+    yyjson_doc_free(d);
+    CHECK(sid != 0);
+    return sid;
+}
+
+static void
+do_cancel(cl_t *c, int id, uint64_t sid)
+{
+    char req[200];
+    snprintf(req, sizeof(req),
+             "{\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":\"stream.cancel\","
+             "\"params\":{\"stream_id\":%llu}}\n",
+             id, (unsigned long long)sid);
+    CHECK(pump_send(c, req, strlen(req)) == 0);
+}
+
+/* Run the loop a few times; nothing may arrive on c. */
+static void
+expect_silence(cl_t *c)
+{
+    char line[1024];
+    int i;
+    for (i = 0; i < 20; i++) {
+        loop_once();
+        CHECK(cl_try_line(c, line, sizeof(line)) == 0);
+    }
+}
+
+static void
+conn_notify_reaches_subscriber(void)
+{
+    mgmt_conn_limits_t lim;
+    cl_t *a, *b;
+    char line[1024], p[100];
+    int64_t dropped = 0;
+    puts("conn_notify_reaches_subscriber");
+    small_limits(&lim);
+    ev_start(&lim);
+    a = cl_new();
+    b = cl_new();
+    do_hello(a, 1);
+    do_hello(b, 1);
+    (void)do_subscribe(a, 2, "{}");
+    emit_event(0);
+    CHECK(pump_recv_line(a, line, sizeof(line)) == 1);
+    CHECK(line_kind(line, &dropped) == 1);
+    fmt_ping(p, sizeof(p), 7);
+    CHECK(pump_send(b, p, strlen(p)) == 0);
+    CHECK(pump_recv_line(b, line, sizeof(line)) == 1);
+    CHECK(resp_id(line) == 7 && resp_err(line) == 0);
+    cl_free(a);
+    cl_free(b);
+    ev_stop();
+}
+
+static void
+conn_subscribe_reply_precedes_replay(void)
+{
+    mgmt_conn_limits_t lim;
+    cl_t *c;
+    char req[300], line[1024];
+    int64_t dropped = 0, i;
+    puts("conn_subscribe_reply_precedes_replay");
+    small_limits(&lim);
+    ev_start(&lim);
+    for (i = 0; i < 3; i++)
+        emit_event(0);
+    c = cl_new();
+    do_hello(c, 1);
+    snprintf(req, sizeof(req),
+             "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"events.subscribe\","
+             "\"params\":{\"since\":0}}\n");
+    CHECK(pump_send(c, req, strlen(req)) == 0);
+    CHECK(pump_recv_line(c, line, sizeof(line)) == 1);
+    CHECK(resp_id(line) == 2 && resp_err(line) == 0);
+    for (i = 1; i <= 3; i++) {
+        CHECK(pump_recv_line(c, line, sizeof(line)) == 1);
+        CHECK(line_kind(line, &dropped) == i);
+    }
+    cl_free(c);
+    ev_stop();
+}
+
+static void
+conn_request_during_notifications(void)
+{
+    mgmt_conn_limits_t lim;
+    cl_t *c;
+    char line[1024];
+    int64_t dropped = 0, last = 0, k;
+    int i, status_ids = 0, cancel_reply = 0, after_cancel = 0;
+    uint64_t sid;
+    puts("conn_request_during_notifications");
+    small_limits(&lim);
+    ev_start(&lim);
+    c = cl_new();
+    do_hello(c, 1);
+    sid = do_subscribe(c, 2, "{}");
+    checks_on(lim.request_budget_per_loop, 1);
+    for (i = 0; i < 200 || !cancel_reply; i++) {
+        CHECK(i < 2000);
+        if (i < 200) emit_event(0);
+        if (i == 100) {
+            const char *r = "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"status.get\"}\n";
+            CHECK(pump_send(c, r, strlen(r)) == 0);
+        }
+        if (i == 200) do_cancel(c, 11, sid);
+        loop_once();
+        while (cl_try_line(c, line, sizeof(line))) {
+            if (cancel_reply) {
+                after_cancel++;
+            } else if (resp_id(line) == 10) {
+                status_ids++;
+            } else if (resp_id(line) == 11) {
+                cancel_reply = 1;
+            } else {
+                k = line_kind(line, &dropped);
+                CHECK(k > last);
+                last = k;
+            }
+        }
+    }
+    CHECK(status_ids == 1);
+    CHECK(last == 200);
+    for (i = 0; i < 5; i++)
+        emit_event(0);
+    for (i = 0; i < 20; i++) {
+        loop_once();
+        while (cl_try_line(c, line, sizeof(line)))
+            after_cancel++;
+    }
+    CHECK(after_cancel == 0);
+    checks_off();
+    cl_free(c);
+    ev_stop();
+}
+
+static void
+conn_slow_subscriber_is_bounded(void)
+{
+    mgmt_conn_limits_t lim;
+    cl_t *sub, *other;
+    char line[8192], p[100];
+    int64_t dropped = 0, k, last = 0, notified = 0, lost = 0;
+    uint64_t t0, end;
+    int i;
+    puts("conn_slow_subscriber_is_bounded");
+    small_limits(&lim);
+    ev_start(&lim);
+    sub = cl_new();
+    other = cl_new();
+    do_hello(sub, 1);
+    do_hello(other, 1);
+    (void)do_subscribe(sub, 2, "{}");
+    checks_on(lim.request_budget_per_loop, 1);
+    t0 = g_ticks;
+    for (i = 0; i < 1000; i++) {
+        emit_event(1023);
+        fmt_ping(p, sizeof(p), i + 10);
+        CHECK(pump_send(other, p, strlen(p)) == 0);
+        CHECK(pump_recv_line(other, line, sizeof(line)) == 1);
+        CHECK(resp_id(line) == i + 10);
+    }
+    CHECK(g_ticks - t0 >= 1000);
+    checks_off();
+    end = now_ms() + 3000;
+    while (notified + lost < 1000 && now_ms() < end) {
+        if (cl_try_line(sub, line, sizeof(line))) {
+            k = line_kind(line, &dropped);
+            if (k > 0) {
+                CHECK(k > last);
+                last = k;
+                notified++;
+            } else if (k == 0) {
+                lost += dropped;
+            } else {
+                CHECK(!"unexpected line");
+            }
+        } else {
+            loop_once();
+        }
+    }
+    CHECK(notified + lost == 1000);
+    CHECK(lost > 0);
+    cl_free(sub);
+    cl_free(other);
+    ev_stop();
+}
+
+static void
+conn_subscriber_disconnects(void)
+{
+    mgmt_conn_limits_t lim;
+    cl_t *a, *b;
+    uint64_t end;
+    int i;
+    puts("conn_subscriber_disconnects");
+    small_limits(&lim);
+    ev_start(&lim);
+    a = cl_new();
+    b = cl_new();
+    do_hello(a, 1);
+    do_hello(b, 1);
+    (void)do_subscribe(a, 2, "{}");
+    CHECK(counters().open == 2);
+    cl_free(a);
+    end = now_ms() + 2000;
+    while (counters().open != 1 && now_ms() < end)
+        loop_once();
+    CHECK(counters().open == 1);
+    for (i = 0; i < 3; i++) {
+        emit_event(0);
+        loop_once();
+    }
+    CHECK(counters().open == 1);
+    cl_free(b);
+    ev_stop();
+}
+
+static void
+conn_endpoint_free_with_subscribers(void)
+{
+    mgmt_conn_limits_t lim;
+    cl_t *a, *b;
+    puts("conn_endpoint_free_with_subscribers");
+    small_limits(&lim);
+    ev_start(&lim);
+    a = cl_new();
+    b = cl_new();
+    do_hello(a, 1);
+    do_hello(b, 1);
+    (void)do_subscribe(a, 2, "{}");
+    (void)do_subscribe(b, 2, "{}");
+    emit_event(0);
+    mgmt_endpoint_free(g_ep);
+    g_ep = NULL;
+    g_l = NULL;
+    mgmt_events_free(k_core.events);
+    k_core.events = NULL;
+    event_base_loop(g_eb, EVLOOP_NONBLOCK);
+    cl_free(a);
+    cl_free(b);
+    fixture_stop();
+}
+
+static void
+conn_cancel_stops_delivery(void)
+{
+    mgmt_conn_limits_t lim;
+    cl_t *c;
+    char line[1024];
+    uint64_t sid;
+    puts("conn_cancel_stops_delivery");
+    small_limits(&lim);
+    ev_start(&lim);
+    c = cl_new();
+    do_hello(c, 1);
+    sid = do_subscribe(c, 2, "{}");
+    do_cancel(c, 3, sid);
+    CHECK(pump_recv_line(c, line, sizeof(line)) == 1);
+    CHECK(resp_id(line) == 3 && resp_err(line) == 0);
+    emit_event(0);
+    expect_silence(c);
+    cl_free(c);
+    ev_stop();
+}
+
 int
 main(void)
 {
@@ -1256,6 +1596,13 @@ main(void)
     conn_peer_closes_mid_response();
     conn_endpoint_free_with_open_connections();
     conn_crlf_tolerated();
+    conn_notify_reaches_subscriber();
+    conn_subscribe_reply_precedes_replay();
+    conn_request_during_notifications();
+    conn_slow_subscriber_is_bounded();
+    conn_subscriber_disconnects();
+    conn_endpoint_free_with_subscribers();
+    conn_cancel_stops_delivery();
     if (g_failed) {
         fprintf(stderr, "%d check(s) failed\n", g_failed);
         return 1;

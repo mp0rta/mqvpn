@@ -21,7 +21,8 @@ describes CMP version `1.0`.
 - **Messages:** JSON-RPC 2.0 over that framing (see section 3).
 - **Connection:** persistent. A connection carries any number of requests.
   One request is processed at a time per connection, and replies come back in
-  request order.
+  request order. A connection that subscribes to events also receives
+  notification lines (section 3).
 - **Handshake:** the first request on a connection is `system.hello`. The
   endpoint closes a connection that has not completed it within 5 seconds.
 - **Limits:** a request line is at most 64 KiB (65 536 bytes) and a response
@@ -107,6 +108,19 @@ An error reply:
   is `null` when the request has no readable `id` (missing, or not an integer or a
   string) or when the line is rejected before it is parsed (a line over 64 KiB).
 
+A notification from the endpoint has a `method` and no `id`:
+
+```json
+{"jsonrpc":"2.0","method":"events.notify","params":{"stream_id":1,"event":{...}}}
+```
+
+- The endpoint sends notifications only on a connection that has subscribed
+  to events (section 8). The methods are `events.notify` and
+  `stream.overflow`.
+- A notification is always a line of its own. It never appears inside a reply.
+- A notification can arrive between a request and its reply. Tell the two
+  apart by the `id` member: a reply has one, a notification does not.
+
 The examples in this document are pretty-printed. On the wire every message is
 one line.
 
@@ -133,7 +147,7 @@ one line.
   "endpoint_version": "0.21.0",
   "cmp_version": "1.0",
   "role": "admin",
-  "capabilities": ["status", "paths", "stats"]
+  "capabilities": ["status", "paths", "stats", "events"]
 }
 ```
 
@@ -207,7 +221,8 @@ The table has 27 codes. An endpoint sends only some of them today:
 - **-32005 `TIMEOUT`** is produced by `mqvpnctl` for its own timeouts. The
   endpoint does not send it. **-32006 `UNSUPPORTED`** is reserved for a
   platform that cannot provide a method; no current platform returns it.
-- **1000 and 1009** are the domain errors of the read methods (section 6).
+- **1000** is the only domain error of the event methods. The read methods
+  return **1000 and 1009** (section 6).
 - **1006, 1007, 1012, 1013, 1014** appear in `session.last_error` of the
   current client (section 7). **1004** is reserved for it: the current client
   does not set it, and a client of this API must still handle it.
@@ -230,6 +245,9 @@ The table has 27 codes. An endpoint sends only some of them today:
 | `stats.get`           | `stats`    | none   | Traffic counters. |
 | `stats.hybrid`        | `stats`    | none   | Hybrid TCP lane counters. |
 | `stats.reorder`       | `stats`    | none   | Reorder buffer counters. |
+| `events.list`         | `events`   | `since`, `limit`, `types` | Events from the event log (section 8). |
+| `events.subscribe`    | `events`   | `since`, `types` | Receive events as notifications. |
+| `stream.cancel`       | `events`   | `stream_id` | End the subscription. |
 
 A method that is not in the table returns `method not found` (-32601).
 
@@ -242,6 +260,9 @@ The state is in the result. The only domain errors the read methods return are:
   when the client has not been created yet: `unavailable` (1000).
   `status.get` answers without a client: it reports the session state
   `starting` (see section 6.4 for when a client can report it).
+- `events.list` and `events.subscribe` when the client could not allocate its
+  event log at start (out of memory): `unavailable` (1000). The capability
+  `events` is still listed.
 
 Every read method can also return the protocol errors of section 5, for
 example `invalid params` for a `params` that is not an object, or
@@ -258,7 +279,7 @@ example `invalid params` for a `params` that is not an object, or
 ### 6.2 `system.capabilities`
 
 ```json
-{"capabilities":["status","paths","stats"]}
+{"capabilities":["status","paths","stats","events"]}
 ```
 
 ### 6.3 `system.ping`
@@ -588,8 +609,8 @@ lane carries nothing.
 
 ### 6.10 `stats.reorder`
 
-No parameters. All members are counters of the reorder buffer. They are 0 when
-the buffer is not in use.
+No parameters. The members describe the reorder buffer. They are 0 when the
+buffer is not in use.
 
 ```json
 {
@@ -607,9 +628,160 @@ the buffer is not in use.
   "gap_reset": 0,
   "ack_demote": 0,
   "window_slide": 0,
-  "residence_max_us": 0
+  "residence_max_us": 0,
+  "buffered_p50_ms": 0.0,
+  "buffered_p99_ms": 0.0
 }
 ```
+
+The first 15 members are integers. `buffered_p50_ms` and `buffered_p99_ms`
+are the median and the 99th percentile of the time a packet waited in the
+buffer, in milliseconds, as numbers with a fraction. They count only packets
+that the buffer delivered after holding them, not packets that passed in
+order. The times come from a histogram: a value is the upper bound of its
+bucket (1, 2, 4, 8, 16, 32, 64, 128, 256 or 512 ms), or the longest wait
+(`residence_max_us` in milliseconds) above 512 ms. Both are 0 when no packet
+was held.
+
+### 6.11 `events.list`
+
+Reads events from the event log (section 8), oldest first.
+
+| Param   | Type             | Required | Description |
+|---------|------------------|----------|-------------|
+| `since` | integer          | no       | Return only events with a `sequence` greater than this. Default 0 (from the oldest event in the log). |
+| `limit` | integer          | no       | The most events to return: 1 to 100. Default 100. |
+| `types` | array of strings | no       | Return only events whose `type` matches one of these patterns (section 8.3). 1 to 16 patterns. Without it, every type is returned. |
+
+**Request**
+
+```json
+{"jsonrpc":"2.0","id":2,"method":"events.list","params":{"since":5,"limit":2}}
+```
+
+**Result**
+
+```json
+{
+  "events": [
+    {
+      "sequence": 6,
+      "timestamp": "2026-12-04T15:39:55.312Z",
+      "severity": "info",
+      "type": "session.authenticating",
+      "message": "Session state changed to authenticating",
+      "data": {"state": "authenticating", "previous_state": "connecting"}
+    },
+    {
+      "sequence": 7,
+      "timestamp": "2026-12-04T15:39:55.468Z",
+      "severity": "info",
+      "type": "path.active",
+      "message": "Path state changed to active",
+      "data": {"handle": 1, "interface": "eth0", "state": "active"}
+    }
+  ],
+  "oldest_sequence": 1,
+  "latest_sequence": 11
+}
+```
+
+| Member | Description |
+|--------|-------------|
+| `events` | The matching events, in `sequence` order. Empty when there is none. |
+| `oldest_sequence` | The `sequence` of the oldest event in the log. 0 when the log is empty. |
+| `latest_sequence` | The `sequence` of the newest event in the log. 0 when the log is empty. |
+
+- When `since` is older than the log, reading starts at `oldest_sequence`.
+  When `since` is `latest_sequence` or greater, `events` is empty.
+- `limit` counts the returned events, after the `types` filter.
+- To read everything, repeat the call with `since` set to the `sequence` of
+  the last event returned, until `events` is empty.
+
+**Errors**
+
+| Code | When |
+|------|------|
+| -32602 `invalid params` | `since` is not an integer of 0 or more, `limit` is not an integer from 1 to 100, or `types` is not an array of 1 to 16 strings of 1 to 47 bytes. `error.data.details.param` names the parameter. |
+| 1000 `unavailable` | The client has no event log. |
+
+### 6.12 `events.subscribe`
+
+Asks the endpoint to send each new event on this connection as an
+`events.notify` notification.
+
+| Param   | Type             | Required | Description |
+|---------|------------------|----------|-------------|
+| `since` | integer          | no       | Also send the events in the log with a `sequence` greater than this, before the new ones. Without it, only events recorded after the subscription are sent. |
+| `types` | array of strings | no       | Send only events whose `type` matches one of these patterns (section 8.3). Same rules as in `events.list`. |
+
+**Request**
+
+```json
+{"jsonrpc":"2.0","id":3,"method":"events.subscribe","params":{"since":11}}
+```
+
+**Result**
+
+```json
+{"stream_id":1,"latest_sequence":11}
+```
+
+- `stream_id` identifies the subscription in the notifications and in
+  `stream.cancel`.
+- `latest_sequence` is the newest `sequence` in the log at the time of the
+  reply.
+- The reply comes before the first notification.
+- The subscription ends with `stream.cancel` or when the connection closes.
+- A connection has at most one subscription. A second `events.subscribe` on
+  the same connection returns `busy` (-32004). Open another connection for a
+  second subscription.
+
+A notification for one event:
+
+```json
+{"jsonrpc":"2.0","method":"events.notify","params":{"stream_id":1,"event":{"sequence":12,"timestamp":"2026-12-04T15:39:56.031Z","severity":"info","type":"path.active","message":"Path state changed to active","data":{"handle":2,"interface":"wlan0","state":"active"}}}}
+```
+
+`event` is an event record (section 8.1). For `stream.overflow`, see
+section 8.5.
+
+**Errors**
+
+| Code | When |
+|------|------|
+| -32602 `invalid params` | `since` or `types` is not valid (as in `events.list`). |
+| -32004 `busy` | This connection already has a subscription. |
+| 1000 `unavailable` | The client has no event log. |
+
+### 6.13 `stream.cancel`
+
+Ends the subscription of this connection.
+
+| Param       | Type    | Required | Description |
+|-------------|---------|----------|-------------|
+| `stream_id` | integer | yes      | The `stream_id` from `events.subscribe`. |
+
+**Request**
+
+```json
+{"jsonrpc":"2.0","id":4,"method":"stream.cancel","params":{"stream_id":1}}
+```
+
+**Result**
+
+```json
+{}
+```
+
+Notifications that are still queued are discarded, and no notification
+follows the reply. The connection stays open and can subscribe again.
+
+**Errors**
+
+| Code | When |
+|------|------|
+| -32602 `invalid params` | `stream_id` is missing, is not an integer, or is not the subscription of this connection. `error.data.details.param` is `"stream_id"`. |
 
 ---
 
@@ -636,7 +808,150 @@ the buffer is not in use.
 
 ---
 
-## 8. Compatibility
+## 8. Events
+
+The client records each change of the session state and of a path's state as
+an event, in an event log. A program reads the log with `events.list` and
+receives new events with `events.subscribe`.
+
+- The log keeps the newest 1024 events. When it is full, each new event
+  replaces the oldest one.
+- Recording starts when the client process starts, before the endpoint opens,
+  so the first events of a session are in the log when a program connects.
+- The log lives in the client process. When the client restarts, the log is
+  empty and `sequence` starts again at 1.
+
+### 8.1 Event record
+
+```json
+{"sequence":9,"timestamp":"2026-12-04T15:39:55.500Z","severity":"info","type":"session.connected","message":"Session state changed to connected","data":{"state":"connected","previous_state":"tunnel_ready"}}
+```
+
+| Member | Description |
+|--------|-------------|
+| `sequence` | Number of the event: 1 for the first event after the client starts, then one more for each event, whatever its type. |
+| `timestamp` | Time the event was recorded, UTC, millisecond resolution, in the format of `status.get`'s `timestamp`. It follows the system clock, so a clock change can make it go backwards. Use `sequence` for the order. |
+| `severity` | `info`, `warning` or `error`. |
+| `type` | What happened (section 8.2). |
+| `message` | Short English text for display. It can change between releases. Branch on `type`, not on `message`. |
+| `data` | An object with the details of the event. Its members depend on `type`; `{}` when there are none. |
+
+### 8.2 Event types
+
+| Type | Severity | `data` members |
+|------|----------|----------------|
+| `client.started` | `info` | none |
+| `session.connecting`, `session.authenticating`, `session.tunnel_ready`, `session.connected` | `info` | `state`, `previous_state` |
+| `session.reconnecting` | `warning` | `state`, `previous_state`, `last_error` |
+| `session.closed` | `error` when `last_error` is not null, otherwise `info` | `state`, `previous_state`, `last_error` |
+| `session.reconnect_scheduled` | `info` | `delay_seconds`, `next_retry_at` |
+| `path.adding`, `path.active`, `path.standby` | `info` | `handle`, `interface`, `state` |
+| `path.degraded`, `path.closed` | `warning` | `handle`, `interface`, `state` |
+
+- `client.started` is the first event the client records. It is recorded
+  once, when the client process starts.
+- A `session.*` event is recorded when the session state changes. The part
+  after `session.` is the new state, in the words of `session.state` in
+  `status.get` (section 6.4). `state` is the new state and `previous_state`
+  the old one. The first `session.connecting` has `previous_state` set to
+  `starting`. No `session.starting` event is recorded.
+- `last_error` is `null` or `{"code": <number>, "message": "<text>"}`, the
+  same value as `session.last_error` (section 7).
+- `session.reconnect_scheduled` is recorded when the client sets the time of
+  its next attempt. `delay_seconds` is the wait in seconds and `next_retry_at`
+  the instant the attempt starts, on the clock of `timestamp`.
+- A `path.*` event is recorded when the state of a path changes. The part
+  after `path.` is the new state, in the words of a path's `state` (section
+  6.6). `handle` is the path's `handle`, `interface` the name of its network
+  interface (`""` when it is not known or not valid UTF-8; on Windows it is
+  converted to UTF-8), and `state` the new state.
+
+Example `data` members:
+
+```json
+{"state":"reconnecting","previous_state":"connected","last_error":{"code":1012,"message":"connection closed"}}
+```
+
+```json
+{"delay_seconds":5,"next_retry_at":"2026-12-04T15:41:07.204Z"}
+```
+
+```json
+{"handle":2,"interface":"wlan0","state":"closed"}
+```
+
+### 8.3 Type patterns
+
+The `types` parameter of `events.list` and `events.subscribe` takes patterns:
+
+- an exact type, such as `session.connected`;
+- `*`, which matches every type;
+- a prefix followed by `.*`, such as `path.*`, which matches every type that
+  starts with the prefix and the dot.
+
+An event is returned when it matches at least one pattern. A pattern that
+matches no type is not an error.
+
+### 8.4 Order
+
+- `sequence` gives the order in which the client recorded the events.
+- In a session, the path the connection starts on reports `path.active`
+  (`path.standby` when it is a backup path) before `session.tunnel_ready`,
+  and so before `session.connected`. The other paths become active after
+  `session.connected`.
+- A path event is recorded for each internal step of a path, and several
+  steps share one state. The same type can therefore follow itself for one
+  path, for example two `path.adding` events.
+- When a reconnect is scheduled, `session.reconnect_scheduled` follows
+  `session.reconnecting`. A client must not wait for it.
+
+### 8.5 Subscriptions and overflow
+
+After `events.subscribe`, the endpoint sends each matching event as an
+`events.notify` notification (section 6.12).
+
+- The reply to `events.subscribe` comes before the first notification.
+- The connection can still send requests. Their replies come back in request
+  order, and notifications can come between them (section 3).
+- A connection has one subscription at most.
+- The endpoint keeps a queue of notifications for each subscription: up to 256
+  events and 256 KiB. A program that reads slowly fills it. When the queue is
+  full, new events are not queued; the endpoint counts them instead.
+
+The endpoint reports the count in a `stream.overflow` notification, which it
+sends before the events still in the queue:
+
+```json
+{"jsonrpc":"2.0","method":"stream.overflow","params":{"stream_id":1,"dropped_events":42}}
+```
+
+The events still in the queue are older than the dropped ones, and the events
+queued after the notification are newer. The notification does not say where
+the gap is: compare `sequence` numbers to find it, and read the missing events
+again with `events.list`. An event that has left the log (section 8) cannot be
+read again.
+
+### 8.6 Following events without missing any
+
+On one connection:
+
+1. Call `events.list` with `since` set to 0, or to the last `sequence` the
+   program has seen. Repeat with `since` set to the last `sequence` returned
+   until `events` is empty.
+2. Call `events.subscribe` with `since` set to the last `sequence` seen. The
+   endpoint first sends the events recorded since then, then each new one.
+3. If a `stream.overflow` arrives, read the missing events with `events.list`
+   on the same connection, and skip a notification whose `sequence` the
+   program has already seen.
+
+Because `since` in step 2 covers the events recorded between steps 1 and 2,
+no event is missed and none is received twice. Use the same `types` in every
+call. `mqvpnctl events --follow` does steps 1 and 2 only: on an overflow it
+reports the dropped count and carries on, without reading the missing events.
+
+---
+
+## 9. Compatibility
 
 Within one CMP major version (`1.x`):
 
@@ -646,6 +961,9 @@ Within one CMP major version (`1.x`):
   compatible changes. A client must ignore members it does not know. It must
   treat a `session.last_error` code it does not know like 1014.
 - A new method is announced in `capabilities`.
+- Adding event types and adding members to an event's `data` are compatible
+  changes. A client must ignore event types and `data` members it does not
+  know, and must not treat the list of types in section 8.2 as complete.
 
 A change that breaks these rules uses a new major version. A client uses it
 only when it offers that version in `cmp_versions` (section 4); a client that
@@ -653,7 +971,7 @@ does not gets `protocol incompatible`.
 
 ---
 
-## 9. `mqvpnctl`
+## 10. `mqvpnctl`
 
 `mqvpnctl` is a command-line client of this API. It does not link the mqvpn
 library; it speaks the protocol of this document.
@@ -670,9 +988,36 @@ mqvpnctl [--endpoint EP] [--timeout SEC] [--json] <command>
 | `paths show HANDLE\|IFACE` | `path.list` |
 | `stats` | `stats.get` |
 | `stats hybrid`, `stats reorder` | `stats.hybrid`, `stats.reorder` |
+| `status --watch [--interval SEC]` | `status.get`, repeated |
+| `events [--since N] [--type PATTERN]... [--follow]` | `events.list`, then `events.subscribe` with `--follow` |
 
-Every command opens a connection, sends `system.hello` with `cmp_versions`
-set to `["1.0"]`, sends one request and closes the connection.
+Every command opens a connection and sends `system.hello` with
+`cmp_versions` set to `["1.0"]`. Most commands then send one request and close
+the connection. The others:
+
+- `status --watch` keeps the connection and sends `status.get` every
+  `--interval` seconds (1 to 3600, default 2) and prints each result. It runs
+  until it is interrupted, an error occurs, or the endpoint closes the
+  connection (`endpoint closed the connection`, exit code 1). Without `--json`, it adds
+  the line `Rate: rx <X> Mbit/s, tx <Y> Mbit/s` after `Uptime`. `mqvpnctl`
+  computes it from `traffic.rx_bytes` and `traffic.tx_bytes` of two results
+  in a row (1 Mbit/s = 1 000 000 bit/s). The first round, and a round where a
+  counter went down, print `Rate: -`. On Linux and macOS, with text output
+  on a terminal, the screen is cleared before each round; otherwise rounds
+  are separated by an empty line.
+  `--interval` without `--watch` is a usage error.
+- `events` calls `events.list` with `limit` 100 until a page is empty, and
+  prints each event. `--since N` starts the list after sequence `N`; with
+  `--follow`, later events are printed whatever their sequence.
+  `--type PATTERN` (up to 16 times) is passed as `types` (section 8.3).
+  With `--follow` it then calls `events.subscribe` on the same connection,
+  with `since` set to the last sequence printed (section 8.6), and
+  prints each notification until the endpoint closes the connection
+  (exit code 1). `--follow` has no time limit.
+  Without `--json`, each event is one line,
+  `TIMESTAMP SEVERITY TYPE MESSAGE`, followed by ` (INTERFACE)` for a path
+  event that has an interface name, and a `stream.overflow` prints `mqvpnctl: N events were dropped` on
+  stderr.
 
 | Option | Description |
 |--------|-------------|
@@ -709,6 +1054,13 @@ The codes 3 and 7 are not used.
   `path.list`), `paths show` (one path object, as in `path.get`) and `stats` it is the
   `result` member of the reply, unchanged. `version --json` prints a summary
   object, shown below. Nothing is printed on stderr.
+- `status --watch --json` prints one such line for each round.
+- `events --json` prints one line with every event read:
+  `{"schema_version":"1.0","events":[...],"oldest_sequence":<n>,"latest_sequence":<n>}`.
+  `oldest_sequence` comes from the first `events.list` reply and
+  `latest_sequence` from the last one.
+- `events --follow --json` prints one event record (section 8.1) per line, and
+  `{"overflow":{"dropped_events":<n>}}` for a `stream.overflow`.
 - **Failure:** one line on stdout and nothing on stderr:
   `{"error":{"code":<number>,"message":"<text>","data":{"name":"<NAME>"}}}`.
   For an error returned by the endpoint, the `error` object is copied from the
@@ -744,7 +1096,7 @@ for a name.
     "version": "0.21.0",
     "cmp_version": "1.0",
     "role": "admin",
-    "capabilities": ["status", "paths", "stats"]
+    "capabilities": ["status", "paths", "stats", "events"]
   }
 }
 ```

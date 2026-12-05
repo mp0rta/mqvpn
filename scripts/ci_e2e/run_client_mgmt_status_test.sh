@@ -20,6 +20,14 @@
 #   S4   server back: connected, reconnect_count 1, last_error null
 #   S5   server unreachable: status.get answers before the first connection
 #
+# Event log (mqvpnctl --json events, and events --follow --json for S2-S4):
+#   S1e  client.started, session.connecting, session.connected in order; two path.active
+#   S2e  the removed interface's path.closed
+#   S3e  session.reconnecting with last_error 1012, then session.reconnect_scheduled
+#   S4e  a second session.connected; sequences are 1.. without gaps
+#   S4f  events --follow --json, started once the client is connected, saw every
+#        event up to path.closed once, in order
+#
 # Usage: sudo ./run_client_mgmt_status_test.sh [path-to-mqvpn-binary]
 #        (mqvpnctl is looked up next to the binary)
 
@@ -162,6 +170,45 @@ check() {
     fi
 }
 
+# events_get: the event log (mqvpnctl --json events) to $WORK_DIR/events.json as the
+# list of records. Returns non-zero when mqvpnctl or the reply fails.
+events_get() {
+    local out
+    out=$("$CTL" --endpoint "$SOCK" --timeout 3 --json events 2>/dev/null) || return 1
+    printf '%s\n' "$out" >"$WORK_DIR/events.raw"
+    python3 -c '
+import json, sys
+json.dump(json.loads(open(sys.argv[1]).read())["events"], open(sys.argv[2], "w"))
+' "$WORK_DIR/events.raw" "$WORK_DIR/events.json" 2>/dev/null
+}
+
+# check_events <name> <python body over ev = the records; sets ok = True/False>:
+# PASS when ok holds. subseq(list) = the types occur in this order (not
+# necessarily adjacent).
+check_events() {
+    local name="$1" body="$2" v
+    if ! events_get; then
+        fail "$name" "mqvpnctl events did not answer"
+        return
+    fi
+    v=$(python3 -c '
+import json, sys
+ev = json.load(open(sys.argv[1]))
+types = [e["type"] for e in ev]
+def subseq(want):
+    it = iter(types)
+    return all(any(t == w for t in it) for w in want)
+ok = False
+exec(sys.argv[2])
+print(ok)
+' "$WORK_DIR/events.json" "$body" 2>&1)
+    if [ "$v" = "True" ]; then
+        pass "$name"
+    else
+        fail "$name" "result: $v" "types: $(python3 -c 'import json,sys; print([e["type"] for e in json.load(open(sys.argv[1]))])' "$WORK_DIR/events.json" 2>&1)"
+    fi
+}
+
 write_client_config() {
     local extra_iface="$1" address="$2" path_a="${3-$VETH_A0}"
     cat >"${WORK_DIR}/client.conf" <<CONF
@@ -278,6 +325,9 @@ if status_get; then
     echo "--- S1 status.get ---"
     python3 -m json.tool "$WORK_DIR/status.json"
 fi
+# the first path goes active before the session is connected, the second after it
+check_events "S1e client.started, connecting, connected in order, two path.active" '
+ok = subseq(["client.started", "session.connecting", "session.connected"]) and types.count("path.active") == 2'
 # The pre-shared key must not appear anywhere in a reply (substring on purpose).
 # A case pattern, not a pipe into grep -q, and the failure never prints the key.
 if status_get; then
@@ -324,10 +374,15 @@ echo ""
 echo "=== S2-S4: path loss, server loss, server back ==="
 write_client_config "" "${SERVER_ADDR}:4433"
 start_client
+FOLLOW_PID=""
 if ! wait_status 20 "$READY"; then
     fail "S2-S4 setup: client did not reach connected with two active paths"
     dump_status
 else
+    # one capture across the server loss and the reconnect
+    "$CTL" --endpoint "$SOCK" --json events --follow >"$WORK_DIR/follow.out" \
+        2>"$WORK_DIR/follow.err" &
+    FOLLOW_PID=$!
     echo "Stopping server (PID $SERVER_PID)..."
     stop_and_check_sanitizer "$SERVER_PID" "server" "$SERVER_LOG" || SANITIZER_FAIL=1
     SERVER_PID=""
@@ -347,13 +402,45 @@ else
         python3 -m json.tool "$WORK_DIR/status.json"
     fi
 
+    check_events "S3e session.reconnecting (last_error 1012) then session.reconnect_scheduled" '
+r = [e for e in ev if e["type"] == "session.reconnecting"]
+ok = bool(r) and r[0]["data"]["last_error"]["code"] == 1012 and subseq(["session.reconnecting", "session.reconnect_scheduled"])'
+
     start_server
     check "S4  server back: connected, reconnect_count 1, last_error null" 60 \
         "r['session']['state']=='connected' and r['session']['reconnect_count']==1 and r['session']['last_error'] is None and r['session']['next_retry_at'] is None"
 
+    check_events "S4e second session.connected, sequences 1.. without gaps" '
+ok = types.count("session.connected") == 2 and [e["sequence"] for e in ev] == list(range(1, len(ev) + 1))'
+
     ip netns exec "$NS_CLIENT" ip link del "$VETH_A0"
     check "S2  removed path stays listed: closed, interface kept" 10 \
         "any(p['interface']=='${VETH_A0}' and p['state']=='closed' for p in r['paths'])"
+    check_events "S2e path.closed for ${VETH_A0}" "
+ok = any(e['type'] == 'path.closed' and e['data']['interface'] == '${VETH_A0}' for e in ev)"
+    # the follow output must reach the last event the list saw, with no gap or repeat
+    follow_ok=0
+    for _ in $(seq 1 50); do
+        if python3 -c '
+import json, sys
+last = json.load(open(sys.argv[1]))[-1]["sequence"]
+seq = [json.loads(l)["sequence"] for l in open(sys.argv[2]).read().splitlines()]
+sys.exit(0 if seq == list(range(1, len(seq) + 1)) and len(seq) >= last else 1)
+' "$WORK_DIR/events.json" "$WORK_DIR/follow.out" 2>/dev/null; then
+            follow_ok=1
+            break
+        fi
+        sleep 0.1
+    done
+    if [ "$follow_ok" -eq 1 ]; then
+        pass "S4f events --follow --json: every sequence once, in order, up to the last listed"
+    else
+        fail "S4f events --follow --json" "follow.out sequences: $(python3 -c 'import json,sys; print([json.loads(l)["sequence"] for l in open(sys.argv[1]).read().splitlines()])' "$WORK_DIR/follow.out" 2>&1)" "stderr: $(cat "$WORK_DIR/follow.err")"
+    fi
+fi
+if [ -n "$FOLLOW_PID" ]; then
+    kill "$FOLLOW_PID" 2>/dev/null
+    wait "$FOLLOW_PID" 2>/dev/null
 fi
 stop_client
 

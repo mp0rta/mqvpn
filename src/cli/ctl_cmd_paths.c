@@ -105,7 +105,8 @@ show(const ctl_opts_t *o, const char *arg)
 int
 ctl_cmd_paths(const ctl_opts_t *o, int argc, char **argv)
 {
-    if (argc == 2 && strcmp(argv[0], "show") == 0) return show(o, argv[1]);
+    if (argc == 2 && strcmp(argv[0], "show") == 0)
+        return argv[1][0] == '-' ? -1 : show(o, argv[1]);
     if (argc != 0) return -1;
     ctl_reply_t r;
     int rc = ctl_oneshot(o, "path.list", NULL, NULL, &r);

@@ -378,6 +378,86 @@ rpc_connect_enoent(void)
     CHECK(se == CTL_SOCK_E_NOENT);
 }
 
+static void
+read_notification_ok(void)
+{
+    pair_t p;
+    pair_open(&p);
+    peer_write(&p, "{\"jsonrpc\":\"2.0\",\"method\":\"events.notify\","
+                   "\"params\":{\"stream_id\":3}}\n");
+    yyjson_doc *doc = NULL;
+    const char *method = NULL;
+    yyjson_val *params = NULL;
+    ctl_sock_err_t se = CTL_SOCK_OK;
+    CHECK(ctl_rpc_read_notification(&p.s, 1000, &doc, &method, &params, &se) ==
+          CTL_RPC_OK);
+    CHECK(strcmp(method, "events.notify") == 0);
+    CHECK(yyjson_get_sint(yyjson_obj_get(params, "stream_id")) == 3);
+    yyjson_doc_free(doc);
+    pair_close(&p);
+}
+
+static void
+read_notification_rejects_reply(void)
+{
+    pair_t p;
+    pair_open(&p);
+    peer_write(&p, "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{}}\n");
+    yyjson_doc *doc = NULL;
+    const char *method = NULL;
+    yyjson_val *params = NULL;
+    ctl_sock_err_t se = CTL_SOCK_OK;
+    CHECK(ctl_rpc_read_notification(&p.s, 1000, &doc, &method, &params, &se) ==
+          CTL_RPC_E_PROTOCOL);
+    pair_close(&p);
+}
+
+static void
+read_notification_timeout(void)
+{
+    pair_t p;
+    pair_open(&p);
+    yyjson_doc *doc = NULL;
+    const char *method = NULL;
+    yyjson_val *params = NULL;
+    ctl_sock_err_t se = CTL_SOCK_OK;
+    CHECK(ctl_rpc_read_notification(&p.s, 50, &doc, &method, &params, &se) ==
+          CTL_RPC_E_TIMEOUT);
+    CHECK(se == CTL_SOCK_E_TIMEOUT);
+    pair_close(&p);
+}
+
+static void
+read_notification_eof(void)
+{
+    pair_t p;
+    pair_open(&p);
+    close(p.peer);
+    p.peer = -1;
+    yyjson_doc *doc = NULL;
+    const char *method = NULL;
+    yyjson_val *params = NULL;
+    ctl_sock_err_t se = CTL_SOCK_OK;
+    CHECK(ctl_rpc_read_notification(&p.s, 1000, &doc, &method, &params, &se) ==
+          CTL_RPC_E_SOCK);
+    CHECK(se == CTL_SOCK_E_EOF);
+    pair_close(&p);
+}
+
+static void
+rate_bps(void)
+{
+    uint64_t bps = 7;
+    CHECK(ctl_rate_bps(0, 125000, 1000, &bps) == 1 && bps == 1000000);
+    CHECK(ctl_rate_bps(1000, 1000, 500, &bps) == 1 && bps == 0);
+    CHECK(ctl_rate_bps(10, 5, 1000, &bps) == 0);
+    CHECK(ctl_rate_bps(0, 1, 0, &bps) == 0);
+    CHECK(ctl_rate_bps(0, 1, -5, &bps) == 0);
+    /* a 64-bit delta does not overflow the intermediate product */
+    CHECK(ctl_rate_bps(0, 1ULL << 60, 1000, &bps) == 1 && bps == 1ULL << 63);
+    CHECK(ctl_rate_bps(0, UINT64_MAX, 1000, &bps) == 1 && bps == UINT64_MAX);
+}
+
 int
 main(void)
 {
@@ -394,7 +474,12 @@ main(void)
     rpc_eof();
     rpc_hello_params_shape();
     exit_code_table();
+    rate_bps();
     rpc_connect_enoent();
+    read_notification_ok();
+    read_notification_rejects_reply();
+    read_notification_timeout();
+    read_notification_eof();
     printf("test_ctl_rpc: all passed\n");
     return 0;
 }

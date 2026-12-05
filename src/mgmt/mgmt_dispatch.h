@@ -17,11 +17,19 @@ const char *mgmt_role_name(mgmt_role_t r); /* "user" / "admin" */
 typedef struct mgmt_core {
     const char *endpoint_version;
     const struct mgmt_provider *provider; /* NULL = system.* only */
+    struct mgmt_events *events;           /* NULL = events.list UNAVAILABLE */
 } mgmt_core_t;
 
+typedef struct mgmt_stream mgmt_stream_t;
+
 typedef struct {
-    mgmt_role_t role;   /* stamped by the listener */
-    int handshake_done; /* 1 after a successful system.hello */
+    mgmt_role_t role;      /* stamped by the listener */
+    int handshake_done;    /* 1 after a successful system.hello */
+    mgmt_stream_t *stream; /* owned by the core's event log; NULL = none */
+    /* set by the connection layer; may be NULL. Runs inside mgmt_events_emit: it may
+     * only arm a write on its own connection, never close or destroy any. */
+    void (*wake)(void *arg);
+    void *wake_arg;
 } mgmt_conn_state_t;
 
 typedef struct {
@@ -53,6 +61,11 @@ yyjson_mut_val *mgmt_capabilities(yyjson_mut_doc *doc, const mgmt_method_t *t, s
  * required == 0). Non-zero = CMP_E_INVALID_PARAMS with c->err_data set to
  * {"details":{"param":key}}. */
 int mgmt_param_i64(mgmt_call_t *c, const char *key, int required, int64_t *out);
+
+/* Same for an unsigned integer (a negative number or a string is invalid). */
+int mgmt_param_u64(mgmt_call_t *c, const char *key, int required, uint64_t *out);
+/* Set c->err_data to {"details":{"param":key}}; returns CMP_E_INVALID_PARAMS. */
+int mgmt_param_invalid(mgmt_call_t *c, const char *key);
 
 /* system.* handlers (referenced by the method table in mgmt_methods.c) */
 int mgmt_sys_hello(mgmt_call_t *c, yyjson_mut_val **result);
@@ -87,6 +100,9 @@ int mgmt_path_get(mgmt_call_t *c, yyjson_mut_val **result);
 int mgmt_stats_get(mgmt_call_t *c, yyjson_mut_val **result);
 int mgmt_stats_hybrid(mgmt_call_t *c, yyjson_mut_val **result);
 int mgmt_stats_reorder(mgmt_call_t *c, yyjson_mut_val **result);
+/* Schema names of a session state (NULL = out of range) and a path state. */
+const char *mgmt_session_state_name(mqvpn_client_state_t s);
+const char *mgmt_path_state_name(mqvpn_path_status_t s);
 /* ms since the epoch -> "2026-10-23T13:14:18.421Z"; len >= 32. */
 void mgmt_fmt_utc_ms(uint64_t ms, char *buf, size_t len);
 

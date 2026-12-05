@@ -18,8 +18,8 @@
 #  define MSG_NOSIGNAL 0 /* macOS: SO_NOSIGPIPE is set on the socket instead */
 #endif
 
-static long long
-now_ms(void)
+long long
+ctl_sock_now_ms(void)
 {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -29,7 +29,7 @@ now_ms(void)
 static int
 remaining_ms(long long deadline)
 {
-    long long r = deadline - now_ms();
+    long long r = deadline - ctl_sock_now_ms();
     return r < 0 ? 0 : (int)r;
 }
 
@@ -95,7 +95,7 @@ ctl_sock_connect(ctl_sock_t *s, const char *path, int timeout_ms)
         if (errno == EAGAIN || errno == EWOULDBLOCK) {
             err = CTL_SOCK_E_REFUSED; /* AF_UNIX: listener backlog full */
         } else if (errno == EINPROGRESS) {
-            err = wait_fd(fd, POLLOUT, now_ms() + timeout_ms);
+            err = wait_fd(fd, POLLOUT, ctl_sock_now_ms() + timeout_ms);
             if (err == 0) {
                 int soerr = 0;
                 socklen_t sl = sizeof(soerr);
@@ -120,7 +120,7 @@ int
 ctl_sock_send_all(ctl_sock_t *s, const void *buf, size_t len, int timeout_ms)
 {
     const char *p = buf;
-    long long deadline = now_ms() + timeout_ms;
+    long long deadline = ctl_sock_now_ms() + timeout_ms;
     while (len > 0) {
         ssize_t n = send((int)s->fd, p, len, MSG_NOSIGNAL | MSG_DONTWAIT);
         if (n > 0) {
@@ -143,7 +143,7 @@ int
 ctl_sock_recv_line(ctl_sock_t *s, size_t max_line, int timeout_ms, const char **line,
                    size_t *line_len)
 {
-    long long deadline = now_ms() + timeout_ms;
+    long long deadline = ctl_sock_now_ms() + timeout_ms;
 
     /* drop the line handed out last time, keep what follows it */
     if (s->rpos > 0) {

@@ -52,6 +52,18 @@ void ctl_reply_free(ctl_reply_t *r);
 int ctl_rpc_hello(ctl_sock_t *s, int timeout_ms, ctl_reply_t *reply,
                   ctl_sock_err_t *sock_err);
 
+/* One notification line. CTL_RPC_OK = *doc holds the line (the caller frees it with
+ * yyjson_doc_free), *method and *params point into it (*params may be NULL). A line
+ * with "result" or "error", or without a string "method", is CTL_RPC_E_PROTOCOL. */
+int ctl_rpc_read_notification(ctl_sock_t *s, int timeout_ms, yyjson_doc **doc,
+                              const char **method, yyjson_val **params,
+                              ctl_sock_err_t *sock_err);
+
+/* bits per second between two byte counters read elapsed_ms apart. 1 = *bps set,
+ * 0 = no value (counter went down, or elapsed_ms <= 0). */
+int ctl_rate_bps(uint64_t prev_bytes, uint64_t cur_bytes, long long elapsed_ms,
+                 uint64_t *bps);
+
 int ctl_exit_code_for(ctl_rpc_status_t st, ctl_sock_err_t sock_err, int remote_code);
 
 #endif /* CTL_RPC_H */

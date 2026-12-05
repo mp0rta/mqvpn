@@ -2,8 +2,12 @@
 // Copyright (c) 2026 mp0rta and mqvpn contributors
 
 #include "mgmt_obs.h"
+#include "mgmt_dispatch.h"
+#include "mgmt_events.h"
+#include "mgmt_provider.h"
 
 #include <stddef.h>
+#include <stdio.h>
 
 #ifdef _WIN32
 #  include <windows.h>
@@ -11,6 +15,51 @@
 #  include <sys/time.h>
 #  include <time.h>
 #endif
+
+/* Build the data object in a small temporary document, emit, free. Any
+ * allocation failure drops the event: the session must not notice. */
+static void
+emit_with(mgmt_obs_t *o, uint64_t wall_ms, mgmt_severity_t sev, const char *type,
+          const char *msg, yyjson_mut_doc *d, yyjson_mut_val *data)
+{
+    if (d && data) mgmt_events_emit(o->events, wall_ms, sev, type, msg, d, data);
+    yyjson_mut_doc_free(d);
+}
+
+static bool
+add_last_error(mgmt_obs_t *o, yyjson_mut_doc *d, yyjson_mut_val *data)
+{
+    if (o->last_error_code == 0) return yyjson_mut_obj_add_null(d, data, "last_error");
+    yyjson_mut_val *e = yyjson_mut_obj_add_obj(d, data, "last_error");
+    return e &&
+           yyjson_mut_obj_add_sint(d, e, "code",
+                                   mgmt_error_from_mqvpn(o->last_error_code)) &&
+           mgmt_add_str(d, e, "message", mqvpn_error_string(o->last_error_code));
+}
+
+static void
+emit_state(mgmt_obs_t *o, mqvpn_client_state_t old_s, mqvpn_client_state_t new_s,
+           uint64_t wall_ms)
+{
+    const char *name = mgmt_session_state_name(new_s);
+    const char *prev = mgmt_session_state_name(old_s);
+    if (!o->events || !name || !prev) return;
+    int with_err = new_s == MQVPN_STATE_RECONNECTING || new_s == MQVPN_STATE_CLOSED;
+    mgmt_severity_t sev = new_s == MQVPN_STATE_RECONNECTING ? MGMT_SEV_WARNING
+                          : new_s == MQVPN_STATE_CLOSED && o->last_error_code
+                              ? MGMT_SEV_ERROR
+                              : MGMT_SEV_INFO;
+    char type[MGMT_EVENT_TYPE_MAX], msg[MGMT_EVENT_MSG_MAX];
+    snprintf(type, sizeof(type), "session.%s", name);
+    snprintf(msg, sizeof(msg), "Session state changed to %s", name);
+    yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
+    yyjson_mut_val *data = d ? yyjson_mut_obj(d) : NULL;
+    if (data && !(yyjson_mut_obj_add_str(d, data, "state", name) &&
+                  yyjson_mut_obj_add_str(d, data, "previous_state", prev) &&
+                  (!with_err || add_last_error(o, d, data))))
+        data = NULL;
+    emit_with(o, wall_ms, sev, type, msg, d, data);
+}
 
 void
 mgmt_obs_on_state(mgmt_obs_t *o, mqvpn_client_state_t old_s, mqvpn_client_state_t new_s,
@@ -30,6 +79,7 @@ mgmt_obs_on_state(mgmt_obs_t *o, mqvpn_client_state_t old_s, mqvpn_client_state_
         o->has_server_scheduler = 0;
     if (new_s != MQVPN_STATE_RECONNECTING)
         o->next_retry_mono_ms = o->next_retry_wall_ms = 0;
+    emit_state(o, old_s, new_s, wall_ms);
 }
 
 void
@@ -44,6 +94,39 @@ mgmt_obs_on_reconnect_scheduled(mgmt_obs_t *o, int delay_sec, uint64_t mono_ms,
 {
     o->next_retry_mono_ms = mono_ms + (uint64_t)delay_sec * 1000u;
     o->next_retry_wall_ms = wall_ms + (uint64_t)delay_sec * 1000u;
+    if (!o->events) return;
+    char ts[32];
+    mgmt_fmt_utc_ms(o->next_retry_wall_ms, ts, sizeof(ts));
+    yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
+    yyjson_mut_val *data = d ? yyjson_mut_obj(d) : NULL;
+    if (data && !(yyjson_mut_obj_add_sint(d, data, "delay_seconds", delay_sec) &&
+                  yyjson_mut_obj_add_str(d, data, "next_retry_at", ts)))
+        data = NULL;
+    emit_with(o, wall_ms, MGMT_SEV_INFO, "session.reconnect_scheduled",
+              "Reconnect scheduled", d, data);
+}
+
+void
+mgmt_obs_on_path_event(mgmt_obs_t *o, mqvpn_path_handle_t handle,
+                       mqvpn_path_status_t status, const char *iface_utf8,
+                       uint64_t wall_ms)
+{
+    const char *name = mgmt_path_state_name(status);
+    if (!o->events) return;
+    char type[MGMT_EVENT_TYPE_MAX], msg[MGMT_EVENT_MSG_MAX];
+    snprintf(type, sizeof(type), "path.%s", name);
+    snprintf(msg, sizeof(msg), "Path state changed to %s", name);
+    yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
+    yyjson_mut_val *data = d ? yyjson_mut_obj(d) : NULL;
+    if (data && !(yyjson_mut_obj_add_sint(d, data, "handle", handle) &&
+                  mgmt_add_str(d, data, "interface", iface_utf8 ? iface_utf8 : "") &&
+                  yyjson_mut_obj_add_str(d, data, "state", name)))
+        data = NULL;
+    emit_with(o, wall_ms,
+              status == MQVPN_PATH_DEGRADED || status == MQVPN_PATH_CLOSED
+                  ? MGMT_SEV_WARNING
+                  : MGMT_SEV_INFO,
+              type, msg, d, data);
 }
 
 void

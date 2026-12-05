@@ -38,5 +38,7 @@ int ctl_sock_send_all(ctl_sock_t *s, const void *buf, size_t len, int timeout_ms
 int ctl_sock_recv_line(ctl_sock_t *s, size_t max_line, int timeout_ms, const char **line,
                        size_t *line_len);
 void ctl_sock_close(ctl_sock_t *s);
+/* Monotonic milliseconds, for measuring elapsed time. */
+long long ctl_sock_now_ms(void);
 
 #endif /* CTL_SOCK_H */

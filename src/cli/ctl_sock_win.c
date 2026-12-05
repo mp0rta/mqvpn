@@ -14,8 +14,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-static long long
-now_ms(void)
+long long
+ctl_sock_now_ms(void)
 {
     return (long long)GetTickCount64();
 }
@@ -23,7 +23,7 @@ now_ms(void)
 static int
 remaining_ms(long long deadline)
 {
-    long long r = deadline - now_ms();
+    long long r = deadline - ctl_sock_now_ms();
     return r < 0 ? 0 : (int)r;
 }
 
@@ -111,7 +111,7 @@ ctl_sock_connect(ctl_sock_t *s, const char *path, int timeout_ms)
         int e = WSAGetLastError();
         if (e == WSAEWOULDBLOCK) {
             short rev = 0;
-            err = wait_sock(fd, POLLWRNORM, now_ms() + timeout_ms, &rev);
+            err = wait_sock(fd, POLLWRNORM, ctl_sock_now_ms() + timeout_ms, &rev);
             if (err == 0) {
                 int soerr = 0;
                 int sl = (int)sizeof(soerr);
@@ -139,7 +139,7 @@ int
 ctl_sock_send_all(ctl_sock_t *s, const void *buf, size_t len, int timeout_ms)
 {
     const char *p = buf;
-    long long deadline = now_ms() + timeout_ms;
+    long long deadline = ctl_sock_now_ms() + timeout_ms;
     while (len > 0) {
         int chunk = len > (size_t)INT_MAX ? INT_MAX : (int)len;
         int n = send((SOCKET)s->fd, p, chunk, 0);
@@ -165,7 +165,7 @@ int
 ctl_sock_recv_line(ctl_sock_t *s, size_t max_line, int timeout_ms, const char **line,
                    size_t *line_len)
 {
-    long long deadline = now_ms() + timeout_ms;
+    long long deadline = ctl_sock_now_ms() + timeout_ms;
 
     /* drop the line handed out last time, keep what follows it */
     if (s->rpos > 0) {

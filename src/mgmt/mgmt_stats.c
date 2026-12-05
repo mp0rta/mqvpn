@@ -83,6 +83,9 @@ mgmt_stats_reorder(mgmt_call_t *c, yyjson_mut_val **result)
     ADD(window_slide);
     ADD(residence_max_us);
 #undef ADD
+    if (!yyjson_mut_obj_add_real(d, o, "buffered_p50_ms", rs.buffered_p50_ms) ||
+        !yyjson_mut_obj_add_real(d, o, "buffered_p99_ms", rs.buffered_p99_ms))
+        return CMP_E_INTERNAL_ERROR;
     *result = o;
     return 0;
 }

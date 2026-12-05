@@ -39,8 +39,8 @@ path_read(const mgmt_provider_t *p, path_read_t *r)
     return 0;
 }
 
-static const char *
-state_name(mqvpn_path_status_t s)
+const char *
+mgmt_path_state_name(mqvpn_path_status_t s)
 {
     switch (s) {
     case MQVPN_PATH_PENDING: return "adding";
@@ -91,7 +91,7 @@ path_object(yyjson_mut_doc *d, const mqvpn_path_info_t *pi,
     OK_OR_NULL(
         mgmt_add_str(d, o, "interface",
                      sp && *sp->iface && mgmt_utf8_valid(sp->iface) ? sp->iface : name));
-    OK_OR_NULL(yyjson_mut_obj_add_str(d, o, "state", state_name(pi->status)));
+    OK_OR_NULL(yyjson_mut_obj_add_str(d, o, "state", mgmt_path_state_name(pi->status)));
     OK_OR_NULL(mgmt_add_str_or_null(d, o, "local_address", sp ? sp->local_address : ""));
     if (*sn->server_resolved && mgmt_utf8_valid(sn->server_resolved)) {
         char ra[96];
