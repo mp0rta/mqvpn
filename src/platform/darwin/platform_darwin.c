@@ -31,7 +31,6 @@
 #  include "route_mon.h"
 #  include "vpn_client.h"
 #  include "log.h"
-#  include "mgmt_events.h"
 #  include "mgmt_runtime.h"
 #  include "platform/path_line.h"
 #  include "mqvpn_internal.h" /* mqvpn_config_apply_reorder (INI reorder bridge) */

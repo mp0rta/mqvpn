@@ -30,7 +30,7 @@ typedef struct {
 typedef struct {
     const struct mqvpn_client_cfg_s *cfg; /* client_mgmt_* are read during start */
     const mgmt_provider_t *provider;
-} mgmt_runtime_opts_t; /* later tasks and stages add fields here, not parameters */
+} mgmt_runtime_opts_t; /* new inputs are added as fields here, not as parameters */
 
 /* Process start: creates the event log when the endpoint is enabled and
  * records client.started. Returns the log (NULL = events are not recorded).

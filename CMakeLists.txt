@@ -1805,7 +1805,12 @@ if(NOT WIN32 AND BUILD_TESTING)
     add_executable(test_mgmt_provider_common tests/test_mgmt_provider_common.c
         src/platform/common/mgmt_provider_common.c src/platform/common/mgmt_obs.c)
     target_link_libraries(test_mgmt_provider_common mqvpn_mgmt mqvpn_lib ${XQUIC_LIB}
-        ${SSL_LIB} ${CRYPTO_LIB} dl m stdc++)
+        ${SSL_LIB} ${CRYPTO_LIB})
+    if(APPLE) # dl/m are in libSystem; libc++ only
+        target_link_libraries(test_mgmt_provider_common c++)
+    else()
+        target_link_libraries(test_mgmt_provider_common dl m stdc++)
+    endif()
     add_executable(test_mgmt_conn tests/test_mgmt_conn.c src/platform/common/mgmt_conn.c
         src/log.c third_party/yyjson/yyjson.c)
     target_link_libraries(test_mgmt_conn mqvpn_mgmt ${EVENT_LIB})

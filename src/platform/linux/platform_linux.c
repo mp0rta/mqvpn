@@ -16,7 +16,6 @@
 #include "platform_internal.h"
 #include "platform_linux.h"
 #include "control_socket.h"
-#include "mgmt_events.h"
 #include "mgmt_runtime.h"
 #include "log.h"
 #include "compat/socket_compat.h"
