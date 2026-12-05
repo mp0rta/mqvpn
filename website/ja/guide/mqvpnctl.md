@@ -60,6 +60,28 @@ HANDLE   IFACE            STATE      RTT        RX             TX
 
 インターフェースがなくなったパスは、同じ枠が再利用されるかクライアントが停止するまで、`closed` として表に残ります。`State` が `reconnecting` の間、表には最後の接続のパスがそのまま表示されます。パスの状態は、`State` が `connected` のときだけ信頼してください。
 
+#### 状態を表示し続ける
+
+`mqvpnctl status --watch` は、Ctrl+C を押すまで 2 秒ごとに状態を表示し直します。間隔は `--interval 秒数` で変更できます（1〜3600 秒）。LinuxとmacOSのターミナルでは、表示し直すたびに画面を消去します。それ以外では、更新の間に空行を入れます。
+
+```
+$ mqvpnctl status --watch --interval 5
+State: connected
+Server: vpn.example.com:4433 (203.0.113.10)
+Tunnel: mqvpn0 up 10.0.0.2 mtu 1382
+Uptime: 128s
+Rate: rx 12.4 Mbit/s, tx 1.3 Mbit/s
+Scheduler: wlb (server applied: minrtt)
+Last error: -
+Next retry: -
+
+HANDLE   IFACE            STATE      RTT        RX             TX
+1        eth0             active     1.45 ms    151023417      14200133
+2        wlan0            active     0.23 ms    48871202       5021954
+```
+
+追加される `Rate` の行は、前回の表示からの接続全体の速度です。受信（`rx`）と送信（`tx`）を、メガビット毎秒で表示します。最初の表示では比べる値がまだないため、`-` になります。
+
 ### `mqvpnctl paths`
 
 パスの表だけを表示します。`mqvpnctl paths show HANDLE` または `mqvpnctl paths show IFACE` は、1 本のパスの詳細を表示します。数字は、まず番号として扱います。その番号のパスがなければ、インターフェース名として扱います。
@@ -104,6 +126,43 @@ udp_tx_datagrams: 84
 ```
 
 `rx_bytes` と `tx_bytes` は受信・送信したバイト数です。`dgram_*` は、送信・受信・損失・確認応答されたデータグラムの数です。`srtt_ms` は接続全体の往復時間です。`mqvpnctl stats hybrid` は[ハイブリッドモード](./hybrid-mode)のカウンター、`mqvpnctl stats reorder` は並べ替えバッファのカウンターを表示します。その機能で通信がなければ、どちらも 0 です。
+
+### `mqvpnctl events`
+
+接続に起きたことを表示します。クライアントの起動、接続状態の変化、パスの変化がわかります。クライアントは直近の 1024 件のイベントを保持します。クライアントを再起動すると、最初からやり直しになります。
+
+```
+$ mqvpnctl events
+2026-12-04T15:39:55.120Z info client.started Client started
+2026-12-04T15:39:55.121Z info path.adding Path state changed to adding (eth0)
+2026-12-04T15:39:55.121Z info path.adding Path state changed to adding (wlan0)
+2026-12-04T15:39:55.124Z info session.connecting Session state changed to connecting
+2026-12-04T15:39:55.312Z info session.authenticating Session state changed to authenticating
+2026-12-04T15:39:55.468Z info path.active Path state changed to active (eth0)
+2026-12-04T15:39:55.470Z info session.tunnel_ready Session state changed to tunnel_ready
+2026-12-04T15:39:55.500Z info session.connected Session state changed to connected
+2026-12-04T15:39:55.512Z info path.adding Path state changed to adding (wlan0)
+2026-12-04T15:39:56.031Z info path.active Path state changed to active (wlan0)
+```
+
+各行には、時刻（UTC）、重要度（`info`、`warning`、`error`）、イベントの種類、短い説明が並びます。パスのイベントは、行の最後にネットワークインターフェースをかっこで示します。パスの準備中に `path.adding` が複数回出ることがあります。
+
+イベントの種類:
+
+| 種類 | 意味 |
+|---|---|
+| `client.started` | クライアントが起動した。 |
+| `session.connecting` … `session.closed` | 接続状態が変わった。`session.` の後の語が新しい状態で、`mqvpnctl status` の `State` 行と同じ語です。 |
+| `session.reconnect_scheduled` | 接続できなかった、または接続が切れたため、クライアントが再接続の時刻を決めた。 |
+| `path.adding` … `path.closed` | パスが変わった。`path.` の後の語が新しい状態で、`mqvpnctl status` の `STATE` 列と同じ語です。 |
+
+オプション:
+
+- `--follow` を付けると、一覧を表示した後も終了せず、新しいイベントが起きるたびに表示します。Ctrl+C を押すまで続きます。
+- `--type 種類` を付けると、その種類のイベントだけを表示します。`.*` で終わる種類は、同じ文字列で始まる種類すべてに一致します。たとえば `mqvpnctl events --type 'path.*'` はパスのイベントだけを表示します。`--type` は 16 回まで指定できます。
+- `--since N` を付けると、番号 `N` より後のイベントだけを表示します。番号は `--json` の出力に `sequence` として出ます。`--since` が効くのは、クライアントがすでに持っているイベントです。`--follow` を付けた場合、その後に起きたイベントは常に表示します。
+
+`mqvpnctl events --follow` の表示が追いつかないと、クライアントは一部のイベントを送らずに飛ばし、`mqvpnctl` は `mqvpnctl: 42 events were dropped` と表示します。すべてのイベントを見るには `mqvpnctl events` を実行してください。
 
 ### `mqvpnctl version`
 

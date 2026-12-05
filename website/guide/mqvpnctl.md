@@ -60,6 +60,28 @@ The path table has one row per path:
 
 A path whose interface has disappeared stays in the table as `closed` until the same slot is used again or the client stops. While `State` is `reconnecting`, the table still shows the paths of the last connection, so trust the path states only when `State` is `connected`.
 
+#### Keep the status on screen
+
+`mqvpnctl status --watch` shows the status again every 2 seconds, until you press Ctrl+C. `--interval SECONDS` changes the wait (1 to 3600 seconds). On Linux and macOS terminals, the screen is cleared before each update. Elsewhere, an empty line separates the updates.
+
+```
+$ mqvpnctl status --watch --interval 5
+State: connected
+Server: vpn.example.com:4433 (203.0.113.10)
+Tunnel: mqvpn0 up 10.0.0.2 mtu 1382
+Uptime: 128s
+Rate: rx 12.4 Mbit/s, tx 1.3 Mbit/s
+Scheduler: wlb (server applied: minrtt)
+Last error: -
+Next retry: -
+
+HANDLE   IFACE            STATE      RTT        RX             TX
+1        eth0             active     1.45 ms    151023417      14200133
+2        wlan0            active     0.23 ms    48871202       5021954
+```
+
+The extra `Rate` line is the speed of the whole connection since the previous update: data received (`rx`) and sent (`tx`), in megabits per second. It shows `-` on the first update, because there is nothing to compare with yet.
+
 ### `mqvpnctl paths`
 
 Shows the path table only. `mqvpnctl paths show HANDLE` or `mqvpnctl paths show IFACE` shows every detail of one path. A number is taken as a handle first. If no path has that handle, it is taken as an interface name:
@@ -104,6 +126,43 @@ udp_tx_datagrams: 84
 ```
 
 `rx_bytes` and `tx_bytes` are bytes received and sent. `dgram_*` count datagrams sent, received, lost and acknowledged. `srtt_ms` is the round-trip time of the connection. `mqvpnctl stats hybrid` shows the counters of [hybrid mode](./hybrid-mode), and `mqvpnctl stats reorder` those of the reorder buffer. Both are 0 when the feature carries nothing.
+
+### `mqvpnctl events`
+
+Shows what has happened to the connection: when the client started, each change of the connection state, and each change of a path. The client keeps the last 1024 events. They start again from the beginning when the client restarts.
+
+```
+$ mqvpnctl events
+2026-12-04T15:39:55.120Z info client.started Client started
+2026-12-04T15:39:55.121Z info path.adding Path state changed to adding (eth0)
+2026-12-04T15:39:55.121Z info path.adding Path state changed to adding (wlan0)
+2026-12-04T15:39:55.124Z info session.connecting Session state changed to connecting
+2026-12-04T15:39:55.312Z info session.authenticating Session state changed to authenticating
+2026-12-04T15:39:55.468Z info path.active Path state changed to active (eth0)
+2026-12-04T15:39:55.470Z info session.tunnel_ready Session state changed to tunnel_ready
+2026-12-04T15:39:55.500Z info session.connected Session state changed to connected
+2026-12-04T15:39:55.512Z info path.adding Path state changed to adding (wlan0)
+2026-12-04T15:39:56.031Z info path.active Path state changed to active (wlan0)
+```
+
+Each line shows the time (UTC), how serious the event is (`info`, `warning` or `error`), the kind of event, and a short description. Events about a path end with the network interface in parentheses. A path can show `path.adding` more than once while it is being set up.
+
+The kinds of events:
+
+| Kind | Meaning |
+|---|---|
+| `client.started` | The client started. |
+| `session.connecting` … `session.closed` | The connection state changed. The word after `session.` is the new state, as in the `State` line of `mqvpnctl status`. |
+| `session.reconnect_scheduled` | The client could not connect, or lost the connection, and set a time to try again. |
+| `path.adding` … `path.closed` | A path changed. The word after `path.` is the new state, as in the `STATE` column of `mqvpnctl status`. |
+
+Options:
+
+- `--follow` keeps running after the list and prints each new event as it happens, until you press Ctrl+C.
+- `--type KIND` shows only one kind of event. A kind that ends in `.*` matches every kind that starts the same way: `mqvpnctl events --type 'path.*'` shows only path events. You can give `--type` up to 16 times.
+- `--since N` shows only the events after event number `N`. The numbers appear in the `--json` output as `sequence`. `--since` applies to the events the client already has. With `--follow`, events that happen later are always printed.
+
+If `mqvpnctl events --follow` cannot keep up, the client skips some events and `mqvpnctl` prints `mqvpnctl: 42 events were dropped`. Run `mqvpnctl events` to see the full list.
 
 ### `mqvpnctl version`
 

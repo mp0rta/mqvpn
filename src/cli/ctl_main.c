@@ -28,10 +28,11 @@ ctl_acp_to_utf8(const char *in, char *out, size_t out_len)
 
 static const ctl_command_t commands[] = {
     {"version", ctl_cmd_version, "show the mqvpnctl and client endpoint versions"},
-    {"status", ctl_cmd_status, "show the connection state and paths"},
+    {"status", ctl_cmd_status,
+     "show the state and paths; --watch [--interval S] repeats"},
     {"paths", ctl_cmd_paths, "list paths; \"paths show HANDLE|IFACE\" shows one"},
     {"stats", ctl_cmd_stats, "show traffic counters; \"stats reorder|hybrid\" for more"},
-    {"events", ctl_cmd_events, "list events; --follow keeps printing new ones"},
+    {"events", ctl_cmd_events, "list events; --since N, --type PATTERN, --follow"},
 };
 
 static void
