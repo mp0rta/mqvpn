@@ -9,7 +9,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
 static int g_failed = 0;
 
@@ -520,13 +519,7 @@ test_replay_overflow_full_ring(void)
     emit_n(ev, 1024);
     int wakes = 0;
     mgmt_conn_state_t conn = new_conn(&wakes);
-    struct timespec t0, t1;
-    clock_gettime(CLOCK_MONOTONIC, &t0);
     CHECK(subscribe(&core, &conn, "{\"since\":0}") != 0);
-    clock_gettime(CLOCK_MONOTONIC, &t1);
-    /* informational only: lines past the queue limit must not be built */
-    printf("  subscribe(since=0) on a full ring: %ld us\n",
-           (long)((t1.tv_sec - t0.tv_sec) * 1000000 + (t1.tv_nsec - t0.tv_nsec) / 1000));
     yyjson_doc *o = pop(&conn, NULL);
     CHECK(o != NULL);
     if (o) {
