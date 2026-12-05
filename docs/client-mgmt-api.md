@@ -946,7 +946,8 @@ On one connection:
 
 Because `since` in step 2 covers the events recorded between steps 1 and 2,
 no event is missed and none is received twice. Use the same `types` in every
-call. `mqvpnctl events --follow` works this way.
+call. `mqvpnctl events --follow` does steps 1 and 2 only: on an overflow it
+reports the dropped count and carries on, without reading the missing events.
 
 ---
 
