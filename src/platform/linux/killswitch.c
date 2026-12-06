@@ -34,6 +34,7 @@
 #include "helper_proc.h"
 
 #include <errno.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -209,25 +210,17 @@ cleanup_killswitch(platform_ctx_t *p)
     LOG_INF("kill switch rules removed");
 }
 
-/* Whether the client that set up MQVPN-KS-<pid> is still running. A pid that
- * now belongs to another program does not count. When /proc cannot say, the
- * answer is yes: taking down a live kill switch lets traffic out, leaving a
- * dead one only keeps the host blocked. */
+/* Whether the process that set up MQVPN-KS-<pid> is still there. Any live
+ * process with that pid counts, whatever its name: taking down a live kill
+ * switch lets traffic out, leaving a dead one only keeps the host blocked.
+ * shortcut: a pid reused by another program, or a killed client its parent
+ * has not reaped, keeps the leftover; it goes at the first start after that
+ * process ends. */
 static int
-ks_owner_running(long pid)
+ks_owner_running(pid_t pid)
 {
-    char path[40], theirs[32] = "", ours[32] = "";
-    if (pid == (long)getpid()) return 0; /* we have not set ours up yet */
-    snprintf(path, sizeof(path), "/proc/%ld/comm", pid);
-    FILE *f = fopen(path, "r");
-    if (!f) return errno != ENOENT;
-    if (!fgets(theirs, sizeof(theirs), f)) theirs[0] = '\0';
-    fclose(f);
-    f = fopen("/proc/self/comm", "r");
-    if (!f) return 1;
-    if (!fgets(ours, sizeof(ours), f)) ours[0] = '\0';
-    fclose(f);
-    return ours[0] == '\0' || strcmp(theirs, ours) == 0;
+    if (pid == getpid()) return 0; /* we have not set ours up yet */
+    return kill(pid, 0) == 0 || errno != ESRCH;
 }
 
 static void
@@ -253,11 +246,15 @@ ks_family_remove_stale(const char *ipt)
     char *line = NULL;
     while (getline(&line, &cap, out) >= 0) {
         long pid;
-        if (sscanf(line, "-N MQVPN-KS-%ld", &pid) != 1) continue;
-        if (ks_owner_running(pid))
-            LOG_WRN("%s: the kill switch of another running client (pid %ld) is in "
-                    "place and blocks what leaves outside its tunnel",
-                    ipt, pid);
+        int end = 0;
+        /* Only names this code writes: a positive pid and nothing after. */
+        if (sscanf(line, "-N MQVPN-KS-%ld%n", &pid, &end) != 1 || line[end] != '\n' ||
+            pid <= 0 || pid != (pid_t)pid)
+            continue;
+        if (ks_owner_running((pid_t)pid))
+            LOG_WRN("%s: kill switch MQVPN-KS-%ld is kept, pid %ld is running; it "
+                    "blocks what leaves outside that client's tunnel",
+                    ipt, pid, pid);
         else if (n_stale < sizeof(stale) / sizeof(*stale))
             stale[n_stale++] = pid;
     }
