@@ -52,6 +52,11 @@ The socket is a Unix domain socket on every OS (AF_UNIX on Windows). The
 `unix://` prefix, which is stripped. A path must be shorter than 280 bytes
 (and must fit `sun_path` of the OS).
 
+On Windows the transport can change in a later release (to a named pipe, for
+example). The messages (sections 3 to 8) do not depend on the transport, so a
+program should keep the code that opens the connection apart from the code
+that speaks the protocol.
+
 `mqvpnctl` takes the endpoint from `--endpoint`, then from the environment
 variable `MQVPN_CLIENT_ENDPOINT`, then from the OS default.
 
