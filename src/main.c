@@ -154,7 +154,7 @@ parse_host_port(const char *str, char *host, size_t host_len, int *port,
 {
     char err[512];
     if (host_port_or_err(str, host, host_len, port, label, err, sizeof(err)) < 0) {
-        LOG_ERR("error: %s", err);
+        LOG_ERR("%s", err);
         return -1;
     }
     return 0;
@@ -666,12 +666,12 @@ pick_mode(const struct cli_args *cli, const mqvpn_file_config_t *f,
             /* Client mode needs server address, unless it waits for one over
              * the management IPC */
             if (!f->is_server && !f->client_mgmt_persistent && eff->server[0] == '\0') {
-                LOG_ERR("error: config has no [Server] Address and no --mode specified");
+                LOG_ERR("config has no [Server] Address and no --mode specified");
                 usage(cli->prog);
                 return -1;
             }
         } else {
-            LOG_ERR("error: --mode is required");
+            LOG_ERR("--mode is required");
             usage(cli->prog);
             return -1;
         }
@@ -1166,7 +1166,7 @@ run_client(const struct cli_args *cli, const mqvpn_file_config_t *f,
     char err[512];
     if (check_client_settings(f, eff, cli->connect_str != NULL, host, sizeof(host), &port,
                               err, sizeof(err)) < 0) {
-        LOG_ERR("error: %s", err);
+        LOG_ERR("%s", err);
         return 1;
     }
 
@@ -1249,8 +1249,8 @@ static int
 run_server(const mqvpn_file_config_t *f, const struct eff_settings *eff)
 {
     if ((!eff->auth_key || eff->auth_key[0] == '\0') && eff->n_users == 0) {
-        LOG_ERR("error: auth is required for server mode (--auth-key or --user)\n"
-                "       generate one with: mqvpn --genkey");
+        LOG_ERR("auth is required for server mode (--auth-key or --user)\n"
+                "  generate one with: mqvpn --genkey");
         return 1;
     }
 
@@ -1266,7 +1266,7 @@ run_server(const mqvpn_file_config_t *f, const struct eff_settings *eff)
 #ifdef _WIN32
     return win_platform_run_server(&cfg);
 #elif defined(__APPLE__)
-    LOG_ERR("error: server mode is not supported on macOS yet");
+    LOG_ERR("server mode is not supported on macOS yet");
     return 1;
 #else
     return linux_platform_run_server(&cfg);
@@ -1327,7 +1327,7 @@ main(int argc, char *argv[])
     char err[512];
     struct eff_settings eff;
     if (merge_settings(&cli, &file_cfg, &eff, err, sizeof(err)) < 0) {
-        LOG_ERR("error: %s", err);
+        LOG_ERR("%s", err);
         return 1;
     }
 
@@ -1350,13 +1350,13 @@ main(int argc, char *argv[])
 #endif
 
     if (resolve_names(&file_cfg, &eff, err, sizeof(err)) < 0) {
-        LOG_ERR("error: %s", err);
+        LOG_ERR("%s", err);
         return 1;
     }
     mqvpn_log_set_level(eff.log_level);
 
     if (strcmp(eff.mode, "client") == 0) return run_client(&cli, &file_cfg, &eff);
     if (strcmp(eff.mode, "server") == 0) return run_server(&file_cfg, &eff);
-    LOG_ERR("error: --mode must be 'client' or 'server'");
+    LOG_ERR("--mode must be 'client' or 'server'");
     return 1;
 }

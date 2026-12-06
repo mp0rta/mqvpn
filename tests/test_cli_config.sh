@@ -15,7 +15,7 @@ expect_error() {
         echo "FAIL: invalid config was accepted" >&2
         exit 1
     fi
-    if ! grep -Fq "$message" "$tmp/out"; then
+    if ! grep -Fq -- "$message" "$tmp/out"; then
         cat "$tmp/out" >&2
         echo "FAIL: expected $message" >&2
         exit 1
@@ -24,17 +24,17 @@ expect_error() {
 
 for address in '127.0.0.1:443oops' '127.0.0.1:70000' '127.0.0.1:4294967739' '[::1]:443oops'; do
     printf '[Server]\nAddress=%s\n' "$address" >"$tmp/client.ini"
-    expect_error "error: invalid server address '$address': use HOST:PORT or [IPv6]:PORT, port 1-65535" \
+    expect_error "invalid server address '$address': use HOST:PORT or [IPv6]:PORT, port 1-65535" \
         --config "$tmp/client.ini"
     printf '[Interface]\nListen=%s\n[Auth]\nKey=test\n' "$address" >"$tmp/server.ini"
-    expect_error "error: invalid listen address '$address': use HOST:PORT or [IPv6]:PORT, port 1-65535" \
+    expect_error "invalid listen address '$address': use HOST:PORT or [IPv6]:PORT, port 1-65535" \
         --config "$tmp/server.ini"
 done
 
 # The CLI address must reach address validation, even without an INI Address.
 printf '[Interface]\nMTU=1400\n' >"$tmp/common.ini"
-expect_error "error: invalid server address 'host:bad'" --config "$tmp/common.ini" --server host:bad
-expect_error "error: invalid listen address 'host:70000'" \
+expect_error "invalid server address 'host:bad'" --config "$tmp/common.ini" --server host:bad
+expect_error "invalid listen address 'host:70000'" \
     --mode server --auth-key test --listen host:70000
 
 printf -v name '%064d' 0
@@ -57,11 +57,11 @@ done
 # Persistent needs [ClientManagement] Enabled; without Persistent a client
 # config still needs a server address.
 printf '[ClientManagement]\nPersistent=true\n' >"$tmp/persistent.ini"
-expect_error 'error: Persistent requires [ClientManagement] Enabled' --config "$tmp/persistent.ini"
+expect_error 'Persistent requires [ClientManagement] Enabled' --config "$tmp/persistent.ini"
 printf '[ClientManagement]\nEnabled=true\n' >"$tmp/mgmt.ini"
-expect_error 'error: config has no [Server] Address and no --mode specified' \
+expect_error 'config has no [Server] Address and no --mode specified' \
     --config "$tmp/mgmt.ini"
-expect_error 'error: --server is required for client mode' --config "$tmp/mgmt.ini" --mode client
+expect_error '--server is required for client mode' --config "$tmp/mgmt.ini" --mode client
 
 # DNS must be an IP address, from the config or the command line; a server
 # config does not use DNS and still gets past it.

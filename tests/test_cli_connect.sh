@@ -83,7 +83,7 @@ if ! grep -q '^mqvpn://192\.0\.2\.7:443?key=CAROLKEY\(&pin=.*\)\?$' "$tmp/out"; 
     exit 1
 fi
 # A pin together with insecure mode (either from the command line or the file) is refused.
-PIN_INSECURE='error: a server pin cannot be used with insecure mode: remove --insecure / Insecure, or remove the pin'
+PIN_INSECURE='a server pin cannot be used with insecure mode: remove --insecure / Insecure, or remove the pin'
 printf '[Server]\nAddress=h:443\nInsecure=true\nPin=%s\n[Auth]\nKey=k\n' "$PIN" >"$tmp/both.ini"
 printf '[Server]\nAddress=h:443\nInsecure=true\n[Auth]\nKey=k\n' >"$tmp/insecure.ini"
 printf '[Server]\nAddress=h:443\nPin=%s\n[Auth]\nKey=k\n' "$PIN" >"$tmp/pin_only.ini"
