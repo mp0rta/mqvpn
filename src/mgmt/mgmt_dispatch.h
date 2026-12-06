@@ -13,11 +13,16 @@
 typedef enum { MGMT_ROLE_USER = 0, MGMT_ROLE_ADMIN = 1 } mgmt_role_t;
 const char *mgmt_role_name(mgmt_role_t r); /* "user" / "admin" */
 
+typedef struct mgmt_method mgmt_method_t;
+
 /* Shared by every connection of one endpoint; must outlive the endpoint. */
 typedef struct mgmt_core {
     const char *endpoint_version;
     const struct mgmt_provider *provider; /* NULL = system.* only */
     struct mgmt_events *events;           /* NULL = events.list UNAVAILABLE */
+    const struct mgmt_control *control;   /* NULL = no session methods */
+    const mgmt_method_t *methods;
+    size_t n_methods; /* methods NULL = the built-in table */
 } mgmt_core_t;
 
 typedef struct mgmt_stream mgmt_stream_t;
@@ -45,17 +50,23 @@ typedef struct {
 /* 0 = ok (*result set); non-zero = error code (err_msg / err_data optional). */
 typedef int (*mgmt_handler_fn)(mgmt_call_t *c, yyjson_mut_val **result);
 
-typedef struct {
+struct mgmt_method {
     const char *name;
     const char *capability; /* NULL = contributes no capability (system.*) */
     int requires_handshake;
     mgmt_role_t min_role;
     mgmt_handler_fn fn;
-} mgmt_method_t;
+    int needs_control; /* offered only when core->control is set */
+    int mutating;      /* changes the client's state */
+};
 
-/* Union of the table's capabilities (no duplicates, table order) as an array in doc.
- * NULL = failure. */
-yyjson_mut_val *mgmt_capabilities(yyjson_mut_doc *doc, const mgmt_method_t *t, size_t n);
+/* The one check of whether this endpoint offers m. 0 = not offered by this endpoint. */
+int mgmt_method_usable(const mgmt_core_t *core, const mgmt_method_t *m);
+
+/* Union of the capabilities of the table's usable rows (no duplicates, table order) as
+ * an array in doc. NULL = failure. */
+yyjson_mut_val *mgmt_capabilities(yyjson_mut_doc *doc, const mgmt_core_t *core,
+                                  const mgmt_method_t *t, size_t n);
 
 /* Read params[key] as an integer. 0 = ok (*out set; untouched when absent and
  * required == 0). Non-zero = CMP_E_INVALID_PARAMS with c->err_data set to
@@ -72,6 +83,11 @@ int mgmt_sys_hello(mgmt_call_t *c, yyjson_mut_val **result);
 int mgmt_sys_version(mgmt_call_t *c, yyjson_mut_val **result);
 int mgmt_sys_capabilities(mgmt_call_t *c, yyjson_mut_val **result);
 int mgmt_sys_ping(mgmt_call_t *c, yyjson_mut_val **result);
+
+/* session.* handlers: forward to core->control */
+int mgmt_session_connect(mgmt_call_t *c, yyjson_mut_val **result);
+int mgmt_session_disconnect(mgmt_call_t *c, yyjson_mut_val **result);
+int mgmt_session_reconnect(mgmt_call_t *c, yyjson_mut_val **result);
 
 /* domain handlers and the helpers they share */
 int mgmt_status_get(mgmt_call_t *c, yyjson_mut_val **result);
@@ -109,12 +125,15 @@ void mgmt_fmt_utc_ms(uint64_t ms, char *buf, size_t len);
 /* Handle one request line (no LF). 0 = *out holds one reply line (malloc'd,
  * LF-terminated); 1 = notification, no reply (*out untouched); -1 = even the
  * INTERNAL_ERROR line could not be allocated. *err_code = the reply's error code (0 for a
- * result). Never crashes. */
+ * result). Never crashes. Runs core->control's flush first, whatever the line holds.
+ * The _ex table, when not NULL, is used instead of the core's. */
 int mgmt_dispatch_line(mgmt_core_t *core, mgmt_conn_state_t *conn, const char *line,
                        size_t len, mgmt_line_t *out, int *err_code);
 int mgmt_dispatch_line_ex(const mgmt_method_t *table, size_t n_methods, mgmt_core_t *core,
                           mgmt_conn_state_t *conn, const char *line, size_t len,
                           mgmt_line_t *out, int *err_code);
 const mgmt_method_t *mgmt_method_table(size_t *n); /* built-in table (mgmt_methods.c) */
+/* The core's table, or the built-in one when core->methods is NULL. */
+const mgmt_method_t *mgmt_core_methods(const mgmt_core_t *core, size_t *n);
 
 #endif /* MGMT_DISPATCH_H */

@@ -23,6 +23,9 @@ mgmt_dispatch_line_ex(const mgmt_method_t *table, size_t n_methods, mgmt_core_t 
     int code = 0;
     *err_code = 0;
 
+    if (core->control && core->control->flush) core->control->flush(core->control->ctx);
+    if (!table) table = mgmt_core_methods(core, &n_methods);
+
     int pr = mgmt_rpc_parse(line, len, &req, &code, &eid);
     if (pr == 1) return 1;
 
@@ -46,6 +49,8 @@ mgmt_dispatch_line_ex(const mgmt_method_t *table, size_t n_methods, mgmt_core_t 
             code = CMP_E_HANDSHAKE_REQUIRED;
         else if (conn->role < m->min_role)
             code = CMP_E_PERMISSION_DENIED;
+        else if (!mgmt_method_usable(core, m))
+            code = CMP_E_UNSUPPORTED;
         else {
             call.params = req.params;
             code = m->fn(&call, &result);
@@ -82,7 +87,5 @@ int
 mgmt_dispatch_line(mgmt_core_t *core, mgmt_conn_state_t *conn, const char *line,
                    size_t len, mgmt_line_t *out, int *err_code)
 {
-    size_t n = 0;
-    const mgmt_method_t *t = mgmt_method_table(&n);
-    return mgmt_dispatch_line_ex(t, n, core, conn, line, len, out, err_code);
+    return mgmt_dispatch_line_ex(NULL, 0, core, conn, line, len, out, err_code);
 }
