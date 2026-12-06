@@ -288,6 +288,8 @@ void cleanup_killswitch(platform_ctx_t *p);
  * off. Declarations are inert on macOS, which does not define them. */
 int killswitch_allow_tun(platform_ctx_t *p);
 void killswitch_disallow_tun(platform_ctx_t *p);
+/* linux/killswitch.c — removes the kill switch of a client that is gone. */
+void killswitch_remove_stale(void);
 
 /* darwin/killswitch.c — flushes the pf anchor unconditionally, independent
  * of any platform_ctx_t / killswitch_active state. Darwin-only: called from

@@ -245,6 +245,61 @@ expect_clean_stop "SIGTERM with a dead log pipe" "${WORK_DIR}/client_pipe.log" \
     'kill "$LOG_READER_PID"; wait "$LOG_READER_PID" 2>/dev/null || true; kill "$CLIENT_PID"'
 
 echo ""
+echo "=== A killed client's kill switch is removed by the next client ==="
+# SIGKILL leaves the rules in place (the host stays blocked, as it should).
+# The next client has another pid; it must take the old rules away, or they
+# outlive it and block the host after a clean exit.
+start_ks_client "${WORK_DIR}/client_killed.log"
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    ip netns exec vpn-client ping -c 1 -W 1 172.16.0.2 >/dev/null 2>&1 && break
+    sleep 1
+done
+kill -9 "$CLIENT_PID"
+wait "$CLIENT_PID" 2>/dev/null || true
+CLIENT_PID=""
+if [ -z "$(ks_rules)" ]; then
+    echo "=== Killed client: FAIL — SIGKILL left no kill switch rule to recover ==="
+    cat "${WORK_DIR}/client_killed.log"
+    exit 1
+fi
+start_ks_client "${WORK_DIR}/client_after_kill.log"
+expect_clean_stop "SIGTERM after a killed client" "${WORK_DIR}/client_after_kill.log" \
+    'kill "$CLIENT_PID"'
+if ! grep -q "was left by a client that is gone" "${WORK_DIR}/client_after_kill.log"; then
+    echo "=== Killed client: FAIL — the next client did not report the leftover ==="
+    cat "${WORK_DIR}/client_after_kill.log"
+    exit 1
+fi
+
+echo ""
+echo "=== A running client's kill switch survives another client starting ==="
+start_ks_client "${WORK_DIR}/client_live.log"
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    ip netns exec vpn-client ping -c 1 -W 1 172.16.0.2 >/dev/null 2>&1 && break
+    sleep 1
+done
+# No server on this port, and the running kill switch drops the attempt.
+# Started under another name: the running client is recognised by its pid,
+# not by what the two binaries are called.
+ln -s "$MQVPN" "${WORK_DIR}/mqvpn-other"
+ip netns exec vpn-client "${WORK_DIR}/mqvpn-other" --mode client --server "${SERVER_ADDR}:4499" \
+    --auth-key "$PSK" --insecure --log-level debug > "${WORK_DIR}/client_other.log" 2>&1 &
+OTHER_PID=$!
+sleep 2
+stop_and_check_sanitizer "$OTHER_PID" "second client" "${WORK_DIR}/client_other.log"
+if [ "$(ks_rules | awk -v c=":MQVPN-KS-${CLIENT_PID}" '$1 == c' | wc -l)" -ne 2 ] ||
+        ip netns exec vpn-client ping -c 1 -W 1 192.168.100.2 >/dev/null 2>&1 ||
+        ! grep -q "kill switch MQVPN-KS-${CLIENT_PID} is kept, pid ${CLIENT_PID} is running" \
+            "${WORK_DIR}/client_other.log"; then
+    echo "=== Running client: FAIL — its kill switch was touched or not reported ==="
+    ks_rules
+    cat "${WORK_DIR}/client_other.log"
+    exit 1
+fi
+expect_clean_stop "SIGTERM after another client started" "${WORK_DIR}/client_live.log" \
+    'kill "$CLIENT_PID"'
+
+echo ""
 echo "=== Starting VPN client with --kill-switch --no-reconnect ==="
 start_ks_client "${WORK_DIR}/client.log"
 sleep 3

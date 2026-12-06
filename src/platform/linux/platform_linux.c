@@ -542,6 +542,7 @@ client_session_start(platform_ctx_t *ctx, const mqvpn_client_cfg_t *cfg)
         mqvpn_dns_add_server(&ctx->dns, cfg->dns_servers[i]);
     /* Even with no DNS configured now: an earlier run may have had one. */
     mqvpn_dns_restore_stale(&ctx->dns);
+    killswitch_remove_stale();
 
     /* Resolve server address */
     if (mqvpn_resolve_host(cfg->server_addr, &ctx->server_addr, &ctx->server_addrlen) <
