@@ -1039,10 +1039,12 @@ win_platform_run_client(const mqvpn_client_cfg_t *cfg)
     }
     mgmt_runtime_stop(&mgmt); /* before the client goes: the provider reads it */
     ctx.obs.events = NULL;    /* freed by mgmt_runtime_stop() */
-    if (ctx.client)
-        (void)client_session_stop(&ctx); /* exiting either way */
-    else
+    if (!ctx.client) {
         client_ctx_reset(&ctx);
+    } else if (client_session_stop(&ctx) < 0) {
+        LOG_ERR("exiting: cleanup failed, see the errors above");
+        rc = 1;
+    }
 
     event_base_free(ctx.eb);
     return rc;

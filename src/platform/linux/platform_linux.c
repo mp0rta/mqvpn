@@ -541,6 +541,7 @@ client_session_start(platform_ctx_t *ctx, const mqvpn_client_cfg_t *cfg)
         mqvpn_dns_add_server(&ctx->dns, cfg->dns_servers[i]);
     /* Even with no DNS configured now: an earlier run may have had one. */
     mqvpn_dns_restore_stale(&ctx->dns);
+    killswitch_remove_stale();
 
     /* Resolve server address */
     if (mqvpn_resolve_host(cfg->server_addr, &ctx->server_addr, &ctx->server_addrlen) <
@@ -681,8 +682,11 @@ client_session_start(platform_ctx_t *ctx, const mqvpn_client_cfg_t *cfg)
 }
 
 /* Ends the tunnel client_session_start began (or began and failed after the
- * client was created) and leaves ctx ready for another start. */
-static void
+ * client was created). Returns 0 with ctx ready for another start. Returns
+ * -1, with ctx not reset, when the host could not be put back: kill switch
+ * rules that are still in place, or a resolv.conf that still holds the
+ * tunnel's DNS servers. */
+static int
 client_session_stop(platform_ctx_t *ctx)
 {
     /* Whole-client teardown contract:
@@ -763,7 +767,9 @@ client_session_stop(platform_ctx_t *ctx)
      * itself. */
     platform_paths_close_all(ctx);
 
+    if (ctx->killswitch_active || ctx->dns.restore_failed) return -1;
     client_ctx_reset(ctx);
+    return 0;
 }
 
 int
@@ -806,10 +812,12 @@ linux_platform_run_client(const mqvpn_client_cfg_t *cfg)
     }
     mgmt_runtime_stop(&mgmt); /* before the client goes: the provider reads it */
     ctx.obs.events = NULL;    /* freed by mgmt_runtime_stop() */
-    if (ctx.client)
-        client_session_stop(&ctx);
-    else
+    if (!ctx.client) {
         client_ctx_reset(&ctx);
+    } else if (client_session_stop(&ctx) < 0) {
+        LOG_ERR("exiting: cleanup failed, see the errors above");
+        rc = 1;
+    }
 
     event_base_free(ctx.eb);
     return rc;

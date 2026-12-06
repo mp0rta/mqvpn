@@ -92,14 +92,21 @@ helper_spawn(const char *const argv[], helper_opts_t opts)
     _exit(127);
 }
 
-/* Wait for a helper. Returns 0 if it exited with status 0, -1 otherwise. */
+/* Wait for a helper. Returns its exit status, -1 if it did not exit. */
 static inline int
-helper_wait(pid_t pid)
+helper_wait_status(pid_t pid)
 {
     int status = 0;
     while (waitpid(pid, &status, 0) < 0)
         if (errno != EINTR) return -1;
-    return (WIFEXITED(status) && WEXITSTATUS(status) == 0) ? 0 : -1;
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+/* Wait for a helper. Returns 0 if it exited with status 0, -1 otherwise. */
+static inline int
+helper_wait(pid_t pid)
+{
+    return helper_wait_status(pid) == 0 ? 0 : -1;
 }
 
 /* Run a helper to completion. Returns 0 if it exited with status 0. */
