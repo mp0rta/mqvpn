@@ -23,7 +23,12 @@
 static int
 prov_client_state(void *ctx, mqvpn_client_state_t *out)
 {
-    return mgmt_prov_client_state(((platform_win_ctx_t *)ctx)->client, out);
+    platform_win_ctx_t *p = ctx;
+    if (!p->client && session_ctl_cfg(p->sctl)->client_mgmt_persistent) {
+        *out = MQVPN_STATE_CLOSED; /* a persistent client between sessions */
+        return MGMT_PROV_OK;
+    }
+    return mgmt_prov_client_state(p->client, out);
 }
 
 static int
