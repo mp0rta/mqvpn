@@ -20,10 +20,21 @@
 #include <string.h>
 #include <unistd.h>
 
+static const mqvpn_client_cfg_t *
+prov_cfg(const platform_ctx_t *p)
+{
+    return p->sctl ? session_ctl_cfg(p->sctl) : p->cfg; /* macOS has no sctl yet */
+}
+
 static int
 prov_client_state(void *ctx, mqvpn_client_state_t *out)
 {
-    return mgmt_prov_client_state(((platform_ctx_t *)ctx)->client, out);
+    platform_ctx_t *p = ctx;
+    if (!p->client && prov_cfg(p)->client_mgmt_persistent) {
+        *out = MQVPN_STATE_CLOSED; /* a persistent client between sessions */
+        return MGMT_PROV_OK;
+    }
+    return mgmt_prov_client_state(p->client, out);
 }
 
 static int
@@ -75,9 +86,7 @@ prov_snapshot(void *ctx, mgmt_snapshot_t *out)
     uint64_t now_ms = mgmt_obs_now_ms();
 
     out->pid = (int64_t)getpid();
-    /* macOS does not create sctl yet */
-    mgmt_prov_fill_session(out, &p->obs, p->sctl ? session_ctl_cfg(p->sctl) : p->cfg,
-                           mgmt_obs_mono_ms(), now_ms);
+    mgmt_prov_fill_session(out, &p->obs, prov_cfg(p), mgmt_obs_mono_ms(), now_ms);
     /* not server_ip_str: only setup_routes() fills it, so it is empty with ManageRoutes
      * off */
     if (p->server_addrlen > 0)

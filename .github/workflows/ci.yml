@@ -669,6 +669,14 @@ jobs:
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: sudo -E scripts/ci_e2e/run_client_mgmt_status_test.sh
 
+      # A persistent client driven over its management endpoint: connect,
+      # disconnect, reconnect, signals, and the DNS override a killed run left.
+      - name: E2E client session control test (netns)
+        env:
+          ASAN_OPTIONS: detect_leaks=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: sudo -E scripts/ci_e2e/run_client_session_control_test.sh
+
   msan:
     runs-on: ubuntu-24.04
     timeout-minutes: 30

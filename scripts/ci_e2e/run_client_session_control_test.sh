@@ -1,0 +1,752 @@
+#!/bin/bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 mp0rta and mqvpn contributors
+# run_client_session_control_test.sh — a persistent client driven over its
+# management endpoint (mqvpnctl connect / disconnect / reconnect)
+#
+# A client started with [ClientManagement] Persistent = true and no server
+# stays up without a session; sessions are started and stopped with mqvpnctl
+# and with raw JSON-RPC lines. Progress is read from status.get, never from
+# timing. The client's resolv.conf is a per-namespace file
+# (/etc/netns/<ns>/resolv.conf) and resolvectl is stubbed out, so the DNS
+# override never touches the host's.
+#
+# Topology:
+#   vpn-client-sc                vpn-server-sc
+#     veth-sc0 ─────────────────── veth-sc1      10.100.0.0/24
+#
+# Cases:
+#   C1   persistent, no server: closed, no last_error, no paths, capability session
+#   C2   connect: exit 0, connected, reconnect_count 0, ping through the tunnel
+#   C3   connect again: exit 6, error 1015
+#   C4   disconnect: exit 0, closed, no last_error, session.closed is info,
+#        process alive, no kill switch, route or DNS override left
+#   C5   disconnect again: exit 0
+#   C6   connect, then reconnect: connected, reconnect_count 0 both times
+#   C7   wrong key, no reconnect, --json: exit 6, one JSON error line, empty
+#        stderr, last_error set, process alive; disconnect, then connect works
+#   C8   wrong key with reconnect: exit 6, last_error; disconnect clears it.
+#        C8b: disconnect while reconnecting (timer armed): closed, no
+#        last_error, session.closed info, still alive past the timer
+#   C9   unresolvable host: exit 6, last_error 1005
+#   C10  unknown interface in paths: exit 6, last_error, next connect works
+#   C11  server gone, no reconnect: closed with last_error, connect again works
+#   C12  disconnect on one connection, connect right after on another: the
+#        connect succeeds and the session reaches connected
+#   C13  subscribed connection: the reply to session.disconnect and to
+#        session.reconnect arrives before the session.closed notification
+#   C14  the auth key appears in no client log and not in events.list
+#   C15  signals: two SIGINTs 20 ms apart while connected; SIGTERM while closed;
+#        SIGTERM right after connect --no-wait and reconnect --no-wait; SIGTERM
+#        after a failed start, after a disconnect and after a reconnect: exit 0,
+#        nothing left behind
+#   C16  disconnect while mqvpnctl connect waits: the waiting side exits 6
+#   C17  restart after SIGKILL with the DNS override applied: restored at start
+#   C18  default mode: no session capability, session.disconnect is -32006
+#
+# Usage: sudo ./run_client_session_control_test.sh [path-to-mqvpn-binary]
+#        (mqvpnctl is looked up next to the binary)
+
+set -uo pipefail
+
+source "$(dirname "$0")/sanitizer_check.sh"
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+MQVPN="${1:-${SCRIPT_DIR}/../../build/mqvpn}"
+if [ ! -f "$MQVPN" ]; then
+    echo "error: mqvpn binary not found at $MQVPN"
+    exit 1
+fi
+MQVPN="$(realpath "$MQVPN")"
+CTL="$(dirname "$MQVPN")/mqvpnctl"
+if [ ! -x "$CTL" ]; then
+    echo "error: mqvpnctl not found at $CTL (build it first)"
+    exit 1
+fi
+
+WORK_DIR="$(mktemp -d)"
+chmod 755 "$WORK_DIR"
+SOCK="${WORK_DIR}/client.sock"
+
+NS_SERVER="vpn-server-sc"
+NS_CLIENT="vpn-client-sc"
+VETH_C="veth-sc0"
+VETH_S="veth-sc1"
+SERVER_ADDR="10.100.0.1"
+TUN_PEER="10.0.0.1"
+NETNS_ETC="/etc/netns/${NS_CLIENT}"
+RESOLV="${NETNS_ETC}/resolv.conf"
+# the namespace has no DNS server: 127.0.0.1 refuses at once, so a lookup fails fast
+RESOLV_ORIG="nameserver 127.0.0.1"
+DNS_BACKUP="/etc/resolv.conf.mqvpn.bak"
+
+SERVER_PID=""
+SERVER_N=0
+SERVER_LOG=""
+CLIENT_PID=""
+CLIENT_N=0
+CLIENT_LOG=""
+SANITIZER_FAIL=0
+PASS=0
+FAIL=0
+
+cleanup() {
+    echo ""
+    echo "Cleaning up..."
+    stop_and_check_sanitizer "$CLIENT_PID" "client" "$CLIENT_LOG" || SANITIZER_FAIL=1
+    stop_and_check_sanitizer "$SERVER_PID" "server" "$SERVER_LOG" || SANITIZER_FAIL=1
+    ip netns del "$NS_SERVER" 2>/dev/null || true
+    ip netns del "$NS_CLIENT" 2>/dev/null || true
+    ip link del "$VETH_C" 2>/dev/null || true
+    rm -rf "$NETNS_ETC"
+    rm -f "$DNS_BACKUP"
+    rm -rf "$WORK_DIR"
+    if [ "$SANITIZER_FAIL" -ne 0 ]; then
+        echo "FAIL: sanitizer errors detected"
+        exit 1
+    fi
+    if [ "$FAIL" -ne 0 ]; then exit 1; fi
+}
+trap cleanup EXIT
+
+pass() { PASS=$((PASS + 1)); echo "PASS: $1"; }
+fail() {
+    FAIL=$((FAIL + 1))
+    echo "FAIL: $1"
+    shift
+    local l
+    for l in "$@"; do echo "      $l"; done
+}
+
+# Leftovers of an earlier run
+ip netns del "$NS_SERVER" 2>/dev/null || true
+ip netns del "$NS_CLIENT" 2>/dev/null || true
+ip link del "$VETH_C" 2>/dev/null || true
+if [ -e "$DNS_BACKUP" ]; then
+    echo "error: $DNS_BACKUP exists (another mqvpn owns DNS here); not touching it"
+    trap - EXIT
+    rm -rf "$WORK_DIR"
+    exit 1
+fi
+
+PSK=$("$MQVPN" --genkey 2>/dev/null)
+BAD_PSK=$("$MQVPN" --genkey 2>/dev/null)
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
+    -keyout "${WORK_DIR}/server.key" -out "${WORK_DIR}/server.crt" \
+    -days 365 -nodes -subj "/CN=mqvpn-session-control-test" 2>/dev/null
+
+# resolvectl would reach the host's systemd-resolved: make it absent
+mkdir -p "${WORK_DIR}/bin"
+printf '#!/bin/sh\nexit 1\n' >"${WORK_DIR}/bin/resolvectl"
+chmod 755 "${WORK_DIR}/bin/resolvectl"
+
+# =================================================================
+#  Helpers
+# =================================================================
+
+# ctl <args...>: mqvpnctl on the endpoint. stdout in $WORK_DIR/ctl.out, stderr
+# in $WORK_DIR/ctl.err, exit status in CTL_RC.
+CTL_RC=0
+ctl() {
+    CTL_RC=0
+    "$CTL" --endpoint "$SOCK" "$@" >"$WORK_DIR/ctl.out" 2>"$WORK_DIR/ctl.err" || CTL_RC=$?
+}
+
+ctl_report() { echo "exit $CTL_RC, stdout: $(cat "$WORK_DIR/ctl.out"), stderr: $(cat "$WORK_DIR/ctl.err")"; }
+
+# py_file <file> <python expression over r = the JSON in file>: prints it.
+py_file() {
+    python3 -c '
+import json, sys
+r = json.load(open(sys.argv[1]))
+v = eval(sys.argv[2])
+print(json.dumps(v) if isinstance(v, (dict, list)) else v)
+' "$1" "$2" 2>&1
+}
+
+# the error code of a --json error reply in ctl.out ("none" if there is none)
+ctl_error_code() {
+    py_file "$WORK_DIR/ctl.out" "r['error']['code'] if isinstance(r, dict) and 'error' in r else 'none'"
+}
+
+status_get() {
+    local out
+    out=$("$CTL" --endpoint "$SOCK" --timeout 3 --json status 2>/dev/null) || return 1
+    [ -n "$out" ] || return 1
+    printf '%s\n' "$out" >"$WORK_DIR/status.json"
+}
+
+jq_status() { py_file "$WORK_DIR/status.json" "$1"; }
+
+# wait_status <timeout_sec> <python condition over r>: polls status.get until
+# the condition holds. Returns 1 on timeout (last status kept).
+wait_status() {
+    local timeout="$1" cond="$2" end v
+    end=$((SECONDS + timeout))
+    while [ "$SECONDS" -lt "$end" ]; do
+        if status_get; then
+            v=$(jq_status "bool($cond)")
+            if [ "$v" = "True" ]; then return 0; fi
+        fi
+        sleep 0.2
+    done
+    return 1
+}
+
+dump_status() {
+    echo "      --- last status.get ---"
+    if [ -s "$WORK_DIR/status.json" ]; then
+        python3 -m json.tool "$WORK_DIR/status.json" 2>&1 | sed 's/^/      /'
+    fi
+    echo "      --- client log (tail) ---"
+    tail -n 25 "$CLIENT_LOG" 2>/dev/null | sed 's/^/      /'
+}
+
+check() {
+    local name="$1" timeout="$2" cond="$3"
+    if wait_status "$timeout" "$cond"; then
+        pass "$name"
+    else
+        fail "$name" "condition: $cond"
+        dump_status
+    fi
+}
+
+# expect_ctl <name> <want exit> <want --json error code or "-"> <args...>
+expect_ctl() {
+    local name="$1" want_rc="$2" want_code="$3"
+    shift 3
+    ctl "$@"
+    local code="-"
+    [ "$want_code" = "-" ] || code=$(ctl_error_code)
+    if [ "$CTL_RC" -eq "$want_rc" ] && [ "$code" = "$want_code" ]; then
+        pass "$name"
+    else
+        fail "$name" "want exit $want_rc code $want_code, got code $code" "$(ctl_report)"
+        dump_status
+    fi
+}
+
+alive() { kill -0 "$CLIENT_PID" 2>/dev/null; }
+
+check_alive() {
+    if alive; then pass "$1"; else fail "$1" "client exited"; dump_status; fi
+}
+
+# events_get: the event records to $WORK_DIR/events.json. The raw reply stays
+# in $WORK_DIR/events.raw.
+events_get() {
+    local out
+    out=$("$CTL" --endpoint "$SOCK" --timeout 3 --json events 2>/dev/null) || return 1
+    printf '%s\n' "$out" >"$WORK_DIR/events.raw"
+    python3 -c '
+import json, sys
+json.dump(json.loads(open(sys.argv[1]).read())["events"], open(sys.argv[2], "w"))
+' "$WORK_DIR/events.raw" "$WORK_DIR/events.json" 2>/dev/null
+}
+
+# check_last_closed_info <name>: the newest session.closed event is info.
+check_last_closed_info() {
+    local v
+    if ! events_get; then
+        fail "$1" "mqvpnctl events did not answer"
+        return
+    fi
+    v=$(py_file "$WORK_DIR/events.json" "[e['severity'] for e in r if e['type'] == 'session.closed'][-1:]")
+    if [ "$v" = '["info"]' ]; then pass "$1"; else fail "$1" "last session.closed severity: $v"; fi
+}
+
+ks_rules() {
+    {
+        ip netns exec "$NS_CLIENT" iptables -S 2>/dev/null
+        ip netns exec "$NS_CLIENT" ip6tables -S 2>/dev/null
+    } | awk '/mqvpn-ks:|MQVPN-KS-/'
+}
+
+# leftovers: prints what a stopped session left in the client namespace.
+leftovers() {
+    local ks
+    ks=$(ks_rules)
+    [ -z "$ks" ] || echo "kill switch rules: $ks"
+    if ip netns exec "$NS_CLIENT" ip link show mqvpn0 >/dev/null 2>&1; then echo "mqvpn0 exists"; fi
+    local rt
+    rt=$(ip netns exec "$NS_CLIENT" ip route show 0.0.0.0/1)
+    [ -z "$rt" ] || echo "route 0.0.0.0/1: $rt"
+    local rc
+    rc=$(cat "$RESOLV" 2>&1)
+    [ "$rc" = "$RESOLV_ORIG" ] || echo "resolv.conf: $rc"
+    if [ -e "$DNS_BACKUP" ]; then echo "$DNS_BACKUP exists"; fi
+}
+
+check_no_leftovers() {
+    local l
+    l=$(leftovers)
+    if [ -z "$l" ]; then pass "$1"; else fail "$1" "$l"; fi
+}
+
+write_json() { # <file> <python dict literal>
+    python3 -c 'import json, sys; json.dump(eval(sys.argv[2]), open(sys.argv[1], "w"))' "$1" "$2"
+}
+
+GOOD_BASE="{'server_addr': '${SERVER_ADDR}:4433', 'insecure': True, 'auth_key': '${PSK}', 'kill_switch': True, 'dns': ['${TUN_PEER}']}"
+
+write_persistent_config() {
+    cat >"${WORK_DIR}/persistent.conf" <<CONF
+[Interface]
+LogLevel = info
+
+[ClientManagement]
+Enabled = true
+Persistent = true
+Endpoint = ${SOCK}
+CONF
+}
+
+start_client() { # <config file>
+    CLIENT_N=$((CLIENT_N + 1))
+    CLIENT_LOG="${WORK_DIR}/client${CLIENT_N}.log"
+    PATH="${WORK_DIR}/bin:$PATH" ip netns exec "$NS_CLIENT" "$MQVPN" --config "$1" \
+        >"$CLIENT_LOG" 2>&1 &
+    CLIENT_PID=$!
+}
+
+# start_persistent: a persistent client with no server, up to a listening endpoint
+start_persistent() {
+    start_client "${WORK_DIR}/persistent.conf"
+    if ! wait_status 15 "r['session']['state'] == 'closed'"; then
+        fail "persistent client did not answer status.get as closed"
+        dump_status
+        return 1
+    fi
+}
+
+# signal_exit <name> <signals...>: sends each signal (20 ms apart) and wants
+# exit 0, no sanitizer report and nothing left behind.
+signal_exit() {
+    local name="$1" rc=0 s first=1
+    shift
+    for s in "$@"; do
+        [ "$first" -eq 1 ] || sleep 0.02
+        first=0
+        kill "-$s" "$CLIENT_PID" 2>/dev/null
+    done
+    wait "$CLIENT_PID" 2>/dev/null || rc=$?
+    CLIENT_PID=""
+    local l
+    l=$(leftovers)
+    if [ "$rc" -eq 0 ] && [ -z "$l" ] && ! grep -qE "$_SANITIZER_RE" "$CLIENT_LOG"; then
+        pass "$name"
+    else
+        fail "$name" "exit $rc" "$l"
+        _dump_sanitizer_log "client" "$CLIENT_LOG"
+        if grep -qE "$_SANITIZER_RE" "$CLIENT_LOG"; then SANITIZER_FAIL=1; fi
+    fi
+}
+
+start_server() {
+    SERVER_N=$((SERVER_N + 1))
+    SERVER_LOG="${WORK_DIR}/server${SERVER_N}.log"
+    ip netns exec "$NS_SERVER" "$MQVPN" \
+        --mode server \
+        --listen "0.0.0.0:4433" \
+        --subnet 10.0.0.0/24 \
+        --cert "${WORK_DIR}/server.crt" \
+        --key "${WORK_DIR}/server.key" \
+        --auth-key "$PSK" \
+        --log-level info >"$SERVER_LOG" 2>&1 &
+    SERVER_PID=$!
+    sleep 2
+    if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+        echo "=== FAIL: server process died ==="
+        cat "$SERVER_LOG"
+        exit 1
+    fi
+}
+
+stop_server() {
+    stop_and_check_sanitizer "$SERVER_PID" "server" "$SERVER_LOG" || SANITIZER_FAIL=1
+    SERVER_PID=""
+}
+
+# bounce_server: a new server instance with the same key. The client's next
+# packets reach a server that does not know the connection, and its stateless
+# reset (keyed from the same TLS key) tells the client the connection is gone
+# (a stopped server alone is noticed only at the 120 s idle timeout).
+bounce_server() {
+    stop_server
+    start_server
+    ip netns exec "$NS_CLIENT" ping -c 5 -i 0.2 -W 1 "$TUN_PEER" >/dev/null 2>&1 || true
+}
+
+# rawc.py <socket> window <config json file> | order <method>
+cat >"${WORK_DIR}/rawc.py" <<'PY'
+import json, socket, sys
+
+def conn(path):
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(20)
+    s.connect(path)
+    f = s.makefile("r")
+    send(s, 1, "system.hello", {"cmp_versions": ["1.0"]})
+    r = json.loads(f.readline())
+    assert "result" in r, r
+    return s, f
+
+def send(s, i, method, params=None):
+    m = {"jsonrpc": "2.0", "id": i, "method": method}
+    if params is not None:
+        m["params"] = params
+    s.sendall((json.dumps(m) + "\n").encode())
+
+path, mode = sys.argv[1], sys.argv[2]
+if mode == "window":
+    cfg = json.load(open(sys.argv[3]))
+    s1, f1 = conn(path)
+    s2, f2 = conn(path)
+    send(s1, 2, "session.disconnect")
+    send(s2, 2, "session.connect", {"config": cfg})
+    print(json.dumps({"disconnect": json.loads(f1.readline()),
+                      "connect": json.loads(f2.readline())}))
+else:
+    s, f = conn(path)
+    send(s, 2, "events.subscribe", {"types": ["session.closed"]})
+    r = json.loads(f.readline())
+    assert "result" in r, r
+    send(s, 3, mode)
+    order = []
+    while len(order) < 2:
+        m = json.loads(f.readline())
+        if m.get("id") == 3:
+            order.append("reply")
+        elif m.get("method") == "events.notify":
+            order.append("closed")
+    print(" ".join(order))
+PY
+
+# =================================================================
+#  Topology
+# =================================================================
+
+echo "=== Setting up network namespaces ==="
+ip netns add "$NS_SERVER"
+ip netns add "$NS_CLIENT"
+ip link add "$VETH_C" type veth peer name "$VETH_S"
+ip link set "$VETH_C" netns "$NS_CLIENT"
+ip link set "$VETH_S" netns "$NS_SERVER"
+ip netns exec "$NS_CLIENT" ip addr add 10.100.0.2/24 dev "$VETH_C"
+ip netns exec "$NS_SERVER" ip addr add "${SERVER_ADDR}/24" dev "$VETH_S"
+ip netns exec "$NS_CLIENT" ip link set "$VETH_C" up
+ip netns exec "$NS_SERVER" ip link set "$VETH_S" up
+ip netns exec "$NS_CLIENT" ip link set lo up
+ip netns exec "$NS_SERVER" ip link set lo up
+ip netns exec "$NS_CLIENT" ping -c 1 -W 1 "$SERVER_ADDR" >/dev/null || {
+    echo "=== FAIL: underlay not reachable ==="
+    exit 1
+}
+mkdir -p "$NETNS_ETC"
+printf '%s\n' "$RESOLV_ORIG" >"$RESOLV"
+echo "OK: netns topology created"
+
+start_server
+write_persistent_config
+write_json "$WORK_DIR/good.json" "$GOOD_BASE"
+write_json "$WORK_DIR/good_noreconnect.json" "dict($GOOD_BASE, reconnect=False)"
+write_json "$WORK_DIR/good_reconnect.json" "dict($GOOD_BASE, reconnect=True, reconnect_interval=10)"
+write_json "$WORK_DIR/badkey_noreconnect.json" "dict($GOOD_BASE, auth_key='${BAD_PSK}', reconnect=False)"
+write_json "$WORK_DIR/badkey_reconnect.json" "dict($GOOD_BASE, auth_key='${BAD_PSK}', reconnect=True)"
+write_json "$WORK_DIR/unresolvable.json" "dict($GOOD_BASE, server_addr='no-such-host.invalid:4433')"
+write_json "$WORK_DIR/badiface.json" "dict($GOOD_BASE, paths=['nosuchif0'])"
+write_json "$WORK_DIR/unreachable.json" "dict($GOOD_BASE, server_addr='10.100.0.99:4433', reconnect=False)"
+
+CONNECTED='r["session"]["state"] == "connected"'
+CLOSED_CLEAN='r["session"]["state"] == "closed" and r["session"]["last_error"] is None'
+
+# =================================================================
+#  P1: C1-C6, then two SIGINTs while connected (C15)
+# =================================================================
+
+echo ""
+echo "=== C1: persistent client without a server ==="
+start_persistent || exit 1
+check "C1  closed, no last_error, no paths" 5 "$CLOSED_CLEAN and r['paths'] == []"
+ctl --json version
+if [ "$CTL_RC" -eq 0 ] && [ "$(py_file "$WORK_DIR/ctl.out" "'session' in r['endpoint']['capabilities']")" = "True" ]; then
+    pass "C1  capability session"
+else
+    fail "C1  capability session" "$(ctl_report)"
+fi
+
+echo ""
+echo "=== C2: connect ==="
+expect_ctl "C2  connect exits 0" 0 - connect --config "$WORK_DIR/good.json"
+check "C2  connected, reconnect_count 0" 5 "$CONNECTED and r['session']['reconnect_count'] == 0"
+if ip netns exec "$NS_CLIENT" ping -c 3 -W 2 "$TUN_PEER" >/dev/null 2>&1; then
+    pass "C2  ping through the tunnel"
+else
+    fail "C2  ping through the tunnel"
+fi
+
+echo ""
+echo "=== C3: connect while connected ==="
+expect_ctl "C3  second connect: exit 6, error 1015" 6 1015 --json connect --config "$WORK_DIR/good.json"
+
+echo ""
+echo "=== C4/C5: disconnect ==="
+expect_ctl "C4  disconnect exits 0" 0 - disconnect
+check "C4  closed, no last_error" 10 "$CLOSED_CLEAN"
+check_last_closed_info "C4  last session.closed is info"
+check_alive "C4  process alive"
+check_no_leftovers "C4  no kill switch, route or DNS override left"
+expect_ctl "C5  disconnect again exits 0" 0 - disconnect
+
+echo ""
+echo "=== C6: connect again, reconnect ==="
+expect_ctl "C6  connect exits 0" 0 - connect --config "$WORK_DIR/good.json"
+check "C6  connected, reconnect_count 0" 5 "$CONNECTED and r['session']['reconnect_count'] == 0"
+expect_ctl "C6  reconnect exits 0" 0 - reconnect
+check "C6  connected after reconnect, reconnect_count 0" 5 "$CONNECTED and r['session']['reconnect_count'] == 0"
+
+echo ""
+echo "=== C15a: two SIGINTs 20 ms apart while connected (after a reconnect) ==="
+signal_exit "C15 SIGINT x2 after a reconnect: exit 0, nothing left" INT INT
+
+# =================================================================
+#  P2: C7-C9, then SIGTERM after a failed start (C15)
+# =================================================================
+
+echo ""
+echo "=== C7: wrong key, no reconnect ==="
+start_persistent || exit 1
+ctl --json connect --config "$WORK_DIR/badkey_noreconnect.json"
+lines=$(wc -l <"$WORK_DIR/ctl.out")
+if [ "$CTL_RC" -eq 6 ] && [ "$lines" -eq 1 ] && [ ! -s "$WORK_DIR/ctl.err" ] &&
+    [ "$(ctl_error_code)" != "none" ]; then
+    pass "C7  exit 6, one JSON error line on stdout, empty stderr"
+else
+    fail "C7  exit 6, one JSON error line on stdout, empty stderr" "lines $lines" "$(ctl_report)"
+fi
+check "C7  last_error set" 5 "r['session']['last_error'] is not None"
+check_alive "C7  process alive"
+expect_ctl "C7  disconnect exits 0" 0 - disconnect
+expect_ctl "C7  connect with the right key exits 0" 0 - connect --config "$WORK_DIR/good.json"
+expect_ctl "C7  disconnect exits 0 (again)" 0 - disconnect
+check "C7  closed" 10 "$CLOSED_CLEAN"
+
+echo ""
+echo "=== C8: wrong key, reconnect on ==="
+expect_ctl "C8  connect exits 6" 6 - connect --config "$WORK_DIR/badkey_reconnect.json"
+check "C8  last_error set" 5 "r['session']['last_error'] is not None"
+expect_ctl "C8  disconnect exits 0" 0 - disconnect
+check "C8  closed, no last_error" 10 "$CLOSED_CLEAN"
+
+echo ""
+echo "=== C8b: disconnect while waiting to reconnect ==="
+expect_ctl "C8b connect exits 0" 0 - connect --config "$WORK_DIR/good_reconnect.json"
+bounce_server
+if wait_status 30 "r['session']['state'] == 'reconnecting' and r['session']['next_retry_at'] is not None"; then
+    pass "C8b reconnecting with next_retry_at"
+    expect_ctl "C8b disconnect exits 0" 0 - disconnect
+    check "C8b closed, no last_error" 10 "$CLOSED_CLEAN"
+    check_last_closed_info "C8b last session.closed is info"
+    # past the 10 s retry timer: it must not fire on the destroyed client
+    sleep 12
+    check_alive "C8b alive past the retry timer"
+    check "C8b still closed past the retry timer" 3 "$CLOSED_CLEAN"
+else
+    fail "C8b reconnecting with next_retry_at"
+    dump_status
+fi
+
+echo ""
+echo "=== C9: unresolvable host ==="
+expect_ctl "C9  connect exits 6" 6 - connect --config "$WORK_DIR/unresolvable.json"
+check "C9  last_error 1005" 5 "r['session']['last_error'] is not None and r['session']['last_error']['code'] == 1005"
+signal_exit "C15 SIGTERM after a failed start: exit 0, nothing left" TERM
+
+# =================================================================
+#  P3: C10-C14, C16, then SIGTERM after a disconnect (C15)
+# =================================================================
+
+echo ""
+echo "=== C10: unknown interface ==="
+start_persistent || exit 1
+expect_ctl "C10 connect exits 6" 6 - connect --config "$WORK_DIR/badiface.json"
+check "C10 last_error set" 5 "r['session']['last_error'] is not None"
+check_alive "C10 process alive"
+expect_ctl "C10 next connect exits 0" 0 - connect --config "$WORK_DIR/good.json"
+check "C10 connected" 5 "$CONNECTED"
+expect_ctl "C10 disconnect exits 0" 0 - disconnect
+
+echo ""
+echo "=== C11: server gone, no reconnect ==="
+expect_ctl "C11 connect exits 0" 0 - connect --config "$WORK_DIR/good_noreconnect.json"
+bounce_server
+check "C11 closed with last_error" 30 "r['session']['state'] == 'closed' and r['session']['last_error'] is not None"
+check_alive "C11 process alive"
+check_no_leftovers "C11 nothing left behind"
+expect_ctl "C11 connect again exits 0" 0 - connect --config "$WORK_DIR/good.json"
+check "C11 connected again" 5 "$CONNECTED"
+
+echo ""
+echo "=== C12: disconnect, then connect on another connection ==="
+out=$(python3 "$WORK_DIR/rawc.py" "$SOCK" window "$WORK_DIR/good.json" 2>&1)
+if [ "$(python3 -c 'import json,sys; r=json.loads(sys.argv[1]); print("result" in r["disconnect"] and "result" in r["connect"])' "$out" 2>&1)" = "True" ]; then
+    pass "C12 both replies succeed"
+else
+    fail "C12 both replies succeed" "$out"
+fi
+check "C12 connected after the connect" 10 "$CONNECTED"
+
+echo ""
+echo "=== C13: reply before the session.closed notification ==="
+for m in session.disconnect session.reconnect; do
+    if [ "$m" = session.reconnect ]; then
+        expect_ctl "C13 connect for $m" 0 - connect --config "$WORK_DIR/good.json"
+    fi
+    out=$(python3 "$WORK_DIR/rawc.py" "$SOCK" "$m" 2>&1)
+    if [ "$out" = "reply closed" ]; then
+        pass "C13 $m: reply, then session.closed"
+    else
+        fail "C13 $m: reply, then session.closed" "got: $out"
+    fi
+done
+check "C13 connected after the reconnect" 10 "$CONNECTED"
+expect_ctl "C13 disconnect exits 0" 0 - disconnect
+
+echo ""
+echo "=== C16: disconnect while connect waits ==="
+"$CTL" --endpoint "$SOCK" --timeout 30 connect --config "$WORK_DIR/unreachable.json" \
+    >"$WORK_DIR/wait.out" 2>"$WORK_DIR/wait.err" &
+WAIT_PID=$!
+if wait_status 10 "r['session']['state'] == 'connecting'"; then
+    expect_ctl "C16 disconnect exits 0" 0 - disconnect
+    wrc=0
+    wait "$WAIT_PID" || wrc=$?
+    if [ "$wrc" -eq 6 ]; then
+        pass "C16 waiting connect exits 6"
+    else
+        fail "C16 waiting connect exits 6" "exit $wrc, stdout: $(cat "$WORK_DIR/wait.out"), stderr: $(cat "$WORK_DIR/wait.err")"
+    fi
+else
+    fail "C16 session connecting"
+    dump_status
+    kill "$WAIT_PID" 2>/dev/null
+    wait "$WAIT_PID" 2>/dev/null
+fi
+check "C16 closed, no last_error" 10 "$CLOSED_CLEAN"
+
+echo ""
+echo "=== C14: the auth key is not in events.list ==="
+if events_get; then
+    case $(cat "$WORK_DIR/events.raw") in
+        *"$PSK"*) fail "C14 the auth key appears in events.list" ;;
+        *) pass "C14 the auth key is absent from events.list" ;;
+    esac
+else
+    fail "C14 events.list answered"
+fi
+signal_exit "C15 SIGTERM while closed, after a disconnect: exit 0, nothing left" TERM
+
+# =================================================================
+#  C15: SIGTERM right after connect --no-wait / reconnect --no-wait
+# =================================================================
+
+echo ""
+echo "=== C15: SIGTERM right after connect --no-wait ==="
+start_persistent || exit 1
+ctl connect --no-wait --config "$WORK_DIR/good.json"
+[ "$CTL_RC" -eq 0 ] || fail "C15 connect --no-wait exits 0" "$(ctl_report)"
+signal_exit "C15 SIGTERM right after connect --no-wait: exit 0, nothing left" TERM
+
+echo ""
+echo "=== C15: SIGTERM right after reconnect --no-wait ==="
+start_persistent || exit 1
+expect_ctl "C15 connect exits 0" 0 - connect --config "$WORK_DIR/good.json"
+ctl reconnect --no-wait
+[ "$CTL_RC" -eq 0 ] || fail "C15 reconnect --no-wait exits 0" "$(ctl_report)"
+signal_exit "C15 SIGTERM right after reconnect --no-wait: exit 0, nothing left" TERM
+
+# =================================================================
+#  C17: DNS override left by a killed process
+# =================================================================
+
+echo ""
+echo "=== C17: restart after SIGKILL with DNS applied ==="
+start_persistent || exit 1
+expect_ctl "C17 connect exits 0" 0 - connect --config "$WORK_DIR/good.json"
+check "C17 connected" 5 "$CONNECTED"
+if [ "$(cat "$RESOLV")" != "$RESOLV_ORIG" ] && [ -e "$DNS_BACKUP" ]; then
+    pass "C17 DNS override applied"
+else
+    fail "C17 DNS override applied" "resolv.conf: $(cat "$RESOLV")"
+fi
+kill -KILL "$CLIENT_PID" 2>/dev/null
+wait "$CLIENT_PID" 2>/dev/null
+CLIENT_PID=""
+start_persistent || exit 1
+if [ "$(cat "$RESOLV")" = "$RESOLV_ORIG" ] && [ ! -e "$DNS_BACKUP" ]; then
+    pass "C17 DNS restored at start"
+else
+    fail "C17 DNS restored at start" "resolv.conf: $(cat "$RESOLV")"
+fi
+stop_and_check_sanitizer "$CLIENT_PID" "client" "$CLIENT_LOG" || SANITIZER_FAIL=1
+CLIENT_PID=""
+# the killed process's kill switch chain: the namespace goes at cleanup
+
+# =================================================================
+#  C18: default mode
+# =================================================================
+
+echo ""
+echo "=== C18: default mode ==="
+cat >"${WORK_DIR}/default.conf" <<CONF
+[Server]
+Address = ${SERVER_ADDR}:4433
+Insecure = true
+
+[Auth]
+Key = ${PSK}
+
+[Interface]
+LogLevel = info
+
+[ClientManagement]
+Enabled = true
+Endpoint = ${SOCK}
+CONF
+start_client "${WORK_DIR}/default.conf"
+check "C18 default-mode client connected" 20 "$CONNECTED"
+ctl --json version
+if [ "$CTL_RC" -eq 0 ] && [ "$(py_file "$WORK_DIR/ctl.out" "'session' not in r['endpoint']['capabilities']")" = "True" ]; then
+    pass "C18 no session capability"
+else
+    fail "C18 no session capability" "$(ctl_report)"
+fi
+ctl --json disconnect
+if [ "$(ctl_error_code)" = "-32006" ]; then
+    pass "C18 session.disconnect is -32006"
+else
+    fail "C18 session.disconnect is -32006" "$(ctl_report)"
+fi
+check "C18 still connected" 3 "$CONNECTED"
+stop_and_check_sanitizer "$CLIENT_PID" "client" "$CLIENT_LOG" || SANITIZER_FAIL=1
+CLIENT_PID=""
+
+# =================================================================
+#  C14: the auth key in the client logs
+# =================================================================
+
+key_hit=""
+for f in "$WORK_DIR"/client*.log; do
+    case $(cat "$f") in
+        *"$PSK"*) key_hit="$key_hit $(basename "$f")" ;;
+    esac
+done
+if [ -z "$key_hit" ]; then
+    pass "C14 the auth key is absent from every client log"
+else
+    fail "C14 the auth key appears in client logs:$key_hit"
+fi
+
+echo ""
+echo "=== ${PASS} passed, ${FAIL} failed ==="
