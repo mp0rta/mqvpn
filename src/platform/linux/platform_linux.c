@@ -17,6 +17,7 @@
 #include "platform_linux.h"
 #include "control_socket.h"
 #include "mgmt_runtime.h"
+#include "session_ctl.h"
 #include "log.h"
 #include "compat/socket_compat.h"
 #include "platform/path_line.h"
@@ -207,6 +208,9 @@ fail:
      * (platform_windows.c cb_tunnel_config_ready, its rc in win_platform_run_client). */
     p->fatal_error = PLATFORM_FATAL_TUNNEL_SETUP;
     p->shutting_down = 1;
+    /* Record it now: the disconnect reaches CLOSED at once, but tunnel_closed
+     * fires only when the client is destroyed. */
+    session_ctl_on_tunnel_closed(p->sctl, MQVPN_ERR_CLOSED, 1);
     mqvpn_client_disconnect(p->client);
 }
 
@@ -214,7 +218,8 @@ static void
 cb_tunnel_closed(mqvpn_error_t reason, void *user_ctx)
 {
     platform_ctx_t *p = (platform_ctx_t *)user_ctx;
-    mgmt_obs_on_closed(&p->obs, reason);
+    session_ctl_on_tunnel_closed(p->sctl, reason,
+                                 p->fatal_error == PLATFORM_FATAL_TUNNEL_SETUP);
     LOG_INF("tunnel closed: %s", mqvpn_error_string(reason));
 }
 
@@ -230,8 +235,7 @@ cb_state_changed(mqvpn_client_state_t old_state, mqvpn_client_state_t new_state,
                  void *user_ctx)
 {
     platform_ctx_t *p = (platform_ctx_t *)user_ctx;
-    mgmt_obs_on_state(&p->obs, old_state, new_state, mgmt_obs_mono_ms(),
-                      mgmt_obs_now_ms());
+    session_ctl_on_state(p->sctl, old_state, new_state);
     LOG_INF("state: %s → %s", mqvpn_client_state_string(old_state),
             mqvpn_client_state_string(new_state));
 
@@ -268,7 +272,6 @@ cb_state_changed(mqvpn_client_state_t old_state, mqvpn_client_state_t new_state,
          * exit non-zero rather than idle on a dead client. */
         if (new_state == MQVPN_STATE_CLOSED && !p->shutting_down)
             p->fatal_error = PLATFORM_FATAL_CLOSED;
-        if (new_state == MQVPN_STATE_CLOSED) event_base_loopbreak(p->eb);
     }
 }
 
@@ -312,8 +315,7 @@ static void
 cb_reconnect_scheduled(int delay_sec, void *user_ctx)
 {
     platform_ctx_t *p = (platform_ctx_t *)user_ctx;
-    mgmt_obs_on_reconnect_scheduled(&p->obs, delay_sec, mgmt_obs_mono_ms(),
-                                    mgmt_obs_now_ms());
+    session_ctl_on_reconnect_scheduled(p->sctl, delay_sec);
     LOG_INF("reconnect scheduled in %d seconds", delay_sec);
 }
 
@@ -475,17 +477,9 @@ on_signal(evutil_socket_t sig, short what, void *arg)
     platform_ctx_t *p = (platform_ctx_t *)arg;
 
     LOG_INF("received signal, shutting down...");
-    p->shutting_down = 1;
-    mqvpn_client_disconnect(p->client);
-    /* Break the loop here rather than from the CLOSED transition:
-     * mqvpn_client_disconnect() returns early when the state is already
-     * CLOSED or IDLE, so a client that got there by itself delivers no
-     * transition, cb_state_changed never runs, and the process keeps ticking
-     * a dead client through every SIGTERM. svr_on_signal() already breaks the
-     * loop directly. Harmless when the disconnect did transition and
-     * cb_state_changed broke the loop already: loopbreak only sets a flag the
-     * loop reads once. */
-    event_base_loopbreak(p->eb);
+    /* Breaks the loop itself, with or without a client: a client already in
+     * CLOSED or IDLE delivers no transition to do it. */
+    session_ctl_request_exit(p->sctl);
 }
 
 
@@ -493,28 +487,38 @@ on_signal(evutil_socket_t sig, short what, void *arg)
  *  Main entry point: linux_platform_run_client
  * ================================================================ */
 
-/* The tunnel-independent part of ctx: zeroed, with no fd open. eb, obs and cfg are kept.
- */
+/* The tunnel-independent part of ctx: zeroed, with no fd open. eb, obs and sctl are
+ * kept. */
 static void
 client_ctx_reset(platform_ctx_t *ctx)
 {
     struct event_base *eb = ctx->eb;
     mgmt_obs_t obs = ctx->obs;
-    const struct mqvpn_client_cfg_s *cfg = ctx->cfg;
+    session_ctl_t *sctl = ctx->sctl;
     memset(ctx, 0, sizeof(*ctx));
     ctx->eb = eb;
     ctx->obs = obs;
-    ctx->cfg = cfg;
+    ctx->sctl = sctl;
     ctx->tun.fd = -1;
     ctx->nl_fd = -1;
 }
 
+/* Undoes the DNS override an earlier run died with (see mqvpn_dns_restore_stale). */
+static void
+restore_stale_dns(const char *tun_name)
+{
+    mqvpn_dns_t dns;
+    mqvpn_dns_init(&dns);
+    snprintf(dns.tun_name, sizeof(dns.tun_name), "%s", tun_name);
+    mqvpn_dns_restore_stale(&dns);
+}
+
 /* One tunnel, from cfg to the first tick: everything that lives only while
  * the client is connected or reconnecting. ctx is as client_ctx_reset left
- * it, with an event base. Returns 0 when the loop can be dispatched. On -1 the caller
+ * it, with an event base. Does not drive the engine. On a failure the caller
  * runs client_session_stop if ctx->client is set and client_ctx_reset if not: the
  * failures before the client exists leave nothing open, but they do leave fields set. */
-static int
+static session_start_result_t
 client_session_start(platform_ctx_t *ctx, const mqvpn_client_cfg_t *cfg)
 {
     ctx->server_port = cfg->server_port;
@@ -540,14 +544,14 @@ client_session_start(platform_ctx_t *ctx, const mqvpn_client_cfg_t *cfg)
     for (int i = 0; i < cfg->n_dns; i++)
         mqvpn_dns_add_server(&ctx->dns, cfg->dns_servers[i]);
     /* Even with no DNS configured now: an earlier run may have had one. */
-    mqvpn_dns_restore_stale(&ctx->dns);
+    restore_stale_dns(ctx->tun_name_cfg);
     killswitch_remove_stale();
 
     /* Resolve server address */
     if (mqvpn_resolve_host(cfg->server_addr, &ctx->server_addr, &ctx->server_addrlen) <
         0) {
         LOG_ERR("could not resolve server address: %s", cfg->server_addr);
-        return -1;
+        return SESSION_START_E_RESOLVE;
     }
     mqvpn_sa_set_port(&ctx->server_addr, (uint16_t)cfg->server_port);
 
@@ -555,13 +559,13 @@ client_session_start(platform_ctx_t *ctx, const mqvpn_client_cfg_t *cfg)
     mqvpn_config_t *lib_cfg = mqvpn_config_new();
     if (!lib_cfg) {
         LOG_ERR("failed to allocate config");
-        return -1;
+        return SESSION_START_E_SETUP;
     }
 
     if (mqvpn_platform_apply_client_config(lib_cfg, cfg) != MQVPN_OK) {
         /* the bridge has said which setting the library refused */
         mqvpn_config_free(lib_cfg);
-        return -1;
+        return SESSION_START_E_SETUP;
     }
     /* Linux-only knob, deliberately outside the shared bridge (vpn_client.h).
      * Unconditional: 0 is a meaningful explicit-disable, not "unset". */
@@ -584,7 +588,7 @@ client_session_start(platform_ctx_t *ctx, const mqvpn_client_cfg_t *cfg)
     mqvpn_config_free(lib_cfg);
     if (!ctx->client) {
         LOG_ERR("failed to create mqvpn client");
-        return -1;
+        return SESSION_START_E_SETUP;
     }
 
     /* Set server address on client */
@@ -593,7 +597,7 @@ client_session_start(platform_ctx_t *ctx, const mqvpn_client_cfg_t *cfg)
 
     /* Create UDP sockets: one slot per configured interface, or one "any" slot */
     if (platform_paths_open(ctx, cfg->n_paths, cfg->path_ifaces, cfg->path_backup) < 0)
-        return -1;
+        return SESSION_START_E_SETUP;
 
     /* Register paths with library and create socket events */
     for (int i = 0; i < ctx->n_paths; i++) {
@@ -604,7 +608,7 @@ client_session_start(platform_ctx_t *ctx, const mqvpn_client_cfg_t *cfg)
                 LOG_ERR("path[%d] iface pin failed for '%s'; --path values must "
                         "be valid interface names (see `ip link`)",
                         i, s->iface);
-                return -1;
+                return SESSION_START_E_SETUP;
             }
         }
 
@@ -620,7 +624,7 @@ client_session_start(platform_ctx_t *ctx, const mqvpn_client_cfg_t *cfg)
         void *tctx = NULL;
         if (mqvpn_bind_posix_path_new(s->fd, &bopts, &tctx) != MQVPN_OK) {
             LOG_ERR("path[%d] transport setup failed", i);
-            return -1;
+            return SESSION_START_E_SETUP;
         }
         if (ctx->udp_gro) {
             if (mqvpn_bind_posix_path_gro_enabled(tctx)) {
@@ -641,22 +645,19 @@ client_session_start(platform_ctx_t *ctx, const mqvpn_client_cfg_t *cfg)
         if (s->handle < 0) {
             LOG_ERR("failed to register path %d with library", i);
             mqvpn_bind_posix_path_free(tctx); /* add failed: still ours */
-            return -1;
+            return SESSION_START_E_SETUP;
         }
         s->bind_ctx = tctx; /* library-owned from here */
 
         if (platform_path_arm(s) < 0) {
             LOG_ERR("path[%d] read event setup failed on %s", i,
                     s->iface[0] ? s->iface : "(any)");
-            return -1;
+            return SESSION_START_E_SETUP;
         }
     }
 
     /* Netlink path recovery accelerator (non-fatal if fails) */
     setup_netlink(ctx);
-
-    /* Signal handlers */
-    mqvpn_stop_signals_add(&ctx->stop_signals, ctx->eb, on_signal, ctx);
 
     /* Tick timer */
     ctx->ev_tick = event_new(ctx->eb, -1, 0, on_tick_timer, ctx);
@@ -666,19 +667,27 @@ client_session_start(platform_ctx_t *ctx, const mqvpn_client_cfg_t *cfg)
      * the clear. */
     if (setup_killswitch(ctx) < 0) {
         LOG_ERR("killswitch setup failed, aborting");
-        return -1;
+        return SESSION_START_E_SETUP;
     }
 
     /* Connect */
     if (mqvpn_client_connect(ctx->client) != MQVPN_OK) {
         LOG_ERR("client connect failed");
-        return -1;
+        return SESSION_START_E_SETUP;
     }
 
     /* Schedule initial tick */
     schedule_next_tick(ctx);
 
-    return 0;
+    return SESSION_START_OK;
+}
+
+/* What client_session_stop could not put back, which it leaves set in ctx: kill
+ * switch rules still in place, or a resolv.conf still holding the tunnel's DNS. */
+static int
+session_cleanup_failed(const platform_ctx_t *ctx)
+{
+    return ctx->killswitch_active || ctx->dns.restore_failed;
 }
 
 /* Ends the tunnel client_session_start began (or began and failed after the
@@ -690,8 +699,9 @@ static int
 client_session_stop(platform_ctx_t *ctx)
 {
     /* Whole-client teardown contract:
-     *   1. RX is quiesced (the loop has exited; events are freed below, but
-     *      no callback runs anymore because dispatch returned).
+     *   1. RX is quiesced: this never runs inside a client or read callback
+     *      (after the loop, or from the session controller's flush), and the
+     *      events are freed below.
      *   2. Harvest every still-attached transport's RX counters NOW — the
      *      ctxs are finalised inside client_destroy and dangle afterwards.
      *   3. client_destroy: final flush (sends on the still-open fds), engine
@@ -740,7 +750,6 @@ client_session_stop(platform_ctx_t *ctx)
         event_del(ctx->ev_tick);
         event_free(ctx->ev_tick);
     }
-    mqvpn_stop_signals_free(&ctx->stop_signals);
     if (ctx->ev_status) {
         event_del(ctx->ev_status);
         event_free(ctx->ev_status);
@@ -767,20 +776,56 @@ client_session_stop(platform_ctx_t *ctx)
      * itself. */
     platform_paths_close_all(ctx);
 
-    if (ctx->killswitch_active || ctx->dns.restore_failed) return -1;
+    if (session_cleanup_failed(ctx)) return -1;
     client_ctx_reset(ctx);
     return 0;
 }
 
+/* The session controller's view of this platform (session_ctl_ops_t). */
+static session_start_result_t
+op_start(void *pctx, const mqvpn_client_cfg_t *cfg)
+{
+    return client_session_start(pctx, cfg);
+}
+
+static int
+op_stop(void *pctx)
+{
+    platform_ctx_t *ctx = pctx;
+    if (ctx->client) return client_session_stop(ctx);
+    client_ctx_reset(ctx); /* a start that failed before the client: nothing open */
+    return 0;
+}
+
+static void
+op_request_close(void *pctx)
+{
+    platform_ctx_t *ctx = pctx;
+    if (!ctx->client) return;
+    ctx->shutting_down = 1;
+    mqvpn_client_disconnect(ctx->client);
+}
+
+static int
+op_has_session(void *pctx)
+{
+    return ((platform_ctx_t *)pctx)->client != NULL;
+}
+
+static const session_ctl_ops_t k_session_ops = {op_start, op_stop, op_request_close,
+                                                op_has_session};
+
 int
-linux_platform_run_client(const mqvpn_client_cfg_t *cfg)
+linux_platform_run_client(const mqvpn_client_cfg_t *cfg,
+                          const mqvpn_client_cfg_source_t *src)
 {
     mqvpn_ignore_sigpipe();
 
     int rc = 1;
+    int persistent = cfg->client_mgmt_persistent;
     mgmt_runtime_t mgmt = {0};
     mgmt_provider_t prov;
-    mgmt_runtime_opts_t mgmt_opts = {.cfg = cfg, .provider = &prov};
+    mqvpn_stop_signals_t stop_signals = {0}; /* the process's, across sessions */
     platform_ctx_t ctx = {0};
     client_ctx_reset(&ctx);
 
@@ -792,33 +837,68 @@ linux_platform_run_client(const mqvpn_client_cfg_t *cfg)
 
     /* Management endpoint (off unless [ClientManagement] Enabled). The session
      * start can block (name resolution) and nothing serves requests until the
-     * loop runs, so it opens only once the loop is about to run; a failure is
-     * logged and the VPN carries on without it. */
+     * loop runs, so it opens only once the loop is about to run. A failure is
+     * logged; the default mode carries on without it, the persistent mode
+     * (nothing to run without it) exits 1. */
     ctx.obs.started_mono_ms = mgmt_obs_mono_ms();
     ctx.obs.events = mgmt_runtime_init(&mgmt, cfg, mgmt_obs_now_ms());
-    mgmt_provider_posix_init(&prov, &ctx, cfg);
+    mgmt_provider_posix_init(&prov, &ctx);
+    ctx.sctl =
+        session_ctl_new(ctx.eb, &k_session_ops, &ctx, &ctx.obs, cfg, src, persistent);
+    if (!ctx.sctl) {
+        LOG_ERR("out of memory");
+        mgmt_runtime_stop(&mgmt);
+        event_base_free(ctx.eb);
+        return 1;
+    }
+    mgmt_runtime_opts_t mgmt_opts = {
+        .cfg = cfg, .provider = &prov, .control = session_ctl_control(ctx.sctl)};
+    mqvpn_stop_signals_add(&stop_signals, ctx.eb, on_signal, &ctx);
 
-    if (client_session_start(&ctx, cfg) == 0) {
-        mgmt_runtime_start(&mgmt, ctx.eb, &mgmt_opts);
-        LOG_INF("entering event loop...");
-        event_base_dispatch(ctx.eb);
-        rc = ctx.fatal_error ? 1 : 0;
-        if (ctx.fatal_error == PLATFORM_FATAL_PATH_RELEASE)
-            LOG_ERR("exiting: path release refused by the library");
-        else if (ctx.fatal_error == PLATFORM_FATAL_CLOSED)
-            LOG_ERR("exiting: connection closed");
-        else if (rc)
-            LOG_ERR("exiting: tunnel setup failed");
+    /* A persistent client may idle without a session: put back now what an
+     * earlier run left, not at the first connect. */
+    if (persistent) {
+        restore_stale_dns(cfg->tun_name ? cfg->tun_name : "mqvpn0");
+        killswitch_remove_stale();
+    }
+
+    /* The startup session starts here, before the loop, as it always has. */
+    if (cfg->server_addr[0]) {
+        session_ctl_connect_startup(ctx.sctl);
+        session_ctl_flush(ctx.sctl);
+    }
+
+    /* An exit requested before the loop runs (a failed start) would be lost
+     * by event_base_dispatch, which clears a pending loopbreak. */
+    if (!session_ctl_exit_requested(ctx.sctl)) {
+        if (mgmt_runtime_start(&mgmt, ctx.eb, &mgmt_opts) < 0 && persistent) {
+            LOG_ERR("persistent mode needs the management endpoint");
+            session_ctl_request_exit(ctx.sctl);
+        } else {
+            LOG_INF("entering event loop...");
+            event_base_dispatch(ctx.eb);
+            /* persistent: a session that failed is not the process failing */
+            rc = persistent ? ctx.fatal_error == PLATFORM_FATAL_PATH_RELEASE
+                            : ctx.fatal_error != 0;
+            if (ctx.fatal_error == PLATFORM_FATAL_PATH_RELEASE)
+                LOG_ERR("exiting: path release refused by the library");
+            else if (!persistent && ctx.fatal_error == PLATFORM_FATAL_CLOSED)
+                LOG_ERR("exiting: connection closed");
+            else if (rc)
+                LOG_ERR("exiting: tunnel setup failed");
+        }
     }
     mgmt_runtime_stop(&mgmt); /* before the client goes: the provider reads it */
     ctx.obs.events = NULL;    /* freed by mgmt_runtime_stop() */
-    if (!ctx.client) {
-        client_ctx_reset(&ctx);
-    } else if (client_session_stop(&ctx) < 0) {
+    session_ctl_shutdown(ctx.sctl);
+    if (session_cleanup_failed(&ctx)) {
         LOG_ERR("exiting: cleanup failed, see the errors above");
         rc = 1;
     }
+    if (session_ctl_exit_code(ctx.sctl)) rc = 1;
 
+    session_ctl_free(ctx.sctl);
+    mqvpn_stop_signals_free(&stop_signals);
     event_base_free(ctx.eb);
     return rc;
 }

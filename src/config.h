@@ -67,6 +67,7 @@ typedef struct mqvpn_file_config_s {
 
     /* [ClientManagement] — client; Enabled defaults to off */
     int client_mgmt_enabled;
+    int client_mgmt_persistent; /* stay resident without a session; needs Enabled */
     char client_mgmt_endpoint[280];
     int client_mgmt_socket_mode;       /* permission bits; default 0660 */
     char client_mgmt_socket_group[33]; /* 32-char group name + NUL */

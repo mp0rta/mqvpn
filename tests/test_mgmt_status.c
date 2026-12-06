@@ -136,7 +136,7 @@ test_status_reconnecting(void)
     mgmt_fake_t f;
     fake_init(&f);
     f.state = MQVPN_STATE_RECONNECTING;
-    f.snap.last_error_code = MQVPN_ERR_CLOSED;
+    f.snap.last_error_code = 1012;
     strcpy(f.snap.last_error, "connection closed");
     f.snap.next_retry_at_ms = 1761219245000ULL;
     f.snap.reconnect_count = 2;
@@ -273,16 +273,25 @@ test_status_no_provider(void)
 }
 
 static void
-test_error_map(void)
+test_status_last_error_is_cmp_code(void)
 {
-    puts("test_error_map");
-    CHECK(mgmt_error_from_mqvpn(MQVPN_ERR_TLS) == 1006);
-    CHECK(mgmt_error_from_mqvpn(MQVPN_ERR_AUTH) == 1007);
-    CHECK(mgmt_error_from_mqvpn(MQVPN_ERR_TIMEOUT) == 1004);
-    CHECK(mgmt_error_from_mqvpn(MQVPN_ERR_CLOSED) == 1012);
-    CHECK(mgmt_error_from_mqvpn(MQVPN_ERR_PROTOCOL) == 1013);
-    CHECK(mgmt_error_from_mqvpn(MQVPN_ERR_ENGINE) == 1014);
-    CHECK(mgmt_error_from_mqvpn(MQVPN_ERR_NO_MEMORY) == 1014);
+    puts("test_status_last_error_is_cmp_code");
+    mgmt_fake_t f;
+    fake_init(&f);
+    f.state = MQVPN_STATE_CLOSED;
+    f.snap.last_error_code = 1003;
+    strcpy(f.snap.last_error, "tunnel setup failed");
+    mgmt_core_t core = {.endpoint_version = "9.9.9-test",
+                        .provider = mgmt_fake_provider(&f)};
+    yyjson_doc *d = status_req(&core);
+    CHECK(d != NULL);
+    if (!d) return;
+    yyjson_val *le = path(path(result_of(d), "session", NULL), "last_error", NULL);
+    CHECK(yyjson_obj_size(le) == 2);
+    CHECK(yyjson_get_sint(yyjson_obj_get(le, "code")) == 1003);
+    CHECK(strcmp(yyjson_get_str(yyjson_obj_get(le, "message")), "tunnel setup failed") ==
+          0);
+    yyjson_doc_free(d);
 }
 
 static int
@@ -352,7 +361,7 @@ sparse_snapshot(void *ctx, mgmt_snapshot_t *out)
     out->pid = 7;
     out->now_ms = 1000;
     strcpy(out->server_host, "h");
-    out->last_error_code = MQVPN_ERR_TLS; /* code without a message */
+    out->last_error_code = 1006; /* code without a message */
     return MGMT_PROV_OK;
 }
 
@@ -440,7 +449,7 @@ test_status_invalid_utf8(void)
         strcpy(f.snap.tun_ipv4, bad[b]);
         strcpy(f.snap.scheduler_applied, bad[b]);
         strcpy(f.snap.congestion_control, bad[b]);
-        f.snap.last_error_code = MQVPN_ERR_CLOSED;
+        f.snap.last_error_code = 1012;
         strcpy(f.snap.last_error, bad[b]);
         mgmt_core_t core = {.endpoint_version = "9.9.9-test",
                             .provider = mgmt_fake_provider(&f)};
@@ -480,7 +489,7 @@ main(void)
     test_status_bool_fields();
     test_status_scheduler_applied_null();
     test_status_no_provider();
-    test_error_map();
+    test_status_last_error_is_cmp_code();
     test_status_no_secret();
     test_status_capability_advertised();
     test_status_sparse_snapshot();

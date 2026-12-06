@@ -8,6 +8,7 @@
 #include "cmp_proto.h"
 
 #include <inttypes.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -55,17 +56,27 @@ fail(const ctl_opts_t *o, ctl_rpc_status_t st, ctl_sock_err_t se, ctl_reply_t *r
     return ctl_exit_code_for(st, se, 0);
 }
 
+/* One step's timeout: --timeout or normal_ms, capped by the time left before
+ * o->deadline_ms (at least 1 ms, so a passed deadline still ends in a timeout). */
+static int
+step_ms(const ctl_opts_t *o, int normal_ms)
+{
+    int ms = o->timeout_ms_override ? o->timeout_ms_override : normal_ms;
+    if (!o->deadline_ms) return ms;
+    long long left = o->deadline_ms - ctl_sock_now_ms();
+    return left < 1 ? 1 : left < ms ? (int)left : ms;
+}
+
 int
 ctl_session_open(const ctl_opts_t *o, ctl_sock_t *s, ctl_reply_t *hello)
 {
-    int ov = o->timeout_ms_override;
     ctl_sock_err_t se = CTL_SOCK_OK;
     memset(hello, 0, sizeof(*hello));
 
-    int st = ctl_rpc_connect(s, o->endpoint, ov ? ov : CTL_TIMEOUT_CONNECT_MS, &se);
+    int st = ctl_rpc_connect(s, o->endpoint, step_ms(o, CTL_TIMEOUT_CONNECT_MS), &se);
     if (st != 0) return fail(o, (ctl_rpc_status_t)st, se, hello, o->endpoint);
 
-    st = ctl_rpc_hello(s, ov ? ov : CTL_TIMEOUT_HELLO_MS, hello, &se);
+    st = ctl_rpc_hello(s, step_ms(o, CTL_TIMEOUT_HELLO_MS), hello, &se);
     int rc;
     if (st != CTL_RPC_OK) {
         rc = fail(o, (ctl_rpc_status_t)st, se, hello, o->endpoint);
@@ -94,14 +105,81 @@ int
 ctl_session_call(const ctl_opts_t *o, ctl_sock_t *s, const char *method,
                  yyjson_mut_doc *pdoc, yyjson_mut_val *params, ctl_reply_t *reply)
 {
-    int ov = o->timeout_ms_override;
     ctl_sock_err_t se = CTL_SOCK_OK;
-    int st = ctl_rpc_call(s, 2, method, pdoc, params, ov ? ov : CTL_TIMEOUT_DEFAULT_MS,
+    int st = ctl_rpc_call(s, 2, method, pdoc, params, step_ms(o, CTL_TIMEOUT_DEFAULT_MS),
                           reply, &se);
     if (st == CTL_RPC_OK) return 0;
     int rc = fail(o, (ctl_rpc_status_t)st, se, reply, o->endpoint);
     ctl_reply_free(reply);
     return rc;
+}
+
+/* The time left before deadline_ms, capped at cap_ms; 0 = passed. */
+static int
+until_deadline(long long deadline_ms, int cap_ms)
+{
+    if (!deadline_ms) return cap_ms;
+    long long left = deadline_ms - ctl_sock_now_ms();
+    return left <= 0 ? 0 : left < cap_ms ? (int)left : cap_ms;
+}
+
+int
+ctl_status_poll(const ctl_opts_t *o, ctl_sock_t *s, int interval_ms,
+                long long deadline_ms, int (*cb)(yyjson_val *status_result, void *arg),
+                void *arg)
+{
+    for (;;) {
+        /* With a deadline, a call may take all the time left: the client answers the
+         * first status.get after session.connect only once the session start (name
+         * resolution included) has run. */
+        int call_ms = deadline_ms ? until_deadline(deadline_ms, INT_MAX)
+                                  : step_ms(o, CTL_TIMEOUT_DEFAULT_MS);
+        if (!call_ms) break;
+        ctl_reply_t r;
+        ctl_sock_err_t se = CTL_SOCK_OK;
+        int st = ctl_rpc_call(s, 2, "status.get", NULL, NULL, call_ms, &r, &se);
+        if (st != CTL_RPC_OK) {
+            int rc = fail(o, (ctl_rpc_status_t)st, se, &r, o->endpoint);
+            ctl_reply_free(&r);
+            return rc;
+        }
+        int rc = cb(r.result, arg);
+        ctl_reply_free(&r);
+        if (rc != 0) return rc;
+
+        int wait_ms = until_deadline(deadline_ms, interval_ms);
+        if (!wait_ms) break;
+        /* nothing is requested meanwhile, so a line arriving now is a protocol error */
+        const char *line;
+        size_t len;
+        int e = ctl_sock_recv_line(s, CMP_MAX_RESPONSE_LINE, wait_ms, &line, &len);
+        if (e == CTL_SOCK_E_TIMEOUT) continue;
+        if (e == CTL_SOCK_OK) {
+            ctl_emit_error(o, CMP_E_PROTOCOL_INCOMPATIBLE, "unexpected message", NULL);
+            return 9;
+        }
+        ctl_emit_error(o, CMP_E_UNAVAILABLE,
+                       e == CTL_SOCK_E_EOF ? "endpoint closed the connection"
+                                           : "connection to the client failed",
+                       NULL);
+        return 1;
+    }
+    /* the same error as a call that runs out of time */
+    return fail(o, CTL_RPC_E_TIMEOUT, CTL_SOCK_E_TIMEOUT, NULL, o->endpoint);
+}
+
+ctl_wait_verdict_t
+ctl_session_wait_verdict(yyjson_val *status_result)
+{
+    yyjson_val *sess = yyjson_obj_get(status_result, "session");
+    yyjson_val *state = yyjson_obj_get(sess, "state");
+    yyjson_val *le = yyjson_obj_get(sess, "last_error");
+    if (yyjson_equals_str(state, "connected")) return CTL_WAIT_CONNECTED;
+    if (yyjson_is_obj(le))
+        return yyjson_equals_str(state, "reconnecting") ? CTL_WAIT_FAILED_RETRYING
+                                                        : CTL_WAIT_FAILED;
+    if (yyjson_equals_str(state, "closed")) return CTL_WAIT_CANCELLED;
+    return CTL_WAIT_PENDING;
 }
 
 int

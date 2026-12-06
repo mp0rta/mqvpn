@@ -20,19 +20,37 @@
 
 struct mgmt_events;
 
-typedef struct {
-    uint64_t started_mono_ms, connected_mono_ms, next_retry_mono_ms;
+typedef struct { /* everything that belongs to one session */
+    uint64_t connected_mono_ms, next_retry_mono_ms;
     /* wall clock at the same events, kept so repeated reads report one value */
     uint64_t connected_wall_ms, next_retry_wall_ms;
     uint32_t reconnect_count;
     int established_once;
-    int32_t last_error_code; /* mqvpn_error_t, 0 = none */
+    int32_t last_error_code;  /* CMP code, 0 = none */
+    char last_error_msg[128]; /* display text, "" = none */
     int has_server_scheduler, server_scheduler;
-    struct mgmt_events *events; /* NULL = events are not recorded */
+} mgmt_obs_session_t;
+
+typedef struct {
+    uint64_t started_mono_ms;   /* process */
+    struct mgmt_events *events; /* process; NULL = events are not recorded */
+    mgmt_obs_session_t s;
 } mgmt_obs_t;
+
+/* A new session starts: o->s = (mgmt_obs_session_t){0}. */
+void mgmt_obs_session_reset(mgmt_obs_t *o);
+/* Forget the last error (a requested close is not a failure). */
+void mgmt_obs_clear_error(mgmt_obs_t *o);
+/* The start of a session failed before the library could report it, or the
+ * tunnel setup was aborted. Sets last_error unless one is already set, and
+ * records a session.closed event (severity error, previous_state "closed")
+ * when emit_event is non-zero. */
+void mgmt_obs_on_start_failed(mgmt_obs_t *o, int cmp_code, const char *message,
+                              int emit_event, uint64_t wall_ms);
 
 void mgmt_obs_on_state(mgmt_obs_t *o, mqvpn_client_state_t old_s,
                        mqvpn_client_state_t new_s, uint64_t mono_ms, uint64_t wall_ms);
+/* Records a non-OK reason as its CMP code and libmqvpn's text for it. */
 void mgmt_obs_on_closed(mgmt_obs_t *o, mqvpn_error_t reason);
 void mgmt_obs_on_reconnect_scheduled(mgmt_obs_t *o, int delay_sec, uint64_t mono_ms,
                                      uint64_t wall_ms);
@@ -56,6 +74,9 @@ typedef struct {
 } mgmt_obs_times_t;
 void mgmt_obs_times(mgmt_obs_t *o, uint64_t mono_now_ms, uint64_t wall_now_ms,
                     mgmt_obs_times_t *out);
+
+/* mqvpn_error_t -> CMP error code; unknown and engine errors -> CMP_E_ENGINE_FAILED. */
+int mgmt_error_from_mqvpn(mqvpn_error_t err);
 
 /* Milliseconds on a clock that never steps and keeps counting through suspend
  * (CLOCK_BOOTTIME; GetTickCount64 on Windows). Origin

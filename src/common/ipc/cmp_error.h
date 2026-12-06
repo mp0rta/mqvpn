@@ -35,7 +35,8 @@
     X(MTU_TOO_LARGE, 1011, "mtu too large")                     \
     X(CONNECTION_CLOSED, 1012, "connection closed")             \
     X(PROTOCOL_UNSUPPORTED, 1013, "protocol unsupported")       \
-    X(ENGINE_FAILED, 1014, "engine failed")
+    X(ENGINE_FAILED, 1014, "engine failed")                     \
+    X(SESSION_ACTIVE, 1015, "session active")
 
 typedef enum {
 #define CMP_X(name, code, msg) CMP_E_##name = (code),

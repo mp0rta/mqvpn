@@ -48,7 +48,7 @@ typedef struct {
     uint64_t process_uptime_ms, session_uptime_ms;
     uint64_t connected_at_ms;
     uint32_t reconnect_count;
-    int32_t last_error_code;   /* mqvpn_error_t, 0 = none */
+    int32_t last_error_code;   /* CMP error code, 0 = none */
     char last_error[128];      /* display message, "" = none */
     uint64_t next_retry_at_ms; /* 0 = none scheduled */
     char scheduler_requested[24];
@@ -90,7 +90,18 @@ typedef struct mgmt_provider {
     int (*reorder_stats)(void *ctx, mgmt_reorder_stats_t *out);
 } mgmt_provider_t;
 
-/* mqvpn_error_t -> CMP error code; unknown and engine errors -> CMP_E_ENGINE_FAILED. */
-int mgmt_error_from_mqvpn(mqvpn_error_t err);
+/* Session control. Every op runs on the event loop thread and returns at
+ * once: it validates and schedules. Nothing observable happens (no state
+ * change, no event) before flush() runs. All four ops are required (non-NULL). */
+typedef struct mgmt_control {
+    void *ctx;
+    /* cfg_json: a JSON object as NUL-terminated text, or NULL = the startup
+     * config. 0 = accepted, else a CMP_E_* code with err filled (may be ""). */
+    int (*connect)(void *ctx, const char *cfg_json, char *err, size_t errlen);
+    int (*disconnect)(void *ctx); /* 0 always: no session is not an error */
+    int (*reconnect)(void *ctx);  /* 0, or CMP_E_NOT_CONNECTED */
+    /* Runs the scheduled work now; a no-op when none is scheduled. */
+    void (*flush)(void *ctx);
+} mgmt_control_t;
 
 #endif /* MGMT_PROVIDER_H */

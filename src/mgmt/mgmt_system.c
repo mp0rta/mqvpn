@@ -24,8 +24,8 @@ static yyjson_mut_val *
 caps_array(mgmt_call_t *c)
 {
     size_t n = 0;
-    const mgmt_method_t *t = mgmt_method_table(&n);
-    return mgmt_capabilities(c->doc, t, n);
+    const mgmt_method_t *t = mgmt_core_methods(c->core, &n);
+    return mgmt_capabilities(c->doc, c->core, t, n);
 }
 
 int

@@ -22,6 +22,7 @@
 #  include "cert_verify.h"
 #  include "log.h"
 #  include "mgmt_runtime.h"
+#  include "session_ctl.h"
 #  include "platform/path_line.h"
 #  include "mqvpn_internal.h" /* mqvpn_config_apply_hybrid (INI [Hybrid] bridge) */
 #  include "compat/socket_compat.h"
@@ -36,7 +37,9 @@
 #  define BULK_READ_COUNT 64
 
 /* ── Global for Ctrl+C handler (single-instance) ── */
-static platform_win_ctx_t *g_signal_ctx = NULL;
+/* The Ctrl+C bridge's write end while the console handler is installed, else
+ * -1. Set and cleared by the loop thread around SetConsoleCtrlHandler. */
+static evutil_socket_t g_wake_fd = (evutil_socket_t)-1;
 
 /*
  * Pin a UDP socket's egress to a specific NIC by FriendlyName.
@@ -369,6 +372,9 @@ fail:
      * once the disconnect-induced state change reaches CLOSED. */
     p->fatal_error = PLATFORM_FATAL_TUNNEL_SETUP;
     p->shutting_down = 1;
+    /* Record it now: the disconnect reaches CLOSED at once, but tunnel_closed
+     * fires only when the client is destroyed. */
+    session_ctl_on_tunnel_closed(p->sctl, MQVPN_ERR_CLOSED, 1);
     mqvpn_client_disconnect(p->client);
 }
 
@@ -376,7 +382,8 @@ static void
 cb_tunnel_closed(mqvpn_error_t reason, void *user_ctx)
 {
     platform_win_ctx_t *p = (platform_win_ctx_t *)user_ctx;
-    mgmt_obs_on_closed(&p->obs, reason);
+    session_ctl_on_tunnel_closed(p->sctl, reason,
+                                 p->fatal_error == PLATFORM_FATAL_TUNNEL_SETUP);
     LOG_INF("tunnel closed: %s", mqvpn_error_string(reason));
 }
 
@@ -391,8 +398,7 @@ cb_state_changed(mqvpn_client_state_t old_state, mqvpn_client_state_t new_state,
                  void *user_ctx)
 {
     platform_win_ctx_t *p = (platform_win_ctx_t *)user_ctx;
-    mgmt_obs_on_state(&p->obs, old_state, new_state, mgmt_obs_mono_ms(),
-                      mgmt_obs_now_ms());
+    session_ctl_on_state(p->sctl, old_state, new_state);
     LOG_INF("state: %s -> %s", mqvpn_client_state_string(old_state),
             mqvpn_client_state_string(new_state));
 
@@ -420,12 +426,13 @@ cb_state_changed(mqvpn_client_state_t old_state, mqvpn_client_state_t new_state,
         /* A kill switch we could not tear down keeps blocking everything,
          * and only process exit clears it (BFE runs down the dynamic session
          * with its owner). Head for the exit instead of reconnecting into
-         * it — win_setup_killswitch() would refuse the new session anyway. */
+         * it — win_setup_killswitch() would refuse the new session anyway.
+         * The exit request also sets shutting_down (op_request_close), so the
+         * CLOSED check below keeps this cause. */
         if (p->wfp_close_failed && !p->shutting_down) {
             LOG_ERR("kill switch teardown failed, aborting");
-            p->fatal_error = PLATFORM_FATAL_TUNNEL_SETUP;
-            p->shutting_down = 1;
-            if (new_state != MQVPN_STATE_CLOSED) mqvpn_client_disconnect(p->client);
+            p->fatal_error = PLATFORM_FATAL_CLEANUP;
+            session_ctl_request_exit(p->sctl);
         }
 
         /* CLOSED we did not ask for: the connection ended and the library
@@ -433,7 +440,6 @@ cb_state_changed(mqvpn_client_state_t old_state, mqvpn_client_state_t new_state,
          * exit non-zero rather than idle on a dead client. */
         if (new_state == MQVPN_STATE_CLOSED && !p->shutting_down)
             p->fatal_error = PLATFORM_FATAL_CLOSED;
-        if (new_state == MQVPN_STATE_CLOSED) event_base_loopbreak(p->eb);
     }
 }
 
@@ -478,8 +484,7 @@ static void
 cb_reconnect_scheduled(int delay_sec, void *user_ctx)
 {
     platform_win_ctx_t *p = (platform_win_ctx_t *)user_ctx;
-    mgmt_obs_on_reconnect_scheduled(&p->obs, delay_sec, mgmt_obs_mono_ms(),
-                                    mgmt_obs_now_ms());
+    session_ctl_on_reconnect_scheduled(p->sctl, delay_sec);
     LOG_INF("reconnect scheduled in %d seconds", delay_sec);
 }
 
@@ -610,14 +615,13 @@ on_shutdown_wake(evutil_socket_t fd, short what, void *arg)
     char drain[16];
     while (recv((SOCKET)fd, drain, sizeof(drain), 0) > 0) {}
 
-    if (p->shutting_down) return; /* repeated Ctrl+C while already closing */
-    p->shutting_down = 1;
+    /* Repeated Ctrl+C while already exiting. Not shutting_down: a failed
+     * tunnel setup sets it too, and a Ctrl+C then must still end the process. */
+    if (session_ctl_exit_requested(p->sctl)) return;
     LOG_INF("received Ctrl+C, shutting down...");
-    mqvpn_client_disconnect(p->client);
-    /* mqvpn_client_disconnect() emits no state transition when the client is
-     * already CLOSED or IDLE, so cb_state_changed cannot be the only loop-exit
-     * path. Mirror the POSIX signal handlers and break directly. */
-    event_base_loopbreak(p->eb);
+    /* Breaks the loop itself, with or without a client: a client already in
+     * CLOSED or IDLE delivers no transition to do it. */
+    session_ctl_request_exit(p->sctl);
 }
 
 static BOOL WINAPI
@@ -630,10 +634,10 @@ console_ctrl_handler(DWORD ctrl_type)
          * must stay on the loop thread (libmqvpn.h single-thread contract).
          * Only poke the self-pipe: send() on a connected socket is safe
          * from another thread, and on_shutdown_wake does the real work
-         * in-loop. All mutable shutdown state (shutting_down, the log line)
-         * is written on the loop thread only. */
-        platform_win_ctx_t *p = g_signal_ctx;
-        if (p) (void)send((SOCKET)p->wake_pair[1], "q", 1, 0);
+         * in-loop. All mutable shutdown state (the exit request, the log
+         * line) is written on the loop thread only. */
+        evutil_socket_t fd = g_wake_fd;
+        if (fd != (evutil_socket_t)-1) (void)send((SOCKET)fd, "q", 1, 0);
         return TRUE;
     }
     return FALSE;
@@ -690,28 +694,25 @@ win_sa_set_port(struct sockaddr_storage *ss, uint16_t port)
  * ================================================================ */
 
 /* The tunnel-independent part of ctx: zeroed, with no socket open. eb, obs and
- * cfg are kept. */
+ * sctl are kept. */
 static void
 client_ctx_reset(platform_win_ctx_t *ctx)
 {
     struct event_base *eb = ctx->eb;
     mgmt_obs_t obs = ctx->obs;
-    const struct mqvpn_client_cfg_s *cfg = ctx->cfg;
+    struct session_ctl *sctl = ctx->sctl;
     memset(ctx, 0, sizeof(*ctx));
     ctx->eb = eb;
     ctx->obs = obs;
-    ctx->cfg = cfg;
-    /* 0 is a plausible SOCKET value on Windows — sentinel the pair
-     * explicitly so client_session_stop doesn't close a stranger. */
-    ctx->wake_pair[0] = ctx->wake_pair[1] = (evutil_socket_t)-1;
+    ctx->sctl = sctl;
 }
 
 /* One tunnel, from cfg to the first tick: everything that lives only while
  * the client is connected or reconnecting. ctx is as client_ctx_reset left
- * it, with an event base. Returns 0 when the loop can be dispatched. On -1 the caller
+ * it, with an event base. Does not drive the engine. On a failure the caller
  * runs client_session_stop if ctx->client is set and client_ctx_reset if not: the
  * failures before the client exists leave nothing open, but they do leave fields set. */
-static int
+static session_start_result_t
 client_session_start(platform_win_ctx_t *ctx, const mqvpn_client_cfg_t *cfg)
 {
     ctx->server_port = cfg->server_port;
@@ -722,7 +723,7 @@ client_session_start(platform_win_ctx_t *ctx, const mqvpn_client_cfg_t *cfg)
         LOG_ERR("--path is required on Windows: specify at least one adapter "
                 "FriendlyName (e.g. --path \"Ethernet\"). "
                 "Run 'Get-NetAdapter' in PowerShell to list available adapters.");
-        return -1;
+        return SESSION_START_E_SETUP;
     }
 
     /* TUN name */
@@ -742,7 +743,7 @@ client_session_start(platform_win_ctx_t *ctx, const mqvpn_client_cfg_t *cfg)
     /* Resolve server address */
     if (win_resolve_host(cfg->server_addr, &ctx->server_addr, &ctx->server_addrlen) < 0) {
         LOG_ERR("could not resolve server address: %s", cfg->server_addr);
-        return -1;
+        return SESSION_START_E_RESOLVE;
     }
     win_sa_set_port(&ctx->server_addr, (uint16_t)cfg->server_port);
 
@@ -759,7 +760,7 @@ client_session_start(platform_win_ctx_t *ctx, const mqvpn_client_cfg_t *cfg)
     mqvpn_config_t *lib_cfg = mqvpn_config_new();
     if (!lib_cfg) {
         LOG_ERR("failed to allocate config");
-        return -1;
+        return SESSION_START_E_SETUP;
     }
 
     /* Shared CLI→library bridge (vpn_client.h) — the per-platform copy this
@@ -767,7 +768,7 @@ client_session_start(platform_win_ctx_t *ctx, const mqvpn_client_cfg_t *cfg)
     if (mqvpn_platform_apply_client_config(lib_cfg, cfg) != MQVPN_OK) {
         /* the bridge has said which setting the library refused */
         mqvpn_config_free(lib_cfg);
-        return -1;
+        return SESSION_START_E_SETUP;
     }
 
     /* Create callbacks */
@@ -802,7 +803,7 @@ client_session_start(platform_win_ctx_t *ctx, const mqvpn_client_cfg_t *cfg)
             if (vrc != MQVPN_OK) {
                 LOG_ERR("failed to install the certificate verifier: %d", vrc);
                 mqvpn_config_free(lib_cfg);
-                return -1;
+                return SESSION_START_E_SETUP;
             }
         }
     }
@@ -812,7 +813,7 @@ client_session_start(platform_win_ctx_t *ctx, const mqvpn_client_cfg_t *cfg)
     mqvpn_config_free(lib_cfg);
     if (!ctx->client) {
         LOG_ERR("failed to create mqvpn client");
-        return -1;
+        return SESSION_START_E_SETUP;
     }
 
     mqvpn_client_set_server_addr(ctx->client, (struct sockaddr *)&ctx->server_addr,
@@ -850,7 +851,7 @@ client_session_start(platform_win_ctx_t *ctx, const mqvpn_client_cfg_t *cfg)
                 LOG_ERR("failed to create UDP socket for path[%d] '%s'", i, iface);
             else
                 LOG_ERR("failed to create UDP socket");
-            return -1;
+            return SESSION_START_E_SETUP;
         }
     }
 
@@ -864,7 +865,7 @@ client_session_start(platform_win_ctx_t *ctx, const mqvpn_client_cfg_t *cfg)
                 LOG_ERR("path[%d] iface pin failed for '%s'; --path values must be "
                         "valid adapter FriendlyNames as listed by Get-NetAdapter",
                         i, s->iface);
-                return -1;
+                return SESSION_START_E_SETUP;
             }
         }
 
@@ -879,7 +880,7 @@ client_session_start(platform_win_ctx_t *ctx, const mqvpn_client_cfg_t *cfg)
         void *tctx = NULL;
         if (mqvpn_bind_winsock_path_new(s->sock, &bopts, &tctx) != MQVPN_OK) {
             LOG_ERR("path[%d] transport setup failed", i);
-            return -1;
+            return SESSION_START_E_SETUP;
         }
 
         mqvpn_path_desc_t desc;
@@ -891,30 +892,16 @@ client_session_start(platform_win_ctx_t *ctx, const mqvpn_client_cfg_t *cfg)
         if (s->handle < 0) {
             LOG_ERR("failed to register path %d with library", i);
             mqvpn_bind_winsock_path_free(tctx); /* add failed: still ours */
-            return -1;
+            return SESSION_START_E_SETUP;
         }
         s->bind_ctx = tctx; /* library-owned from here */
 
         if (platform_path_arm(s) < 0) {
             LOG_ERR("path[%d] read event setup failed on %s", i,
                     s->iface[0] ? s->iface : "(any)");
-            return -1;
+            return SESSION_START_E_SETUP;
         }
     }
-
-    /* Ctrl+C handler — see console_ctrl_handler: the console-control thread
-     * only pokes this self-pipe, on_shutdown_wake disconnects in-loop. */
-    if (evutil_socketpair(AF_INET, SOCK_STREAM, 0, ctx->wake_pair) < 0) {
-        LOG_ERR("evutil_socketpair for the Ctrl+C bridge failed");
-        return -1;
-    }
-    evutil_make_socket_nonblocking(ctx->wake_pair[0]);
-    evutil_make_socket_nonblocking(ctx->wake_pair[1]);
-    ctx->ev_wake = event_new(ctx->eb, ctx->wake_pair[0], EV_READ | EV_PERSIST,
-                             on_shutdown_wake, ctx);
-    event_add(ctx->ev_wake, NULL);
-    g_signal_ctx = ctx;
-    SetConsoleCtrlHandler(console_ctrl_handler, TRUE);
 
     /* Tick timer */
     ctx->ev_tick = event_new(ctx->eb, -1, 0, on_tick_timer, ctx);
@@ -922,13 +909,21 @@ client_session_start(platform_win_ctx_t *ctx, const mqvpn_client_cfg_t *cfg)
     /* Connect */
     if (mqvpn_client_connect(ctx->client) != MQVPN_OK) {
         LOG_ERR("client connect failed");
-        return -1;
+        return SESSION_START_E_SETUP;
     }
 
     /* Schedule initial tick */
     schedule_next_tick(ctx);
 
-    return 0;
+    return SESSION_START_OK;
+}
+
+/* What client_session_stop could not put back, which it leaves set in ctx: a
+ * WFP session that would not close. */
+static int
+session_cleanup_failed(const platform_win_ctx_t *ctx)
+{
+    return ctx->wfp_close_failed;
 }
 
 /* Ends the tunnel client_session_start began (or began and failed after the
@@ -939,9 +934,6 @@ client_session_start(platform_win_ctx_t *ctx, const mqvpn_client_cfg_t *cfg)
 static int
 client_session_stop(platform_win_ctx_t *ctx)
 {
-    SetConsoleCtrlHandler(console_ctrl_handler, FALSE);
-    g_signal_ctx = NULL;
-
     /* Library teardown FIRST, while every callback-owned platform object is
      * still alive — mirror of the Linux cleanup (platform_linux.c): the
      * destroy-time deferred flush drives the engine, which can fire the same
@@ -984,30 +976,109 @@ client_session_stop(platform_win_ctx_t *ctx)
         event_free(ctx->ev_recover);
     }
 
-    if (ctx->ev_wake) {
-        event_del(ctx->ev_wake);
-        event_free(ctx->ev_wake);
-    }
-    if (ctx->wake_pair[0] != (evutil_socket_t)-1) evutil_closesocket(ctx->wake_pair[0]);
-    if (ctx->wake_pair[1] != (evutil_socket_t)-1) evutil_closesocket(ctx->wake_pair[1]);
-
     /* Path sockets (and their read events) close only here, after the
      * library is gone (see the destroy comment above): the destroy-time
      * flush sends on them, and the library never closes them itself. */
     platform_paths_close_all(ctx);
 
-    if (ctx->wfp_close_failed) return -1;
+    if (session_cleanup_failed(ctx)) return -1;
     client_ctx_reset(ctx);
     return 0;
 }
 
+/* The session controller's view of this platform (session_ctl_ops_t). */
+static session_start_result_t
+op_start(void *pctx, const mqvpn_client_cfg_t *cfg)
+{
+    return client_session_start(pctx, cfg);
+}
+
+static int
+op_stop(void *pctx)
+{
+    platform_win_ctx_t *ctx = pctx;
+    if (ctx->client) return client_session_stop(ctx);
+    client_ctx_reset(ctx); /* a start that failed before the client: nothing open */
+    return 0;
+}
+
+static void
+op_request_close(void *pctx)
+{
+    platform_win_ctx_t *ctx = pctx;
+    if (!ctx->client) return;
+    ctx->shutting_down = 1;
+    mqvpn_client_disconnect(ctx->client);
+}
+
+static int
+op_has_session(void *pctx)
+{
+    return ((platform_win_ctx_t *)pctx)->client != NULL;
+}
+
+static const session_ctl_ops_t k_session_ops = {op_start, op_stop, op_request_close,
+                                                op_has_session};
+
+/* The Ctrl+C bridge, the process's across sessions (see console_ctrl_handler):
+ * the console-control thread only pokes pair[1], ev_wake fires
+ * on_shutdown_wake on the loop thread. Outside ctx, which client_ctx_reset
+ * clears at every stop. */
+typedef struct {
+    evutil_socket_t pair[2]; /* [0]=loop-side read, [1]=handler-side write */
+    struct event *ev_wake;
+} ctrl_c_bridge_t;
+
+static int
+ctrl_c_bridge_open(ctrl_c_bridge_t *b, platform_win_ctx_t *ctx)
+{
+    if (evutil_socketpair(AF_INET, SOCK_STREAM, 0, b->pair) < 0) {
+        LOG_ERR("evutil_socketpair for the Ctrl+C bridge failed");
+        return -1;
+    }
+    evutil_make_socket_nonblocking(b->pair[0]);
+    evutil_make_socket_nonblocking(b->pair[1]);
+    b->ev_wake =
+        event_new(ctx->eb, b->pair[0], EV_READ | EV_PERSIST, on_shutdown_wake, ctx);
+    if (!b->ev_wake) {
+        LOG_ERR("event_new for the Ctrl+C bridge failed");
+        evutil_closesocket(b->pair[0]);
+        evutil_closesocket(b->pair[1]);
+        return -1;
+    }
+    event_add(b->ev_wake, NULL);
+    g_wake_fd = b->pair[1];
+    SetConsoleCtrlHandler(console_ctrl_handler, TRUE);
+    return 0;
+}
+
+/* At process end, after the teardown: a Ctrl+C during it only lands in the
+ * pair, which nothing reads once the loop is gone (the exit is already
+ * requested), instead of killing the process half torn down. */
+static void
+ctrl_c_bridge_close(ctrl_c_bridge_t *b)
+{
+    SetConsoleCtrlHandler(console_ctrl_handler, FALSE);
+    /* A handler already in flight may still send on pair[1]; at process end
+     * that is harmless. */
+    g_wake_fd = (evutil_socket_t)-1;
+    if (b->ev_wake) {
+        event_del(b->ev_wake);
+        event_free(b->ev_wake);
+    }
+    evutil_closesocket(b->pair[0]);
+    evutil_closesocket(b->pair[1]);
+}
+
 int
-win_platform_run_client(const mqvpn_client_cfg_t *cfg)
+win_platform_run_client(const mqvpn_client_cfg_t *cfg,
+                        const mqvpn_client_cfg_source_t *src)
 {
     int rc = 1;
+    int persistent = cfg->client_mgmt_persistent;
     mgmt_runtime_t mgmt = {0};
     mgmt_provider_t prov;
-    mgmt_runtime_opts_t mgmt_opts = {.cfg = cfg, .provider = &prov};
+    ctrl_c_bridge_t ctrl_c = {0};
     platform_win_ctx_t ctx = {0};
     client_ctx_reset(&ctx);
 
@@ -1019,33 +1090,68 @@ win_platform_run_client(const mqvpn_client_cfg_t *cfg)
 
     /* Management endpoint (off unless [ClientManagement] Enabled). The session
      * start can block (name resolution) and nothing serves requests until the
-     * loop runs, so it opens only once the loop is about to run; a failure is
-     * logged and the VPN carries on without it. */
+     * loop runs, so it opens only once the loop is about to run. A failure is
+     * logged; the default mode carries on without it, the persistent mode
+     * (nothing to run without it) exits 1. */
     ctx.obs.started_mono_ms = mgmt_obs_mono_ms();
     ctx.obs.events = mgmt_runtime_init(&mgmt, cfg, mgmt_obs_now_ms());
-    mgmt_provider_win_init(&prov, &ctx, cfg);
+    mgmt_provider_win_init(&prov, &ctx);
+    ctx.sctl =
+        session_ctl_new(ctx.eb, &k_session_ops, &ctx, &ctx.obs, cfg, src, persistent);
+    if (!ctx.sctl) {
+        LOG_ERR("out of memory");
+        mgmt_runtime_stop(&mgmt);
+        event_base_free(ctx.eb);
+        return 1;
+    }
+    mgmt_runtime_opts_t mgmt_opts = {
+        .cfg = cfg, .provider = &prov, .control = session_ctl_control(ctx.sctl)};
+    if (ctrl_c_bridge_open(&ctrl_c, &ctx) < 0) {
+        session_ctl_free(ctx.sctl);
+        mgmt_runtime_stop(&mgmt);
+        event_base_free(ctx.eb);
+        return 1;
+    }
 
-    if (client_session_start(&ctx, cfg) == 0) {
-        mgmt_runtime_start(&mgmt, ctx.eb, &mgmt_opts);
-        LOG_INF("entering event loop...");
-        event_base_dispatch(ctx.eb);
-        rc = ctx.fatal_error ? 1 : 0;
-        if (ctx.fatal_error == PLATFORM_FATAL_PATH_RELEASE)
-            LOG_ERR("exiting: path release refused by the library");
-        else if (ctx.fatal_error == PLATFORM_FATAL_CLOSED)
-            LOG_ERR("exiting: connection closed");
-        else if (rc)
-            LOG_ERR("exiting: tunnel setup failed");
+    /* The startup session starts here, before the loop, as it always has. */
+    if (cfg->server_addr[0]) {
+        session_ctl_connect_startup(ctx.sctl);
+        session_ctl_flush(ctx.sctl);
+    }
+
+    /* An exit requested before the loop runs (a failed start) would be lost
+     * by event_base_dispatch, which clears a pending loopbreak. */
+    if (!session_ctl_exit_requested(ctx.sctl)) {
+        if (mgmt_runtime_start(&mgmt, ctx.eb, &mgmt_opts) < 0 && persistent) {
+            LOG_ERR("persistent mode needs the management endpoint");
+            session_ctl_request_exit(ctx.sctl);
+        } else {
+            LOG_INF("entering event loop...");
+            event_base_dispatch(ctx.eb);
+            /* persistent: a session that failed is not the process failing; a
+             * kill switch that would not come down is (only exit clears it) */
+            rc = persistent ? ctx.fatal_error == PLATFORM_FATAL_PATH_RELEASE ||
+                                  ctx.fatal_error == PLATFORM_FATAL_CLEANUP
+                            : ctx.fatal_error != 0;
+            if (ctx.fatal_error == PLATFORM_FATAL_PATH_RELEASE)
+                LOG_ERR("exiting: path release refused by the library");
+            else if (!persistent && ctx.fatal_error == PLATFORM_FATAL_CLOSED)
+                LOG_ERR("exiting: connection closed");
+            else if (rc && !persistent)
+                LOG_ERR("exiting: tunnel setup failed");
+        }
     }
     mgmt_runtime_stop(&mgmt); /* before the client goes: the provider reads it */
     ctx.obs.events = NULL;    /* freed by mgmt_runtime_stop() */
-    if (!ctx.client) {
-        client_ctx_reset(&ctx);
-    } else if (client_session_stop(&ctx) < 0) {
+    session_ctl_shutdown(ctx.sctl);
+    if (session_cleanup_failed(&ctx)) {
         LOG_ERR("exiting: cleanup failed, see the errors above");
         rc = 1;
     }
+    if (session_ctl_exit_code(ctx.sctl)) rc = 1;
 
+    session_ctl_free(ctx.sctl);
+    ctrl_c_bridge_close(&ctrl_c);
     event_base_free(ctx.eb);
     return rc;
 }

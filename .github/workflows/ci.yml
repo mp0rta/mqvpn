@@ -669,6 +669,14 @@ jobs:
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: sudo -E scripts/ci_e2e/run_client_mgmt_status_test.sh
 
+      # A persistent client driven over its management endpoint: connect,
+      # disconnect, reconnect, signals, and the DNS override a killed run left.
+      - name: E2E client session control test (netns)
+        env:
+          ASAN_OPTIONS: detect_leaks=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: sudo -E scripts/ci_e2e/run_client_session_control_test.sh
+
   msan:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -1049,8 +1057,8 @@ jobs:
                      test_tcp_lane test_tcp_lane_rto test_config test_conn_settings \
                      test_bind_posix_socket test_path_line \
                      mqvpnctl mgmt_endpoint_host mgmt_raw_client test_cmp_error test_cmp_endpoint \
-                     test_mgmt_dispatch test_mgmt_status test_mgmt_paths test_mgmt_stats test_mgmt_events test_mgmt_obs \
-                     test_mgmt_provider_common test_mgmt_conn test_mgmt_listen test_ctl_rpc \
+                     test_mgmt_dispatch test_mgmt_session test_mgmt_status test_mgmt_paths test_mgmt_stats test_mgmt_events test_mgmt_obs \
+                     test_mgmt_provider_common test_mgmt_conn test_mgmt_listen test_ctl_rpc test_session_ctl \
             -j "$(sysctl -n hw.ncpu)"
 
       - name: Verify artifacts

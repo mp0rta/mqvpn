@@ -2,6 +2,7 @@
 // Copyright (c) 2026 mp0rta and mqvpn contributors
 
 #include "mgmt_obs.h"
+#include "cmp_error.h"
 #include "mgmt_dispatch.h"
 #include "mgmt_events.h"
 #include "mgmt_provider.h"
@@ -29,12 +30,10 @@ emit_with(mgmt_obs_t *o, uint64_t wall_ms, mgmt_severity_t sev, const char *type
 static bool
 add_last_error(mgmt_obs_t *o, yyjson_mut_doc *d, yyjson_mut_val *data)
 {
-    if (o->last_error_code == 0) return yyjson_mut_obj_add_null(d, data, "last_error");
+    if (o->s.last_error_code == 0) return yyjson_mut_obj_add_null(d, data, "last_error");
     yyjson_mut_val *e = yyjson_mut_obj_add_obj(d, data, "last_error");
-    return e &&
-           yyjson_mut_obj_add_sint(d, e, "code",
-                                   mgmt_error_from_mqvpn(o->last_error_code)) &&
-           mgmt_add_str(d, e, "message", mqvpn_error_string(o->last_error_code));
+    return e && yyjson_mut_obj_add_sint(d, e, "code", o->s.last_error_code) &&
+           mgmt_add_str(d, e, "message", o->s.last_error_msg);
 }
 
 static void
@@ -46,7 +45,7 @@ emit_state(mgmt_obs_t *o, mqvpn_client_state_t old_s, mqvpn_client_state_t new_s
     if (!o->events || !name || !prev) return;
     int with_err = new_s == MQVPN_STATE_RECONNECTING || new_s == MQVPN_STATE_CLOSED;
     mgmt_severity_t sev = new_s == MQVPN_STATE_RECONNECTING ? MGMT_SEV_WARNING
-                          : new_s == MQVPN_STATE_CLOSED && o->last_error_code
+                          : new_s == MQVPN_STATE_CLOSED && o->s.last_error_code
                               ? MGMT_SEV_ERROR
                               : MGMT_SEV_INFO;
     char type[MGMT_EVENT_TYPE_MAX], msg[MGMT_EVENT_MSG_MAX];
@@ -65,38 +64,81 @@ void
 mgmt_obs_on_state(mgmt_obs_t *o, mqvpn_client_state_t old_s, mqvpn_client_state_t new_s,
                   uint64_t mono_ms, uint64_t wall_ms)
 {
+    mgmt_obs_session_t *s = &o->s;
     if (new_s == MQVPN_STATE_ESTABLISHED) {
-        o->connected_mono_ms = mono_ms;
-        o->connected_wall_ms = wall_ms;
-        o->last_error_code = 0;
-        if (o->established_once) o->reconnect_count++;
-        o->established_once = 1;
+        s->connected_mono_ms = mono_ms;
+        s->connected_wall_ms = wall_ms;
+        mgmt_obs_clear_error(o);
+        if (s->established_once) s->reconnect_count++;
+        s->established_once = 1;
     } else if (old_s == MQVPN_STATE_ESTABLISHED) {
-        o->connected_mono_ms = o->connected_wall_ms = 0;
+        s->connected_mono_ms = s->connected_wall_ms = 0;
     }
     /* no tunnel while down: the server's scheduler is unknown */
     if (new_s == MQVPN_STATE_RECONNECTING || new_s == MQVPN_STATE_CLOSED)
-        o->has_server_scheduler = 0;
+        s->has_server_scheduler = 0;
     if (new_s != MQVPN_STATE_RECONNECTING)
-        o->next_retry_mono_ms = o->next_retry_wall_ms = 0;
+        s->next_retry_mono_ms = s->next_retry_wall_ms = 0;
     emit_state(o, old_s, new_s, wall_ms);
+}
+
+int
+mgmt_error_from_mqvpn(mqvpn_error_t err)
+{
+    switch (err) {
+    case MQVPN_ERR_TLS: return CMP_E_TLS_HANDSHAKE_FAILED;
+    case MQVPN_ERR_AUTH: return CMP_E_AUTH_FAILED;
+    case MQVPN_ERR_TIMEOUT: return CMP_E_SERVER_UNREACHABLE;
+    case MQVPN_ERR_CLOSED: return CMP_E_CONNECTION_CLOSED;
+    case MQVPN_ERR_PROTOCOL: return CMP_E_PROTOCOL_UNSUPPORTED;
+    default: return CMP_E_ENGINE_FAILED;
+    }
+}
+
+static void
+set_error(mgmt_obs_t *o, int cmp_code, const char *message)
+{
+    o->s.last_error_code = (int32_t)cmp_code;
+    snprintf(o->s.last_error_msg, sizeof(o->s.last_error_msg), "%s", message);
 }
 
 void
 mgmt_obs_on_closed(mgmt_obs_t *o, mqvpn_error_t reason)
 {
-    if (reason != MQVPN_OK) o->last_error_code = (int32_t)reason;
+    if (reason != MQVPN_OK)
+        set_error(o, mgmt_error_from_mqvpn(reason), mqvpn_error_string(reason));
+}
+
+void
+mgmt_obs_session_reset(mgmt_obs_t *o)
+{
+    o->s = (mgmt_obs_session_t){0};
+}
+
+void
+mgmt_obs_clear_error(mgmt_obs_t *o)
+{
+    o->s.last_error_code = 0;
+    o->s.last_error_msg[0] = '\0';
+}
+
+void
+mgmt_obs_on_start_failed(mgmt_obs_t *o, int cmp_code, const char *message, int emit_event,
+                         uint64_t wall_ms)
+{
+    if (o->s.last_error_code == 0) set_error(o, cmp_code, message);
+    if (emit_event) emit_state(o, MQVPN_STATE_CLOSED, MQVPN_STATE_CLOSED, wall_ms);
 }
 
 void
 mgmt_obs_on_reconnect_scheduled(mgmt_obs_t *o, int delay_sec, uint64_t mono_ms,
                                 uint64_t wall_ms)
 {
-    o->next_retry_mono_ms = mono_ms + (uint64_t)delay_sec * 1000u;
-    o->next_retry_wall_ms = wall_ms + (uint64_t)delay_sec * 1000u;
+    o->s.next_retry_mono_ms = mono_ms + (uint64_t)delay_sec * 1000u;
+    o->s.next_retry_wall_ms = wall_ms + (uint64_t)delay_sec * 1000u;
     if (!o->events) return;
     char ts[32];
-    mgmt_fmt_utc_ms(o->next_retry_wall_ms, ts, sizeof(ts));
+    mgmt_fmt_utc_ms(o->s.next_retry_wall_ms, ts, sizeof(ts));
     yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
     yyjson_mut_val *data = d ? yyjson_mut_obj(d) : NULL;
     if (data && !(yyjson_mut_obj_add_sint(d, data, "delay_seconds", delay_sec) &&
@@ -132,11 +174,11 @@ mgmt_obs_on_path_event(mgmt_obs_t *o, mqvpn_path_handle_t handle,
 void
 mgmt_obs_on_tunnel_info(mgmt_obs_t *o, const mqvpn_tunnel_info_t *info)
 {
-    o->has_server_scheduler = 0;
+    o->s.has_server_scheduler = 0;
     if (info->struct_size >= offsetof(mqvpn_tunnel_info_t, server_scheduler) +
                                  sizeof(info->server_scheduler)) {
-        o->has_server_scheduler = info->has_server_scheduler;
-        o->server_scheduler = info->server_scheduler;
+        o->s.has_server_scheduler = info->has_server_scheduler;
+        o->s.server_scheduler = info->server_scheduler;
     }
 }
 
@@ -159,12 +201,13 @@ mgmt_obs_times(mgmt_obs_t *o, uint64_t mono_now_ms, uint64_t wall_now_ms,
 {
     out->process_uptime_ms =
         mono_now_ms > o->started_mono_ms ? mono_now_ms - o->started_mono_ms : 0;
-    out->session_uptime_ms = o->connected_mono_ms && mono_now_ms > o->connected_mono_ms
-                                 ? mono_now_ms - o->connected_mono_ms
+    mgmt_obs_session_t *s = &o->s;
+    out->session_uptime_ms = s->connected_mono_ms && mono_now_ms > s->connected_mono_ms
+                                 ? mono_now_ms - s->connected_mono_ms
                                  : 0;
     out->connected_at_ms =
-        reconcile(&o->connected_wall_ms, o->connected_mono_ms, mono_now_ms, wall_now_ms);
-    out->next_retry_at_ms = reconcile(&o->next_retry_wall_ms, o->next_retry_mono_ms,
+        reconcile(&s->connected_wall_ms, s->connected_mono_ms, mono_now_ms, wall_now_ms);
+    out->next_retry_at_ms = reconcile(&s->next_retry_wall_ms, s->next_retry_mono_ms,
                                       mono_now_ms, wall_now_ms);
 }
 

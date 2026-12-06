@@ -301,7 +301,8 @@ static void
 dispatch_unknown_handler_code_is_internal_error(void)
 {
     puts("dispatch_unknown_handler_code_is_internal_error");
-    const mgmt_method_t tbl[] = {{"t.odd", NULL, 0, MGMT_ROLE_USER, h_unknown_code}};
+    const mgmt_method_t tbl[] = {
+        {"t.odd", NULL, 0, MGMT_ROLE_USER, h_unknown_code, 0, 0}};
     mgmt_conn_state_t conn = {.role = MGMT_ROLE_ADMIN, .handshake_done = 1};
     yyjson_doc *d =
         run_ex(tbl, 1, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"t.odd\"}", &conn);
@@ -383,7 +384,7 @@ static void
 dispatch_role_denied_handler_not_called(void)
 {
     puts("dispatch_role_denied_handler_not_called");
-    const mgmt_method_t tbl[] = {{"t.admin", NULL, 1, MGMT_ROLE_ADMIN, h_counts}};
+    const mgmt_method_t tbl[] = {{"t.admin", NULL, 1, MGMT_ROLE_ADMIN, h_counts, 0, 0}};
     const char *req = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"t.admin\"}";
     mgmt_conn_state_t conn = {.role = MGMT_ROLE_USER, .handshake_done = 1};
     g_handler_calls = 0;
@@ -448,7 +449,7 @@ static void
 dispatch_response_too_large(void)
 {
     puts("dispatch_response_too_large");
-    const mgmt_method_t tbl[] = {{"t.huge", NULL, 0, MGMT_ROLE_USER, h_huge}};
+    const mgmt_method_t tbl[] = {{"t.huge", NULL, 0, MGMT_ROLE_USER, h_huge, 0, 0}};
     mgmt_conn_state_t conn = {.role = MGMT_ROLE_ADMIN, .handshake_done = 1};
     yyjson_doc *d =
         run_ex(tbl, 1, "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"t.huge\"}", &conn);
@@ -475,7 +476,7 @@ static void
 dispatch_string_escapes(void)
 {
     puts("dispatch_string_escapes");
-    const mgmt_method_t tbl[] = {{"t.esc", NULL, 0, MGMT_ROLE_USER, h_esc}};
+    const mgmt_method_t tbl[] = {{"t.esc", NULL, 0, MGMT_ROLE_USER, h_esc, 0, 0}};
     mgmt_conn_state_t conn = {.role = MGMT_ROLE_ADMIN, .handshake_done = 1};
     yyjson_doc *d =
         run_ex(tbl, 1, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"t.esc\"}", &conn);
@@ -502,7 +503,7 @@ static void
 dispatch_invalid_utf8_is_internal_error(void)
 {
     puts("dispatch_invalid_utf8_is_internal_error");
-    const mgmt_method_t tbl[] = {{"t.bad", NULL, 0, MGMT_ROLE_USER, h_badutf8}};
+    const mgmt_method_t tbl[] = {{"t.bad", NULL, 0, MGMT_ROLE_USER, h_badutf8, 0, 0}};
     mgmt_conn_state_t conn = {.role = MGMT_ROLE_ADMIN, .handshake_done = 1};
     yyjson_doc *d =
         run_ex(tbl, 1, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"t.bad\"}", &conn);
@@ -529,10 +530,14 @@ dispatch_table_sanity(void)
     puts("dispatch_table_sanity");
     size_t n = 0;
     const mgmt_method_t *t = mgmt_method_table(&n);
-    CHECK(t != NULL && n == 13);
+    CHECK(t != NULL && n == 16);
     for (size_t i = 0; t && i < n; i++) {
         CHECK(strncmp(t[i].name, "rpc.", 4) != 0);
         CHECK((t[i].requires_handshake == 0) == (strcmp(t[i].name, "system.hello") == 0));
+        int session = strncmp(t[i].name, "session.", 8) == 0;
+        CHECK(t[i].needs_control == session && t[i].mutating == session);
+        CHECK(!session || (t[i].min_role == MGMT_ROLE_ADMIN &&
+                           strcmp(t[i].capability, "session") == 0));
     }
 }
 
@@ -558,16 +563,109 @@ static void
 test_capabilities_from_table(void)
 {
     puts("test_capabilities_from_table");
-    const mgmt_method_t t[] = {{"a", "x", 0, MGMT_ROLE_USER, h_nop},
-                               {"b", "y", 0, MGMT_ROLE_USER, h_nop},
-                               {"c", "x", 0, MGMT_ROLE_USER, h_nop},
-                               {"d", NULL, 0, MGMT_ROLE_USER, h_nop}};
+    const mgmt_method_t t[] = {{"a", "x", 0, MGMT_ROLE_USER, h_nop, 0, 0},
+                               {"b", "y", 0, MGMT_ROLE_USER, h_nop, 0, 0},
+                               {"c", "x", 0, MGMT_ROLE_USER, h_nop, 0, 0},
+                               {"d", NULL, 0, MGMT_ROLE_USER, h_nop, 0, 0}};
     yyjson_mut_doc *doc = yyjson_mut_doc_new(NULL);
-    yyjson_mut_val *a = mgmt_capabilities(doc, t, 4);
+    yyjson_mut_val *a = mgmt_capabilities(doc, &g_core, t, 4);
     CHECK(a && yyjson_mut_arr_size(a) == 2);
     CHECK(a && strcmp(yyjson_mut_get_str(yyjson_mut_arr_get(a, 0)), "x") == 0);
     CHECK(a && strcmp(yyjson_mut_get_str(yyjson_mut_arr_get(a, 1)), "y") == 0);
     yyjson_mut_doc_free(doc);
+}
+
+static int
+ctl_noop(void *ctx)
+{
+    (void)ctx;
+    return 0;
+}
+
+static int
+ctl_noop_connect(void *ctx, const char *cfg_json, char *err, size_t errlen)
+{
+    (void)ctx, (void)cfg_json, (void)err, (void)errlen;
+    return 0;
+}
+
+static void
+ctl_noop_flush(void *ctx)
+{
+    (void)ctx;
+}
+
+/* A row that needs a control is usable, and advertised, only when the core has one. */
+static void
+test_usable_needs_control(void)
+{
+    puts("test_usable_needs_control");
+    const mgmt_method_t t[] = {
+        {.name = "a", .capability = "x", .fn = h_nop},
+        {.name = "b", .capability = "y", .fn = h_nop, .needs_control = 1}};
+    static const mgmt_control_t ctl = {.connect = ctl_noop_connect,
+                                       .disconnect = ctl_noop,
+                                       .reconnect = ctl_noop,
+                                       .flush = ctl_noop_flush};
+    mgmt_core_t with = {.endpoint_version = "t", .control = &ctl};
+    CHECK(mgmt_method_usable(&g_core, &t[0]) && !mgmt_method_usable(&g_core, &t[1]));
+    CHECK(mgmt_method_usable(&with, &t[0]) && mgmt_method_usable(&with, &t[1]));
+    yyjson_mut_doc *doc = yyjson_mut_doc_new(NULL);
+    yyjson_mut_val *a = mgmt_capabilities(doc, &g_core, t, 2);
+    CHECK(a && yyjson_mut_arr_size(a) == 1);
+    a = mgmt_capabilities(doc, &with, t, 2);
+    CHECK(a && yyjson_mut_arr_size(a) == 2);
+    yyjson_mut_doc_free(doc);
+
+    mgmt_conn_state_t conn = {.role = MGMT_ROLE_USER, .handshake_done = 1};
+    yyjson_doc *d =
+        run_ex(t, 2, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"b\"}", &conn);
+    CHECK(d && err_code(d) == CMP_E_UNSUPPORTED);
+    yyjson_doc_free(d);
+}
+
+static int
+h_core_row(mgmt_call_t *call, yyjson_mut_val **result)
+{
+    g_handler_calls++;
+    *result = yyjson_mut_obj(call->doc);
+    return 0;
+}
+
+/* mgmt_dispatch_line and system.capabilities read the core's table; an explicit
+ * table passed to mgmt_dispatch_line_ex wins over it. */
+static void
+test_core_method_table(void)
+{
+    puts("test_core_method_table");
+    size_t nb = 0;
+    const mgmt_method_t *builtin = mgmt_method_table(&nb);
+    mgmt_method_t t[2] = {{.name = NULL},
+                          {.name = "c.row", .capability = "zz", .fn = h_core_row}};
+    t[0] = builtin[2]; /* system.capabilities */
+    CHECK(strcmp(t[0].name, "system.capabilities") == 0);
+    mgmt_core_t saved = g_core;
+    g_core.methods = t;
+    g_core.n_methods = 2;
+    mgmt_conn_state_t conn = {.role = MGMT_ROLE_ADMIN, .handshake_done = 1};
+
+    g_handler_calls = 0;
+    yyjson_doc *d = run("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"c.row\"}", &conn);
+    CHECK(d && yyjson_is_obj(get(d, "result")) && g_handler_calls == 1);
+    yyjson_doc_free(d);
+    d = run("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"status.get\"}", &conn);
+    CHECK(d && err_code(d) == CMP_E_METHOD_NOT_FOUND);
+    yyjson_doc_free(d);
+    d = run("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"system.capabilities\"}", &conn);
+    yyjson_val *caps = yyjson_obj_get(get(d, "result"), "capabilities");
+    CHECK(d && yyjson_arr_size(caps) == 1 &&
+          yyjson_equals_str(yyjson_arr_get_first(caps), "zz"));
+    yyjson_doc_free(d);
+
+    d = run_ex(builtin, nb, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"c.row\"}", &conn);
+    CHECK(d && err_code(d) == CMP_E_METHOD_NOT_FOUND);
+    yyjson_doc_free(d);
+    g_core = saved;
 }
 
 static int
@@ -583,7 +681,7 @@ static void
 test_handler_errbuf_message(void)
 {
     puts("test_handler_errbuf_message");
-    const mgmt_method_t tbl[] = {{"t.err", NULL, 0, MGMT_ROLE_USER, h_errbuf}};
+    const mgmt_method_t tbl[] = {{"t.err", NULL, 0, MGMT_ROLE_USER, h_errbuf, 0, 0}};
     mgmt_conn_state_t conn = {.role = MGMT_ROLE_ADMIN, .handshake_done = 1};
     yyjson_doc *d =
         run_ex(tbl, 1, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"t.err\"}", &conn);
@@ -612,7 +710,7 @@ h_param(mgmt_call_t *c, yyjson_mut_val **result)
 static void
 expect_bad_param(const char *line)
 {
-    const mgmt_method_t tbl[] = {{"t.p", NULL, 0, MGMT_ROLE_USER, h_param}};
+    const mgmt_method_t tbl[] = {{"t.p", NULL, 0, MGMT_ROLE_USER, h_param, 0, 0}};
     mgmt_conn_state_t conn = {.role = MGMT_ROLE_ADMIN, .handshake_done = 1};
     yyjson_doc *d = run_ex(tbl, 1, line, &conn);
     CHECK(d && err_code(d) == -32602);
@@ -629,7 +727,7 @@ static void
 test_param_i64(void)
 {
     puts("test_param_i64");
-    const mgmt_method_t tbl[] = {{"t.p", NULL, 0, MGMT_ROLE_USER, h_param}};
+    const mgmt_method_t tbl[] = {{"t.p", NULL, 0, MGMT_ROLE_USER, h_param, 0, 0}};
     mgmt_conn_state_t conn = {.role = MGMT_ROLE_ADMIN, .handshake_done = 1};
     expect_bad_param("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"t.p\"}");
     expect_bad_param("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"t.p\",\"params\":{"
@@ -710,6 +808,8 @@ main(void)
     dispatch_table_sanity();
     test_method_names_unique();
     test_capabilities_from_table();
+    test_usable_needs_control();
+    test_core_method_table();
     test_handler_errbuf_message();
     test_param_i64();
     dispatch_never_crashes_fuzzish();

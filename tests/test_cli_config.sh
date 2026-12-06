@@ -54,6 +54,15 @@ for bad in '{"users":"x"}' \
     expect_error 'config: invalid "users"' --config "$tmp/users.json"
 done
 
+# Persistent needs [ClientManagement] Enabled; without Persistent a client
+# config still needs a server address.
+printf '[ClientManagement]\nPersistent=true\n' >"$tmp/persistent.ini"
+expect_error 'error: Persistent requires [ClientManagement] Enabled' --config "$tmp/persistent.ini"
+printf '[ClientManagement]\nEnabled=true\n' >"$tmp/mgmt.ini"
+expect_error 'error: config has no [Server] Address and no --mode specified' \
+    --config "$tmp/mgmt.ini"
+expect_error 'error: --server is required for client mode' --config "$tmp/mgmt.ini" --mode client
+
 # UTF-16LE with a BOM must identify the file and tell the user how to save it.
 printf '\377\376[\000S\000e\000r\000v\000e\000r\000]\000' >"$tmp/utf16.ini"
 expect_error "$tmp/utf16.ini: contains a NUL byte at offset 3; save the file as UTF-8 (not UTF-16)" \

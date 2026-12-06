@@ -13,6 +13,7 @@
 #include "dns.h"
 #include "mqvpn_internal.h"
 #include "mgmt_provider_common.h"
+#include "session_ctl.h"
 #include "vpn_client.h"
 
 #include <stdio.h>
@@ -22,7 +23,12 @@
 static int
 prov_client_state(void *ctx, mqvpn_client_state_t *out)
 {
-    return mgmt_prov_client_state(((platform_ctx_t *)ctx)->client, out);
+    platform_ctx_t *p = ctx;
+    if (!p->client && session_ctl_cfg(p->sctl)->client_mgmt_persistent) {
+        *out = MQVPN_STATE_CLOSED; /* a persistent client between sessions */
+        return MGMT_PROV_OK;
+    }
+    return mgmt_prov_client_state(p->client, out);
 }
 
 static int
@@ -74,7 +80,8 @@ prov_snapshot(void *ctx, mgmt_snapshot_t *out)
     uint64_t now_ms = mgmt_obs_now_ms();
 
     out->pid = (int64_t)getpid();
-    mgmt_prov_fill_session(out, &p->obs, p->cfg, mgmt_obs_mono_ms(), now_ms);
+    mgmt_prov_fill_session(out, &p->obs, session_ctl_cfg(p->sctl), mgmt_obs_mono_ms(),
+                           now_ms);
     /* not server_ip_str: only setup_routes() fills it, so it is empty with ManageRoutes
      * off */
     if (p->server_addrlen > 0)
@@ -109,10 +116,8 @@ prov_snapshot(void *ctx, mgmt_snapshot_t *out)
 }
 
 void
-mgmt_provider_posix_init(mgmt_provider_t *out, platform_ctx_t *p,
-                         const mqvpn_client_cfg_t *cfg)
+mgmt_provider_posix_init(mgmt_provider_t *out, platform_ctx_t *p)
 {
-    p->cfg = cfg;
     memset(out, 0, sizeof(*out));
     out->ctx = p;
     out->snapshot = prov_snapshot;

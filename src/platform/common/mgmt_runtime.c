@@ -47,6 +47,7 @@ mgmt_runtime_start(mgmt_runtime_t *rt, struct event_base *eb,
 
     rt->core.endpoint_version = mqvpn_version_string();
     rt->core.provider = opts->provider;
+    rt->core.control = opts->control;
     rt->core.events = rt->events;
     mgmt_conn_limits_default(&limits);
     rt->endpoint = mgmt_endpoint_new(eb, &rt->core, &limits);

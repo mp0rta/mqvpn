@@ -197,7 +197,7 @@ sudo mqvpn --config /etc/mqvpn/server.json
 | `TunName` | TUN device name | `mqvpn0` |
 | `DNS` | DNS servers (comma-separated) | — |
 | `LogLevel` | Log level (`debug`, `info`, `warn`, `error`) | `info` |
-| `KillSwitch` | Block traffic outside the VPN tunnel (client only). Also stops applications that bind to a specific network adapter from bypassing the tunnel. On Linux the block starts before the first connection and lasts until the client exits, so it also holds while the client is connecting or reconnecting, and it covers IPv6 even when the tunnel carries only IPv4. It blocks only this computer's own outgoing traffic, not traffic it passes on for other devices, so it is not meant for a router. For as long as the client runs, the computer also stops answering connections from its own network, such as SSH from the LAN. If another program rewrites the firewall (for example a firewall reload), the block is gone until the client next connects or reconnects. The Linux client needs both `iptables` and `ip6tables` and does not start if it cannot set up the block (`ip6tables` is not needed on a system whose kernel has no IPv6 support). | `false` |
+| `KillSwitch` | Block traffic outside the VPN tunnel (client only). Also stops applications that bind to a specific network adapter from bypassing the tunnel. On Linux the block starts before the first connection and lasts until the client exits, so it also holds while the client is connecting or reconnecting, and it covers IPv6 even when the tunnel carries only IPv4. It blocks only this computer's own outgoing traffic, not traffic it passes on for other devices, so it is not meant for a router. For as long as the client runs, the computer also stops answering connections from its own network, such as SSH from the LAN. If another program rewrites the firewall (for example a firewall reload), the block is gone until the client next connects or reconnects. With `[ClientManagement] Persistent`, the block ends with each connection and nothing is blocked while the client is not connected. The Linux client needs both `iptables` and `ip6tables` and does not start if it cannot set up the block (`ip6tables` is not needed on a system whose kernel has no IPv6 support). | `false` |
 | `Reconnect` | Enable automatic reconnection (client only) | `true` |
 | `ReconnectInterval` | Seconds between reconnection attempts | `5` |
 | `ManageRoutes` | Manage the host routing table (VPN routes and server pin route). Set to `false` (or pass `--no-manage-routes`) to handle routing yourself. Routing alone does not stop applications that bind their sockets to a specific adapter — see the note below. | `true` |
@@ -436,16 +436,17 @@ In JSON, the section is an `"advanced"` object with snake_case keys (`recv_rate_
 
 ### `[ClientManagement]` (client only)
 
-Lets the `mqvpnctl` tool talk to a running client over a local socket. Off by default; turn it on per deployment. On Windows both `mqvpn` and `mqvpnctl` run from an elevated (Administrator) prompt: the socket allows only SYSTEM and Administrators. The commands are `version`, `status`, `paths` and `stats`; see [mqvpnctl](./mqvpnctl).
+Lets the `mqvpnctl` tool talk to a running client over a local socket. Off by default; turn it on per deployment. On Windows both `mqvpn` and `mqvpnctl` run from an elevated (Administrator) prompt: the socket allows only SYSTEM and Administrators. The commands are `version`, `status`, `paths`, `stats` and `events`, and with `Persistent` also `connect`, `disconnect` and `reconnect`; see [mqvpnctl](./mqvpnctl).
 
 | Key | Description | Default |
 |---|---|---|
 | `Enabled` | Start the management socket (`client_mgmt_enabled` in JSON) | `false` |
+| `Persistent` | Keep the client running when a connection ends, and start connections with `mqvpnctl connect` (`client_mgmt_persistent`). `[Server] Address` may then be left out. Requires `Enabled`. Anyone who can connect to the socket can start a connection with settings of their own, including the server, DNS servers and routes, so choose `SocketGroup` with care | `false` |
 | `Endpoint` | Socket path (`client_mgmt_endpoint`). Empty means the system default: `/run/mqvpn/client.sock` on Linux, `/var/run/mqvpn/client.sock` on macOS, `%ProgramData%\mqvpn\client.sock` on Windows. The directory must be owned by root (or the user mqvpn runs as) and not writable by group or others; otherwise the socket is not created | empty |
 | `SocketMode` | File mode of the socket, octal (`client_mgmt_socket_mode`). Ignored on Windows | `0660` |
 | `SocketGroup` | Group that owns the socket and, with the default mode, may connect (`client_mgmt_socket_group`). Empty uses the group the client runs as: `root` under systemd, `wheel` under launchd. Ignored on Windows | empty |
 
-If the socket cannot be created, the client logs the reason and keeps running without it.
+If the socket cannot be created, the client logs the reason and keeps running without it. With `Persistent = true` it logs `persistent mode needs the management endpoint` and exits instead, because it could not be told to connect.
 
 ## MTU Guidelines
 

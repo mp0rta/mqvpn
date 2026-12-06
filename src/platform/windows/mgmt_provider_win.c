@@ -14,6 +14,7 @@
 #  include "mgmt_obs.h"
 #  include "mqvpn_internal.h"
 #  include "mgmt_provider_common.h"
+#  include "session_ctl.h"
 #  include "vpn_client.h"
 
 #  include <stdio.h>
@@ -22,7 +23,12 @@
 static int
 prov_client_state(void *ctx, mqvpn_client_state_t *out)
 {
-    return mgmt_prov_client_state(((platform_win_ctx_t *)ctx)->client, out);
+    platform_win_ctx_t *p = ctx;
+    if (!p->client && session_ctl_cfg(p->sctl)->client_mgmt_persistent) {
+        *out = MQVPN_STATE_CLOSED; /* a persistent client between sessions */
+        return MGMT_PROV_OK;
+    }
+    return mgmt_prov_client_state(p->client, out);
 }
 
 static int
@@ -47,21 +53,6 @@ static int
 prov_reorder_stats(void *ctx, mgmt_reorder_stats_t *out)
 {
     return mgmt_prov_reorder_stats(((platform_win_ctx_t *)ctx)->client, out);
-}
-
-/* An ANSI-code-page string (adapter names come from the configuration, command line or
- * file, and are only passed to Wintun) as UTF-8; "" when it is not valid in that code
- * page or does not fit dst. */
-void
-mgmt_win_acp_to_utf8(const char *src, char *dst, size_t dstlen)
-{
-    WCHAR w[IFNAMSIZ];
-    dst[0] = '\0';
-    if (!src[0]) return;
-    if (MultiByteToWideChar(CP_ACP, MB_ERR_INVALID_CHARS, src, -1, w, (int)IFNAMSIZ) == 0)
-        return;
-    if (WideCharToMultiByte(CP_UTF8, 0, w, -1, dst, (int)dstlen, NULL, NULL) == 0)
-        dst[0] = '\0';
 }
 
 /* "a.b.c.d:port" or "[v6]:port"; "" when the socket has no usable address. */
@@ -92,7 +83,8 @@ prov_snapshot(void *ctx, mgmt_snapshot_t *out)
     uint64_t now_ms = mgmt_obs_now_ms();
 
     out->pid = (int64_t)GetCurrentProcessId();
-    mgmt_prov_fill_session(out, &p->obs, p->cfg, mgmt_obs_mono_ms(), now_ms);
+    mgmt_prov_fill_session(out, &p->obs, session_ctl_cfg(p->sctl), mgmt_obs_mono_ms(),
+                           now_ms);
     /* client_session_start() fills server_ip_str whether or not routes are managed */
     snprintf(out->server_resolved, sizeof(out->server_resolved), "%s", p->server_ip_str);
 
@@ -124,10 +116,8 @@ prov_snapshot(void *ctx, mgmt_snapshot_t *out)
 }
 
 void
-mgmt_provider_win_init(mgmt_provider_t *out, platform_win_ctx_t *p,
-                       const mqvpn_client_cfg_t *cfg)
+mgmt_provider_win_init(mgmt_provider_t *out, platform_win_ctx_t *p)
 {
-    p->cfg = cfg;
     memset(out, 0, sizeof(*out));
     out->ctx = p;
     out->snapshot = prov_snapshot;

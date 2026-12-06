@@ -19,6 +19,7 @@
 #include "mqvpn_bind_posix.h"
 #include "platform/path_readd.h"
 #include "log.h"
+#include "session_ctl.h"
 #include "compat/socket_compat.h"
 
 #include <stdio.h>
@@ -77,12 +78,7 @@ static void
 fatal_stop(platform_ctx_t *p)
 {
     p->fatal_error = PLATFORM_FATAL_PATH_RELEASE;
-    p->shutting_down = 1;
-    mqvpn_client_disconnect(p->client);
-    /* disconnect() fires no CLOSED transition from IDLE or CLOSED, and that
-     * transition is what normally breaks the loop — break it here, as the
-     * signal handler does. */
-    event_base_loopbreak(p->eb);
+    session_ctl_request_exit(p->sctl); /* closes the session and breaks the loop */
 }
 
 /* Give a library-owned transport back: close the slot's socket, then report

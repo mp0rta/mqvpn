@@ -2692,6 +2692,7 @@ test_client_mgmt_defaults(void)
     mqvpn_file_config_t c;
     mqvpn_config_defaults(&c);
     ASSERT_EQ_INT(c.client_mgmt_enabled, 0, "client_mgmt off by default");
+    ASSERT_EQ_INT(c.client_mgmt_persistent, 0, "client_mgmt_persistent off by default");
     ASSERT_EQ_STR(c.client_mgmt_endpoint, "", "client_mgmt_endpoint default empty");
     ASSERT_EQ_INT(c.client_mgmt_socket_mode, 0660, "client_mgmt_socket_mode default");
     ASSERT_EQ_STR(c.client_mgmt_socket_group, "",
@@ -2821,6 +2822,7 @@ test_ini_json_scalar_parity(void)
                       "Listen = 127.0.0.2:9091\n"
                       "[ClientManagement]\n"
                       "Enabled = true\n"
+                      "Persistent = true\n"
                       "Endpoint = /run/mqvpn/parity.sock\n"
                       "SocketMode = 0640\n"
                       "SocketGroup = mqvpnparity\n"
@@ -2892,6 +2894,7 @@ test_ini_json_scalar_parity(void)
                        "\"max_clients\":120,"
                        "\"control_listen\":\"127.0.0.2:9091\","
                        "\"client_mgmt_enabled\":true,"
+                       "\"client_mgmt_persistent\":true,"
                        "\"client_mgmt_endpoint\":\"/run/mqvpn/parity.sock\","
                        "\"client_mgmt_socket_mode\":\"0640\","
                        "\"client_mgmt_socket_group\":\"mqvpnparity\","
@@ -2998,6 +3001,10 @@ test_ini_json_scalar_parity(void)
     ASSERT_EQ_INT(a.client_mgmt_enabled, b.client_mgmt_enabled,
                   "parity client_mgmt_enabled");
     ASSERT_EQ_INT(a.client_mgmt_enabled, 1, "parity client_mgmt_enabled is non-default");
+    ASSERT_EQ_INT(a.client_mgmt_persistent, b.client_mgmt_persistent,
+                  "parity client_mgmt_persistent");
+    ASSERT_EQ_INT(a.client_mgmt_persistent, 1,
+                  "parity client_mgmt_persistent is non-default");
     ASSERT_EQ_STR(a.client_mgmt_endpoint, b.client_mgmt_endpoint,
                   "parity client_mgmt_endpoint");
     ASSERT_EQ_STR(a.client_mgmt_endpoint, "/run/mqvpn/parity.sock",

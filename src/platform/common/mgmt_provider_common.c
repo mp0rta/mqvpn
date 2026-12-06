@@ -78,18 +78,16 @@ mgmt_prov_fill_session(mgmt_snapshot_t *out, mgmt_obs_t *obs,
     out->process_uptime_ms = times.process_uptime_ms;
     out->session_uptime_ms = times.session_uptime_ms;
     out->connected_at_ms = times.connected_at_ms;
-    out->reconnect_count = obs->reconnect_count;
-    out->last_error_code = obs->last_error_code;
-    if (obs->last_error_code)
-        snprintf(out->last_error, sizeof(out->last_error), "%s",
-                 mqvpn_error_string((mqvpn_error_t)obs->last_error_code));
+    out->reconnect_count = obs->s.reconnect_count;
+    out->last_error_code = obs->s.last_error_code;
+    snprintf(out->last_error, sizeof(out->last_error), "%s", obs->s.last_error_msg);
     out->next_retry_at_ms = times.next_retry_at_ms;
 
     snprintf(out->scheduler_requested, sizeof(out->scheduler_requested), "%s",
              mqvpn_sched_to_name((mqvpn_scheduler_t)cfg->scheduler));
-    if (obs->has_server_scheduler)
+    if (obs->s.has_server_scheduler)
         snprintf(out->scheduler_applied, sizeof(out->scheduler_applied), "%s",
-                 mqvpn_sched_to_name((mqvpn_scheduler_t)obs->server_scheduler));
+                 mqvpn_sched_to_name((mqvpn_scheduler_t)obs->s.server_scheduler));
     snprintf(out->congestion_control, sizeof(out->congestion_control), "%s",
              mqvpn_cc_to_name((mqvpn_cc_t)cfg->cc));
 

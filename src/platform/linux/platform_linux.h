@@ -18,7 +18,8 @@
  * Run the VPN client using the libmqvpn API + Linux platform layer.
  * Blocks until a stop signal (SIGINT, SIGTERM or SIGHUP). Returns 0 on clean exit.
  */
-int linux_platform_run_client(const mqvpn_client_cfg_t *cfg);
+int linux_platform_run_client(const mqvpn_client_cfg_t *cfg,
+                              const mqvpn_client_cfg_source_t *src);
 
 /*
  * Run the VPN server using the libmqvpn API + Linux platform layer.

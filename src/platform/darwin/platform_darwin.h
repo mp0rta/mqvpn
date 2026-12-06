@@ -18,6 +18,7 @@
  * Run the VPN client using the libmqvpn API + Darwin platform layer.
  * Blocks until a stop signal (SIGINT, SIGTERM or SIGHUP). Returns 0 on clean exit.
  */
-int darwin_platform_run_client(const mqvpn_client_cfg_t *cfg);
+int darwin_platform_run_client(const mqvpn_client_cfg_t *cfg,
+                               const mqvpn_client_cfg_source_t *src);
 
 #endif /* MQVPN_PLATFORM_DARWIN_H */

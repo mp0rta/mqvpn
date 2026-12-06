@@ -192,7 +192,7 @@ mgmt_status_get(mgmt_call_t *c, yyjson_mut_val **result)
     } else {
         yyjson_mut_val *e = sub_obj(d, o, "last_error");
         OK_OR_OOM(e);
-        int code = mgmt_error_from_mqvpn(sn.last_error_code);
+        int code = sn.last_error_code;
         const char *msg = *sn.last_error ? sn.last_error : cmp_error_message(code);
         OK_OR_OOM(yyjson_mut_obj_add_sint(d, e, "code", code) &&
                   mgmt_add_str(d, e, "message", msg ? msg : ""));

@@ -4,7 +4,7 @@
 /* mqvpnctl RPC client against a scripted peer on a socketpair (POSIX only). */
 
 #include "cmp_error.h"
-#include "ctl_rpc.h"
+#include "ctl_cmd.h"
 
 #include <signal.h>
 #include <stdio.h>
@@ -458,6 +458,179 @@ rate_bps(void)
     CHECK(ctl_rate_bps(0, UINT64_MAX, 1000, &bps) == 1 && bps == UINT64_MAX);
 }
 
+/* Child that answers the first `answers` status.get requests (-1 = all) with a
+ * connecting session, each delay_ms after it arrives, then reads without answering
+ * until EOF. */
+static pid_t
+spawn_status_peer(pair_t *p, int answers, int delay_ms)
+{
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (pid == 0) {
+        close((int)p->s.fd);
+        const char *reply = "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"session\":"
+                            "{\"state\":\"connecting\",\"last_error\":null}}}\n";
+        char c;
+        for (int n = 0;;) {
+            ssize_t r = read(p->peer, &c, 1);
+            if (r <= 0) _exit(0);
+            if (c != '\n') continue;
+            if (answers >= 0 && n++ >= answers) continue;
+            struct timespec d = {delay_ms / 1000, (delay_ms % 1000) * 1000000L};
+            nanosleep(&d, NULL);
+            (void)!send(p->peer, reply, strlen(reply), MSG_NOSIGNAL);
+        }
+    }
+    close(p->peer);
+    p->peer = -1;
+    return pid;
+}
+
+static int
+count_rounds(yyjson_val *result, void *arg)
+{
+    (void)result;
+    ++*(int *)arg;
+    return 0;
+}
+
+/* stderr goes to a temporary file between the two calls; stderr_end returns what
+ * was written (static buffer). */
+static int saved_stderr = -1;
+static FILE *stderr_file;
+
+static void
+stderr_begin(void)
+{
+    fflush(stderr);
+    CHECK((stderr_file = tmpfile()) != NULL);
+    CHECK((saved_stderr = dup(STDERR_FILENO)) >= 0);
+    CHECK(dup2(fileno(stderr_file), STDERR_FILENO) >= 0);
+}
+
+static const char *
+stderr_end(void)
+{
+    static char buf[1024];
+    fflush(stderr);
+    CHECK(dup2(saved_stderr, STDERR_FILENO) >= 0);
+    close(saved_stderr);
+    rewind(stderr_file);
+    size_t n = fread(buf, 1, sizeof(buf) - 1, stderr_file);
+    buf[n] = '\0';
+    fclose(stderr_file);
+    return buf;
+}
+
+#define TIMED_OUT "mqvpnctl: timed out waiting for the client\n"
+
+static void
+poll_deadline(void)
+{
+    ctl_opts_t o = {.endpoint = "test"};
+    for (int silent = 0; silent < 2; silent++) {
+        pair_t p;
+        pair_open(&p);
+        /* polls at ~0, 300, 600, 900 ms; the silent peer leaves the last unanswered */
+        pid_t pid = spawn_status_peer(&p, silent ? 3 : -1, 0);
+        int rounds = 0;
+        long long start = ctl_sock_now_ms();
+        stderr_begin();
+        int rc = ctl_status_poll(&o, &p.s, 300, start + 1000, count_rounds, &rounds);
+        const char *err = stderr_end();
+        long long ms = ctl_sock_now_ms() - start;
+        CHECK(rc == 8);
+        CHECK(strcmp(err, TIMED_OUT) == 0);
+        CHECK(ms >= 990 && ms < 2000);
+        CHECK(silent ? rounds == 3 : rounds >= 3);
+        pair_close(&p);
+        waitpid(pid, NULL, 0);
+    }
+}
+
+static int
+stop_round(yyjson_val *result, void *arg)
+{
+    (void)result;
+    ++*(int *)arg;
+    return 7;
+}
+
+/* Without --timeout, a status.get answered after the default step but before the
+ * deadline is not a timeout (connect's first one waits for the session start). */
+static void
+poll_slow_answer(void)
+{
+    ctl_opts_t o = {.endpoint = "test"};
+    pair_t p;
+    pair_open(&p);
+    pid_t pid = spawn_status_peer(&p, -1, CTL_TIMEOUT_DEFAULT_MS + 500);
+    int rounds = 0;
+    long long start = ctl_sock_now_ms();
+    o.deadline_ms = start + CTL_TIMEOUT_DEFAULT_MS + 3000;
+    int rc = ctl_status_poll(&o, &p.s, 300, o.deadline_ms, stop_round, &rounds);
+    long long ms = ctl_sock_now_ms() - start;
+    CHECK(rc == 7 && rounds == 1);
+    CHECK(ms >= CTL_TIMEOUT_DEFAULT_MS + 490);
+    pair_close(&p);
+    waitpid(pid, NULL, 0);
+}
+
+/* o.deadline_ms caps a call that would otherwise wait the full default timeout. */
+static void
+call_deadline(void)
+{
+    pair_t p;
+    pair_open(&p);
+    ctl_opts_t o = {.endpoint = "test"};
+    long long start = ctl_sock_now_ms();
+    o.deadline_ms = start + 300;
+    ctl_reply_t r;
+    stderr_begin();
+    int rc = ctl_session_call(&o, &p.s, "session.connect", NULL, NULL, &r);
+    const char *err = stderr_end();
+    long long ms = ctl_sock_now_ms() - start;
+    CHECK(rc == 8);
+    CHECK(strcmp(err, TIMED_OUT) == 0);
+    CHECK(ms >= 290 && ms < 1500);
+    pair_close(&p);
+}
+
+static ctl_wait_verdict_t
+verdict_of(const char *json)
+{
+    yyjson_doc *d = yyjson_read(json, strlen(json), 0);
+    CHECK(d != NULL);
+    ctl_wait_verdict_t v = ctl_session_wait_verdict(yyjson_doc_get_root(d));
+    yyjson_doc_free(d);
+    return v;
+}
+
+#define LE "{\"code\":1004,\"message\":\"server unreachable\"}"
+
+static void
+wait_verdict(void)
+{
+    CHECK(verdict_of("{\"session\":{\"state\":\"connected\",\"last_error\":null}}") ==
+          CTL_WAIT_CONNECTED);
+    /* connected wins over a stale last_error */
+    CHECK(verdict_of("{\"session\":{\"state\":\"connected\",\"last_error\":" LE "}}") ==
+          CTL_WAIT_CONNECTED);
+    CHECK(verdict_of("{\"session\":{\"state\":\"reconnecting\",\"last_error\":" LE
+                     "}}") == CTL_WAIT_FAILED_RETRYING);
+    CHECK(verdict_of("{\"session\":{\"state\":\"closed\",\"last_error\":" LE "}}") ==
+          CTL_WAIT_FAILED);
+    CHECK(verdict_of("{\"session\":{\"state\":\"authenticating\",\"last_error\":" LE
+                     "}}") == CTL_WAIT_FAILED);
+    CHECK(verdict_of("{\"session\":{\"state\":\"closed\",\"last_error\":null}}") ==
+          CTL_WAIT_CANCELLED);
+    CHECK(verdict_of("{\"session\":{\"state\":\"connecting\",\"last_error\":null}}") ==
+          CTL_WAIT_PENDING);
+    CHECK(verdict_of("{\"session\":{\"state\":\"reconnecting\",\"last_error\":null}}") ==
+          CTL_WAIT_PENDING);
+    CHECK(verdict_of("{}") == CTL_WAIT_PENDING);
+}
+
 int
 main(void)
 {
@@ -480,6 +653,10 @@ main(void)
     read_notification_rejects_reply();
     read_notification_timeout();
     read_notification_eof();
+    poll_deadline();
+    poll_slow_answer();
+    call_deadline();
+    wait_verdict();
     printf("test_ctl_rpc: all passed\n");
     return 0;
 }

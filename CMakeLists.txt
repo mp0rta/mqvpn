@@ -489,12 +489,12 @@ add_library(mqvpn_mgmt STATIC
     src/mgmt/mgmt_dispatch.c
     src/mgmt/mgmt_events.c
     src/mgmt/mgmt_system.c
+    src/mgmt/mgmt_session.c
     src/mgmt/mgmt_methods.c
     src/mgmt/mgmt_param.c
     src/mgmt/mgmt_paths.c
     src/mgmt/mgmt_status.c
     src/mgmt/mgmt_stats.c
-    src/mgmt/mgmt_error_map.c
     src/json_stats.c
 )
 target_include_directories(mqvpn_mgmt PUBLIC
@@ -511,6 +511,7 @@ set(MQVPN_MGMT_POSIX_SRCS
     src/platform/common/mgmt_runtime.c
     src/platform/common/mgmt_obs.c
     src/platform/common/mgmt_provider_common.c
+    src/platform/common/session_ctl.c
     src/platform/posix/mgmt_listen.c
     src/platform/posix/mgmt_provider_posix.c
 )
@@ -529,7 +530,7 @@ if(NOT ANDROID_CROSS_COMPILE)
     add_executable(mqvpnctl
         src/cli/ctl_main.c src/cli/ctl_rpc.c src/cli/ctl_session.c
         src/cli/ctl_cmd_version.c src/cli/ctl_cmd_status.c src/cli/ctl_cmd_paths.c
-        src/cli/ctl_cmd_stats.c src/cli/ctl_cmd_events.c
+        src/cli/ctl_cmd_stats.c src/cli/ctl_cmd_events.c src/cli/ctl_cmd_session.c
         ${MQVPN_CTL_SOCK_SRC}
         src/common/ipc/cmp_error.c src/common/ipc/cmp_endpoint.c
         third_party/yyjson/yyjson.c)
@@ -560,6 +561,7 @@ add_executable(mqvpn
     src/platform/client_config_bridge.c
     src/platform/windows/platform_windows.c
     src/platform/windows/mgmt_provider_win.c
+    src/platform/windows/mgmt_win_charset.c
     src/platform/windows/tun_wintun.c
     src/platform/windows/routing.c
     src/platform/windows/firewall.c
@@ -572,6 +574,7 @@ add_executable(mqvpn
     src/platform/common/mgmt_runtime.c
     src/platform/common/mgmt_obs.c
     src/platform/common/mgmt_provider_common.c
+    src/platform/common/session_ctl.c
     src/config.c
     src/compat/getopt.c
     src/qr_term.c
@@ -655,6 +658,13 @@ if(BUILD_TESTING)
     endif()
     target_compile_options(test_mgmt_win_afunix PRIVATE /WX /utf-8)
     add_test(NAME test_mgmt_win_afunix COMMAND test_mgmt_win_afunix)
+    # Adapter names between the ANSI code page and UTF-8 (own checks, not
+    # assert(), so the Release CI build is fine).
+    add_executable(test_mgmt_win_charset tests/test_mgmt_win_charset.c
+        src/platform/windows/mgmt_win_charset.c)
+    target_include_directories(test_mgmt_win_charset PRIVATE
+        ${CMAKE_SOURCE_DIR}/src/platform/windows)
+    add_test(NAME test_mgmt_win_charset COMMAND test_mgmt_win_charset)
     # CryptoAPI half, driven with an exclusive-root chain engine. Links only
     # what it needs.
     add_executable(test_cert_verify_win tests/test_cert_verify_win.c
@@ -695,6 +705,8 @@ if(BUILD_TESTING)
     add_executable(test_cmp_endpoint tests/test_cmp_endpoint.c src/common/ipc/cmp_endpoint.c)
     add_executable(test_mgmt_dispatch tests/test_mgmt_dispatch.c third_party/yyjson/yyjson.c)
     target_link_libraries(test_mgmt_dispatch mqvpn_mgmt)
+    add_executable(test_mgmt_session tests/test_mgmt_session.c third_party/yyjson/yyjson.c)
+    target_link_libraries(test_mgmt_session mqvpn_mgmt)
     add_executable(test_mgmt_status tests/test_mgmt_status.c third_party/yyjson/yyjson.c)
     target_link_libraries(test_mgmt_status mqvpn_mgmt)
     add_executable(test_mgmt_paths tests/test_mgmt_paths.c third_party/yyjson/yyjson.c)
@@ -712,12 +724,15 @@ if(BUILD_TESTING)
         ${SSL_LIB} ${CRYPTO_LIB} ws2_32 iphlpapi fwpuclnt ole32 crypt32 advapi32)
     add_executable(test_mgmt_conn tests/test_mgmt_conn.c src/platform/common/mgmt_conn.c
         src/log.c third_party/yyjson/yyjson.c)
+    add_executable(test_session_ctl tests/test_session_ctl.c
+        src/platform/common/session_ctl.c src/platform/common/mgmt_obs.c
+        src/mqvpn_util.c src/log.c third_party/yyjson/yyjson.c)
     add_executable(mgmt_endpoint_host tests/mgmt_endpoint_host.c
         src/platform/common/mgmt_conn.c src/platform/windows/mgmt_listen.c
         src/log.c third_party/yyjson/yyjson.c)
     add_executable(mgmt_raw_client tests/mgmt_raw_client.c src/cli/ctl_sock_win.c)
     target_link_libraries(mgmt_raw_client ws2_32)
-    foreach(t test_mgmt_conn mgmt_endpoint_host)
+    foreach(t test_mgmt_conn test_session_ctl mgmt_endpoint_host)
         target_link_libraries(${t} mqvpn_mgmt)
         if(Libevent_FOUND)
             target_link_libraries(${t} libevent::core libevent::extra ws2_32)
@@ -726,8 +741,8 @@ if(BUILD_TESTING)
         endif()
     endforeach()
     target_link_libraries(mgmt_endpoint_host advapi32)
-    foreach(t test_cmp_error test_cmp_endpoint test_mgmt_dispatch test_mgmt_status test_mgmt_paths test_mgmt_stats test_mgmt_events test_mgmt_obs test_mgmt_provider_common test_mgmt_conn
-              mgmt_endpoint_host mgmt_raw_client)
+    foreach(t test_cmp_error test_cmp_endpoint test_mgmt_dispatch test_mgmt_session test_mgmt_status test_mgmt_paths test_mgmt_stats test_mgmt_events test_mgmt_obs test_mgmt_provider_common test_mgmt_conn
+              test_session_ctl mgmt_endpoint_host mgmt_raw_client)
         target_include_directories(${t} PRIVATE
             ${CMAKE_SOURCE_DIR}/include ${CMAKE_SOURCE_DIR}/src
             ${CMAKE_SOURCE_DIR}/src/platform/common
@@ -738,13 +753,13 @@ if(BUILD_TESTING)
         endif()
         set_target_properties(${t} PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/tests)
     endforeach()
-    foreach(t test_cmp_error test_cmp_endpoint test_mgmt_dispatch test_mgmt_status test_mgmt_paths test_mgmt_stats test_mgmt_events test_mgmt_obs test_mgmt_provider_common test_mgmt_conn)
+    foreach(t test_cmp_error test_cmp_endpoint test_mgmt_dispatch test_mgmt_session test_mgmt_status test_mgmt_paths test_mgmt_stats test_mgmt_events test_mgmt_obs test_mgmt_provider_common test_mgmt_conn test_session_ctl)
         add_test(NAME ${t} COMMAND ${t})
     endforeach()
     if(MSVC)
         # same gate as the product build; target-scoped options are not inherited
-        foreach(t test_cert_identity test_cert_verify_win test_bind_winsock test_path_readd test_path_line test_clock_source
-                  test_cmp_error test_cmp_endpoint test_mgmt_dispatch test_mgmt_status test_mgmt_paths test_mgmt_stats test_mgmt_events test_mgmt_obs test_mgmt_provider_common test_mgmt_conn mgmt_endpoint_host mgmt_raw_client)
+        foreach(t test_cert_identity test_cert_verify_win test_bind_winsock test_path_readd test_path_line test_clock_source test_mgmt_win_charset
+                  test_cmp_error test_cmp_endpoint test_mgmt_dispatch test_mgmt_session test_mgmt_status test_mgmt_paths test_mgmt_stats test_mgmt_events test_mgmt_obs test_mgmt_provider_common test_mgmt_conn test_session_ctl mgmt_endpoint_host mgmt_raw_client)
             target_compile_options(${t} PRIVATE /WX /utf-8)
             target_compile_definitions(${t} PRIVATE _CRT_SECURE_NO_WARNINGS)
         endforeach()
@@ -1788,9 +1803,12 @@ if(NOT WIN32 AND BUILD_TESTING)
     add_executable(test_cmp_error tests/test_cmp_error.c src/common/ipc/cmp_error.c)
     add_executable(test_cmp_endpoint tests/test_cmp_endpoint.c src/common/ipc/cmp_endpoint.c)
     add_executable(test_ctl_rpc tests/test_ctl_rpc.c src/cli/ctl_rpc.c src/cli/ctl_sock_posix.c
+                   src/cli/ctl_session.c src/cli/ctl_cmd_version.c
                    src/common/ipc/cmp_error.c third_party/yyjson/yyjson.c)
     add_executable(test_mgmt_dispatch tests/test_mgmt_dispatch.c third_party/yyjson/yyjson.c)
     target_link_libraries(test_mgmt_dispatch mqvpn_mgmt)
+    add_executable(test_mgmt_session tests/test_mgmt_session.c third_party/yyjson/yyjson.c)
+    target_link_libraries(test_mgmt_session mqvpn_mgmt)
     add_executable(test_mgmt_status tests/test_mgmt_status.c third_party/yyjson/yyjson.c)
     target_link_libraries(test_mgmt_status mqvpn_mgmt)
     add_executable(test_mgmt_paths tests/test_mgmt_paths.c third_party/yyjson/yyjson.c)
@@ -1814,14 +1832,18 @@ if(NOT WIN32 AND BUILD_TESTING)
     add_executable(test_mgmt_conn tests/test_mgmt_conn.c src/platform/common/mgmt_conn.c
         src/log.c third_party/yyjson/yyjson.c)
     target_link_libraries(test_mgmt_conn mqvpn_mgmt ${EVENT_LIB})
+    add_executable(test_session_ctl tests/test_session_ctl.c
+        src/platform/common/session_ctl.c src/platform/common/mgmt_obs.c
+        src/mqvpn_util.c src/log.c third_party/yyjson/yyjson.c)
+    target_link_libraries(test_session_ctl mqvpn_mgmt ${EVENT_LIB})
     add_executable(test_mgmt_listen tests/test_mgmt_listen.c tests/test_mgmt_listen_real.c src/log.c)
     add_executable(mgmt_endpoint_host tests/mgmt_endpoint_host.c
         src/platform/common/mgmt_conn.c src/platform/posix/mgmt_listen.c
         src/log.c third_party/yyjson/yyjson.c)
     target_link_libraries(mgmt_endpoint_host mqvpn_mgmt ${EVENT_LIB})
     add_executable(mgmt_raw_client tests/mgmt_raw_client.c src/cli/ctl_sock_posix.c)
-    foreach(t test_cmp_error test_cmp_endpoint test_ctl_rpc test_mgmt_dispatch test_mgmt_status test_mgmt_paths test_mgmt_stats test_mgmt_events test_mgmt_obs test_mgmt_provider_common test_mgmt_conn
-              test_mgmt_listen mgmt_endpoint_host mgmt_raw_client)
+    foreach(t test_cmp_error test_cmp_endpoint test_ctl_rpc test_mgmt_dispatch test_mgmt_session test_mgmt_status test_mgmt_paths test_mgmt_stats test_mgmt_events test_mgmt_obs test_mgmt_provider_common test_mgmt_conn
+              test_session_ctl test_mgmt_listen mgmt_endpoint_host mgmt_raw_client)
         target_include_directories(${t} PRIVATE
             ${EVENT_INCLUDE_DIR}
             ${CMAKE_SOURCE_DIR}/include ${CMAKE_SOURCE_DIR}/src
@@ -1830,8 +1852,8 @@ if(NOT WIN32 AND BUILD_TESTING)
             ${CMAKE_SOURCE_DIR}/src/cli ${CMAKE_SOURCE_DIR}/src/common/ipc)
         set_target_properties(${t} PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/tests)
     endforeach()
-    foreach(t test_cmp_error test_cmp_endpoint test_ctl_rpc test_mgmt_dispatch test_mgmt_status test_mgmt_paths test_mgmt_stats test_mgmt_events test_mgmt_obs test_mgmt_provider_common test_mgmt_conn
-              test_mgmt_listen)
+    foreach(t test_cmp_error test_cmp_endpoint test_ctl_rpc test_mgmt_dispatch test_mgmt_session test_mgmt_status test_mgmt_paths test_mgmt_stats test_mgmt_events test_mgmt_obs test_mgmt_provider_common test_mgmt_conn
+              test_session_ctl test_mgmt_listen)
         add_test(NAME ${t} COMMAND ${t})
     endforeach()
 endif()
