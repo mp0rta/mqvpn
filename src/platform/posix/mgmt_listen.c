@@ -171,7 +171,9 @@ mgmt_listen_open(const mgmt_listen_opts_t *opts, char *errbuf, size_t errlen)
     }
     snprintf(lock_path, lplen, "%s.lock", path);
 
-    lock_fd = open(lock_path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0644);
+    /* Owner-only: flock() works on a read-only descriptor, so a lock file
+     * that others can open lets them hold the lock and keep us from starting. */
+    lock_fd = open(lock_path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (lock_fd < 0) {
         SET_ERR("cannot open lock file %s: %s", lock_path, strerror(errno));
         goto fail;
