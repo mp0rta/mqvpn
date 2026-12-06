@@ -856,6 +856,7 @@ darwin_platform_run_client(const mqvpn_client_cfg_t *cfg,
     mqvpn_ignore_sigpipe();
 
     int rc = 1;
+    int persistent = cfg->client_mgmt_persistent;
     mgmt_runtime_t mgmt = {0};
     mgmt_provider_t prov;
     mqvpn_stop_signals_t stop_signals = {0}; /* the process's, across sessions */
@@ -876,21 +877,27 @@ darwin_platform_run_client(const mqvpn_client_cfg_t *cfg,
 
     /* Management endpoint (off unless [ClientManagement] Enabled). The session
      * start can block (name resolution) and nothing serves requests until the
-     * loop runs, so it opens only once the loop is about to run; a failure is
-     * logged and the VPN carries on without it. */
+     * loop runs, so it opens only once the loop is about to run. A failure is
+     * logged; the default mode carries on without it, the persistent mode
+     * (nothing to run without it) exits 1. */
     ctx.obs.started_mono_ms = mgmt_obs_mono_ms();
     ctx.obs.events = mgmt_runtime_init(&mgmt, cfg, mgmt_obs_now_ms());
     mgmt_provider_posix_init(&prov, &ctx, cfg);
-    ctx.sctl = session_ctl_new(ctx.eb, &k_session_ops, &ctx, &ctx.obs, cfg, src,
-                               cfg->client_mgmt_persistent);
+    ctx.sctl =
+        session_ctl_new(ctx.eb, &k_session_ops, &ctx, &ctx.obs, cfg, src, persistent);
     if (!ctx.sctl) {
         LOG_ERR("out of memory");
         mgmt_runtime_stop(&mgmt);
         event_base_free(ctx.eb);
         return 1;
     }
-    mgmt_runtime_opts_t mgmt_opts = {.cfg = cfg, .provider = &prov};
+    mgmt_runtime_opts_t mgmt_opts = {
+        .cfg = cfg, .provider = &prov, .control = session_ctl_control(ctx.sctl)};
     mqvpn_stop_signals_add(&stop_signals, ctx.eb, on_signal, &ctx);
+
+    /* A persistent client may idle without a session: put back now what an
+     * earlier run left, not at the first connect. */
+    if (persistent) restore_stale_host_state();
 
     /* The startup session starts here, before the loop, as it always has. */
     if (cfg->server_addr[0]) {
@@ -901,16 +908,22 @@ darwin_platform_run_client(const mqvpn_client_cfg_t *cfg,
     /* An exit requested before the loop runs (a failed start) would be lost
      * by event_base_dispatch, which clears a pending loopbreak. */
     if (!session_ctl_exit_requested(ctx.sctl)) {
-        mgmt_runtime_start(&mgmt, ctx.eb, &mgmt_opts);
-        LOG_INF("entering event loop...");
-        event_base_dispatch(ctx.eb);
-        rc = ctx.fatal_error ? 1 : 0;
-        if (ctx.fatal_error == PLATFORM_FATAL_PATH_RELEASE)
-            LOG_ERR("exiting: path release refused by the library");
-        else if (ctx.fatal_error == PLATFORM_FATAL_CLOSED)
-            LOG_ERR("exiting: connection closed");
-        else if (rc)
-            LOG_ERR("exiting: tunnel setup failed");
+        if (mgmt_runtime_start(&mgmt, ctx.eb, &mgmt_opts) < 0 && persistent) {
+            LOG_ERR("persistent mode needs the management endpoint");
+            session_ctl_request_exit(ctx.sctl);
+        } else {
+            LOG_INF("entering event loop...");
+            event_base_dispatch(ctx.eb);
+            /* persistent: a session that failed is not the process failing */
+            rc = persistent ? ctx.fatal_error == PLATFORM_FATAL_PATH_RELEASE
+                            : ctx.fatal_error != 0;
+            if (ctx.fatal_error == PLATFORM_FATAL_PATH_RELEASE)
+                LOG_ERR("exiting: path release refused by the library");
+            else if (!persistent && ctx.fatal_error == PLATFORM_FATAL_CLOSED)
+                LOG_ERR("exiting: connection closed");
+            else if (rc)
+                LOG_ERR("exiting: tunnel setup failed");
+        }
     }
     mgmt_runtime_stop(&mgmt); /* before the client goes: the provider reads it */
     ctx.obs.events = NULL;    /* freed by mgmt_runtime_stop() */
