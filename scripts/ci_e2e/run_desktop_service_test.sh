@@ -156,6 +156,12 @@ session_state() {
     jq -r '.session.state' <<<"$CTL_OUT" 2>&1 || true
 }
 
+state_is() { [ "$(session_state "$1")" = "$2" ]; } # <user> <want>
+
+# The socket file appears at bind(), before its owner and mode are set and
+# before listen(): wait for an answer, not for the file.
+endpoint_up() { "$PREFIX/bin/mqvpnctl" status >/dev/null 2>&1; }
+
 expect_state() { # <name> <user> <want>
     local got
     got=$(session_state "$2")
@@ -315,7 +321,7 @@ if [ -e "$DNS_BACKUP" ]; then
     rm -f "$DNS_BACKUP"
 fi
 systemctl start "$DESKTOP"
-wait_for 10 test -S "$SOCK" || fail "D1  socket" "$SOCK did not appear; unit is $(systemctl is-active "$DESKTOP" 2>&1)"
+wait_for 10 endpoint_up || fail "D1  socket" "$SOCK did not appear; unit is $(systemctl is-active "$DESKTOP" 2>&1)"
 state=$(systemctl is-active "$DESKTOP" 2>&1) || true
 if [ "$state" = active ]; then pass "D1  active"; else fail "D1  active" "is-active: $state"; fi
 got=$(sock_owner_mode)
@@ -343,6 +349,7 @@ else
 fi
 ctl "$USER_IN" disconnect
 [ "$CTL_RC" -eq 0 ] || fail "D2  disconnect" "exit $CTL_RC: $CTL_OUT"
+wait_for 5 state_is "$USER_IN" closed || true # disconnect answers at once
 expect_state "D2  closed after disconnect" "$USER_IN" closed
 
 # ── D3: a user outside mqvpn ─────────────────────────────────────────────────
@@ -360,6 +367,7 @@ ctl "$USER_IN" --timeout 20 connect --config "$WORK/good_ks.json"
 expect_state "D4  connected with the kill switch" "$USER_IN" connected
 ctl "$USER_IN" disconnect
 [ "$CTL_RC" -eq 0 ] || fail "D4  disconnect" "exit $CTL_RC: $CTL_OUT"
+wait_for 5 state_is "$USER_IN" closed || true
 expect_state "D4  closed after disconnect" "$USER_IN" closed
 # iptables-nft takes no lock, so D4 passes either way on an nf_tables host:
 # check what legacy iptables needs (/run/xtables.lock) directly.
@@ -388,7 +396,7 @@ Key = $PSK
 Enabled = true
 EOF
 systemctl start "$TEST1"
-wait_for 10 test -S "$SOCK" || fail "D5  test1 socket" "$SOCK did not appear; test1 is $(systemctl is-active "$TEST1" 2>&1)"
+wait_for 10 endpoint_up || fail "D5  test1 socket" "$SOCK did not appear; test1 is $(systemctl is-active "$TEST1" 2>&1)"
 got=$(sock_owner_mode)
 if [ "$got" = "root:root 660" ]; then pass "D5  socket root:root 0660"; else fail "D5  socket root:root 0660" "got: $got"; fi
 expect_denied "D5  member of mqvpn denied" "$USER_IN" --json status
