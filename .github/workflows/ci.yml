@@ -1642,6 +1642,12 @@ jobs:
     # unreliable under ASan on shared runners (same reason the control-API
     # e2e skips its data-plane phases in the sanitizer-e2e-control job). Reuses
     # the same clang-Debug BoringSSL/xquic cache artifacts as the sanitizer jobs.
+    # Split in two shards of similar length that run in parallel; the H2
+    # script's HYBRID_H2_PHASES selects each shard's half of the suite.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [singlepath, multipath]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -1679,6 +1685,7 @@ jobs:
       # stays the cached Debug build, so these are ratio numbers, not shipping
       # throughput.
       - name: Build mqvpn (clang, Release — throughput phase)
+        if: matrix.shard == 'singlepath'
         run: |
           CC=clang cmake -B build-release -DCMAKE_BUILD_TYPE=Release \
                 -DMQVPN_ENABLE_HYBRID_TCP_LANE=ON \
@@ -1686,19 +1693,28 @@ jobs:
           cmake --build build-release --target mqvpn -j"$(nproc)"
 
       - name: E2E hybrid H1 classifier/counters (netns)
+        if: matrix.shard == 'singlepath'
         run: sudo -E tests/test_e2e_hybrid_h1.sh build/mqvpn
 
-      - name: E2E hybrid H2 TCP-lane suite (netns, functional phases)
-        run: sudo -E tests/test_e2e_hybrid_h2.sh build/mqvpn
-
-      - name: E2E hybrid receive backpressure (netns)
-        run: sudo -E tests/test_e2e_hybrid_backpressure.sh build/mqvpn
+      - name: E2E hybrid H2 TCP-lane suite (netns, functional phases, part 1)
+        if: matrix.shard == 'singlepath'
+        run: HYBRID_H2_PHASES=part1 sudo -E tests/test_e2e_hybrid_h2.sh build/mqvpn
 
       - name: E2E hybrid egress ACL, server's own addresses (netns)
+        if: matrix.shard == 'singlepath'
         run: sudo -E tests/test_e2e_hybrid_own_address.sh build/mqvpn
 
       - name: E2E hybrid H2 throughput gate (netns, Release build)
+        if: matrix.shard == 'singlepath'
         run: HYBRID_H2_PHASES=perf sudo -E tests/test_e2e_hybrid_h2.sh build-release/mqvpn
+
+      - name: E2E hybrid H2 TCP-lane suite (netns, functional phases, part 2)
+        if: matrix.shard == 'multipath'
+        run: HYBRID_H2_PHASES=part2 sudo -E tests/test_e2e_hybrid_h2.sh build/mqvpn
+
+      - name: E2E hybrid receive backpressure (netns)
+        if: matrix.shard == 'multipath'
+        run: sudo -E tests/test_e2e_hybrid_backpressure.sh build/mqvpn
 
   hybrid-egress-off:
     # Pins the LANE=ON / EGRESS=OFF build shape (client TCP lane compiled

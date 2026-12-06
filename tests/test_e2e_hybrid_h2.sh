@@ -343,11 +343,14 @@ fail=0
 # close enough to the 20 % threshold to flip on run-to-run noise. The number is
 # still printed in "all" mode (it is useful diagnostics), but only the perf
 # phase treats it as a hard failure.
+#
+# "part1" (Tests 1-1c, 7) and "part2" (Tests 3-6, 8) split the functional
+# phases so CI can run them in parallel jobs; neither runs Test 2.
 HYBRID_H2_PHASES="${HYBRID_H2_PHASES:-all}"
 case "$HYBRID_H2_PHASES" in
-    all | perf) ;;
+    all | perf | part1 | part2) ;;
     *)
-        echo "error: HYBRID_H2_PHASES must be 'all' or 'perf' (got '$HYBRID_H2_PHASES')" >&2
+        echo "error: HYBRID_H2_PHASES must be 'all', 'perf', 'part1' or 'part2' (got '$HYBRID_H2_PHASES')" >&2
         exit 2
         ;;
 esac
@@ -787,11 +790,11 @@ time.sleep(${hold})
 }
 
 # ─── Functional phases, part 1 of 2 (Tests 1-1c, 7A, 7B) ──────────────────
-# Skipped under HYBRID_H2_PHASES=perf. The guarded body is deliberately NOT
+# Runs under "all" and "part1". The guarded body is deliberately NOT
 # re-indented: it contains python/awk heredocs whose bodies are
 # indentation-sensitive, so re-indenting ~800 lines would risk changing what
 # those scripts do while burying the actual change. The closing `fi` is marked.
-if [ "$HYBRID_H2_PHASES" = all ]; then
+if [ "$HYBRID_H2_PHASES" = all ] || [ "$HYBRID_H2_PHASES" = part1 ]; then
 
 # ─── Test 1: curl body correctness, Enabled=true / Tcp=stream ─────────────
 echo ""
@@ -1028,8 +1031,9 @@ bench_stop_vpn
 fi # ← end of functional phases, part 1 (opened before Test 1)
 
 # ─── Test 2: single-path throughput, stream lane within 20% of RAW ───────
-# Runs in BOTH phase modes: as diagnostics under "all" (Debug), as the hard
-# gate under "perf" (Release). See the HYBRID_H2_PHASES block near the top.
+# Runs as diagnostics under "all" (Debug) and as the hard gate under "perf"
+# (Release). See the HYBRID_H2_PHASES block near the top.
+if [ "$HYBRID_H2_PHASES" = all ] || [ "$HYBRID_H2_PHASES" = perf ]; then
 echo ""
 echo "=== Test 2: single-path throughput (stream lane vs RAW) ==="
 IPERF_DURATION_T2=6
@@ -1074,9 +1078,11 @@ else
     fail=1
 fi
 
+fi # ← end of Test 2
+
 # ─── Functional phases, part 2 of 2 (Tests 3-6, 8) ────────────────────────
-# Same guard and same non-re-indentation rationale as part 1.
-if [ "$HYBRID_H2_PHASES" = all ]; then
+# Runs under "all" and "part2"; same non-re-indentation rationale as part 1.
+if [ "$HYBRID_H2_PHASES" = all ] || [ "$HYBRID_H2_PHASES" = part2 ]; then
 
 # ─── Test 3: multipath aggregation, stream lane >= 1.5x best single path ──
 echo ""
