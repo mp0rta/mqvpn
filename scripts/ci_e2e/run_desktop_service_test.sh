@@ -84,6 +84,7 @@ dump_logs() {
 }
 
 cleanup() {
+    set +e # one failing step must not skip the restores after it
     echo ""
     echo "=== Cleanup ==="
     if [ "$DROPINS_WRITTEN" = 1 ]; then
