@@ -662,6 +662,9 @@ test_from_json_restores_log_sink(void)
         fail("from_json_restores_log_sink", "accepted");
         k_cfg_source.release(cfg);
     }
+    /* another thread may call the capture sink late or with a stale ctx */
+    capture_first_error(MQVPN_LOG_ERROR, "late line", NULL);
+    capture_first_error(MQVPN_LOG_WARN, "late line", &tag);
     mqvpn_log_swap_sink(old_fn, old_ctx, &fn, &ctx);
     if (fn != noop_sink || ctx != &tag) fail("from_json_restores_log_sink", "after fail");
 }

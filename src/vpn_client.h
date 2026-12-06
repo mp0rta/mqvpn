@@ -70,7 +70,9 @@ typedef struct mqvpn_client_cfg_s {
  * object (the keys of a client JSON config file); the result is complete:
  * defaults plus the object, nothing from the command line or the startup
  * file except the client_mgmt_* and log_level values of `startup`. 0 = ok
- * (*out, released with release()); -1 = invalid, err says why (one line). */
+ * (*out, released with release()); -1 = invalid, err says why (one line).
+ * The result borrows client_mgmt_endpoint and client_mgmt_socket_group from
+ * `startup`, which must outlive it. */
 typedef struct {
     int (*from_json)(const char *json_text, const mqvpn_client_cfg_t *startup,
                      mqvpn_client_cfg_t **out, char *err, size_t errlen);

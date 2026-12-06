@@ -27,9 +27,16 @@ void mqvpn_log_set_level(mqvpn_log_level_t level);
 void mqvpn_log_set_sink(mqvpn_log_fn fn, void *user_ctx);
 /* Sets the sink like mqvpn_log_set_sink() and returns the previous callback
  * and context in *old_fn and *old_ctx (either may be NULL), so a caller can
- * capture lines for a while and put the previous sink back. */
+ * capture lines for a while and put the previous sink back. Not synchronised
+ * with loggers on other threads: a line logged on another thread meanwhile
+ * may reach the new sink (with either context, even after the swap back), so
+ * the sink must not depend on its context staying valid, and another
+ * thread's ERROR line may become the captured text. */
 void mqvpn_log_swap_sink(mqvpn_log_fn fn, void *user_ctx, mqvpn_log_fn *old_fn,
                          void **old_ctx);
+/* Writes msg as mqvpn_log() does with no sink: timestamp, level and a
+ * newline on stderr. No level filter. For a sink that passes lines on. */
+void mqvpn_log_stderr(mqvpn_log_level_t level, const char *msg);
 #ifdef _MSC_VER
 void mqvpn_log(mqvpn_log_level_t level, const char *fmt, ...);
 #else

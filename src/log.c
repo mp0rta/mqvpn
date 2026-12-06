@@ -21,6 +21,32 @@ static const char *level_str[] = {
     [MQVPN_LOG_ERROR] = "ERR",
 };
 
+/* "HH:MM:SS.mmm [LVL] " on stderr */
+static void
+write_prefix(mqvpn_log_level_t level)
+{
+#ifdef _WIN32
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    fprintf(stderr, "%02d:%02d:%02d.%03d [%s] ", st.wHour, st.wMinute, st.wSecond,
+            st.wMilliseconds, level_str[level]);
+#else
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    struct tm tm;
+    localtime_r(&tv.tv_sec, &tm);
+    fprintf(stderr, "%02d:%02d:%02d.%03d [%s] ", tm.tm_hour, tm.tm_min, tm.tm_sec,
+            (int)(tv.tv_usec / 1000), level_str[level]);
+#endif
+}
+
+void
+mqvpn_log_stderr(mqvpn_log_level_t level, const char *msg)
+{
+    write_prefix(level);
+    fprintf(stderr, "%s\n", msg);
+}
+
 void
 mqvpn_log_set_level(mqvpn_log_level_t level)
 {
@@ -63,20 +89,7 @@ mqvpn_log(mqvpn_log_level_t level, const char *fmt, ...)
         return;
     }
 
-#ifdef _WIN32
-    SYSTEMTIME st;
-    GetLocalTime(&st);
-    fprintf(stderr, "%02d:%02d:%02d.%03d [%s] ", st.wHour, st.wMinute, st.wSecond,
-            st.wMilliseconds, level_str[level]);
-#else
-    struct timeval tv;
-    gettimeofday(&tv, NULL);
-    struct tm tm;
-    localtime_r(&tv.tv_sec, &tm);
-    fprintf(stderr, "%02d:%02d:%02d.%03d [%s] ", tm.tm_hour, tm.tm_min, tm.tm_sec,
-            (int)(tv.tv_usec / 1000), level_str[level]);
-#endif
-
+    write_prefix(level);
     va_list ap;
     va_start(ap, fmt);
     vfprintf(stderr, fmt, ap);

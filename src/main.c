@@ -918,27 +918,28 @@ struct session_cfg {
     char host[256];
 };
 
-/* The log sink while the config loader runs: the first error line becomes
- * err, every other line goes on to the previous sink. */
-struct err_capture {
-    char *err;
-    size_t errlen;
+/* The log sink while the config loader runs: the first error line is kept,
+ * every other line goes on to the previous sink. File-scope, and the sink
+ * ignores its ctx: a thread that logs while the sink is swapped may pair the
+ * sink with a stale ctx, or call it after the swap back. */
+static struct {
+    char first_error[512];
     int got;
     mqvpn_log_fn old_fn;
     void *old_ctx;
-};
+} g_capture;
 
 static void
 capture_first_error(mqvpn_log_level_t level, const char *msg, void *ctx)
 {
-    struct err_capture *c = ctx;
-    if (level == MQVPN_LOG_ERROR && !c->got) {
-        snprintf(c->err, c->errlen, "%s", msg);
-        c->got = 1;
-    } else if (c->old_fn) {
-        c->old_fn(level, msg, c->old_ctx);
+    (void)ctx;
+    if (level == MQVPN_LOG_ERROR && !g_capture.got) {
+        snprintf(g_capture.first_error, sizeof(g_capture.first_error), "%s", msg);
+        g_capture.got = 1;
+    } else if (g_capture.old_fn) {
+        g_capture.old_fn(level, msg, g_capture.old_ctx);
     } else {
-        fprintf(stderr, "%s\n", msg); /* the stderr writer, without its timestamp */
+        mqvpn_log_stderr(level, msg);
     }
 }
 
@@ -953,7 +954,7 @@ win_plain_str(yyjson_val *v)
 static int
 win_name_to_acp(yyjson_val *v, char *dst, size_t dstlen, char *err, size_t errlen)
 {
-    char acp[1024];
+    char acp[MGMT_WIN_NAME_MAX];
     if (yyjson_get_len(v) >= sizeof(acp)) {
         snprintf(err, errlen, "interface name is too long");
         return -1;
@@ -1007,7 +1008,7 @@ win_names_to_acp(yyjson_val *root, mqvpn_file_config_t *f, char *err, size_t err
 
 /* from_json of k_cfg_source: the steps main() takes for a JSON --config file
  * in client mode, with an empty command line. The client_mgmt_* and log_level
- * values come from startup, which must outlive the result. */
+ * values come from startup. */
 static int
 client_cfg_from_json(const char *json_text, const mqvpn_client_cfg_t *startup,
                      mqvpn_client_cfg_t **out, char *err, size_t errlen)
@@ -1046,11 +1047,14 @@ client_cfg_from_json(const char *json_text, const mqvpn_client_cfg_t *startup,
     }
 
     if (rc == 0) {
-        struct err_capture cap = {.err = err, .errlen = errlen};
-        mqvpn_log_swap_sink(capture_first_error, &cap, &cap.old_fn, &cap.old_ctx);
+        g_capture.got = 0;
+        mqvpn_log_swap_sink(capture_first_error, NULL, &g_capture.old_fn,
+                            &g_capture.old_ctx);
         rc = mqvpn_config_load_json_filecfg(&s->f, stripped ? stripped : json_text);
-        mqvpn_log_swap_sink(cap.old_fn, cap.old_ctx, NULL, NULL);
-        if (rc < 0 && !cap.got) snprintf(err, errlen, "invalid config");
+        mqvpn_log_swap_sink(g_capture.old_fn, g_capture.old_ctx, NULL, NULL);
+        if (rc < 0)
+            snprintf(err, errlen, "%s",
+                     g_capture.got ? g_capture.first_error : "invalid config");
     }
     free(stripped);
     if (rc == 0 && s->f.is_server) {

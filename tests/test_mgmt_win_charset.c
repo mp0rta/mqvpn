@@ -46,6 +46,12 @@ main(void)
     CHECK(mgmt_win_utf8_to_acp("Ethernet", acp, 9) == 0);
     CHECK(mgmt_win_utf8_to_acp("Ethernet", acp, 0) == -1);
 
+    /* longer than the converter takes */
+    char longname[MGMT_WIN_NAME_MAX + 1];
+    memset(longname, 'a', MGMT_WIN_NAME_MAX);
+    longname[MGMT_WIN_NAME_MAX] = '\0';
+    CHECK(mgmt_win_utf8_to_acp(longname, acp, sizeof(acp)) == -1);
+
     /* Japanese Windows: an 11-character name is 33 bytes in UTF-8 and 22 in
      * CP932, so it fits the 32-byte name buffers only after the conversion */
     if (GetACP() == 932) {
