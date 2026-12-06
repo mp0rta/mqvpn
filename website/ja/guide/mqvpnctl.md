@@ -1,6 +1,6 @@
 # mqvpnctl
 
-`mqvpnctl` は、動作中の mqvpn クライアントの様子を表示するツールです。接続できているか、どのネットワーク接続（パス）を使っているか、各パスの応答の速さ、流れたデータ量がわかります。読み取り専用で、接続を変更することはできません。
+`mqvpnctl` は、動作中の mqvpn クライアントの様子を表示するツールです。接続できているか、どのネットワーク接続（パス）を使っているか、各パスの応答の速さ、流れたデータ量がわかります。クライアントを常駐モードで動かしている場合は、`mqvpnctl` から接続・切断・再接続もできます。
 
 ## 有効にする
 
@@ -11,7 +11,7 @@
 Enabled = true
 ```
 
-そのほかのキー（`Endpoint`、`SocketMode`、`SocketGroup`）は[設定 → `[ClientManagement]`](./configuration#clientmanagement-client-only)を参照してください。ソケットの既定のパスは、Linux が `/run/mqvpn/client.sock`、macOS が `/var/run/mqvpn/client.sock`、Windows が `%ProgramData%\mqvpn\client.sock` です。
+`mqvpnctl` から接続を開始・終了するには、`Persistent = true` も設定します（[接続と切断](#connect-and-disconnect)を参照）。そのほかのキー（`Endpoint`、`SocketMode`、`SocketGroup`）は[設定 → `[ClientManagement]`](./configuration#clientmanagement-client-only)を参照してください。ソケットの既定のパスは、Linux が `/run/mqvpn/client.sock`、macOS が `/var/run/mqvpn/client.sock`、Windows が `%ProgramData%\mqvpn\client.sock` です。
 
 Linux と macOS では、root か、ソケットのグループに属するユーザーで `mqvpnctl` を実行します。Windows では、クライアントも `mqvpnctl` も管理者として開いたプロンプトから実行します。
 
@@ -164,6 +164,36 @@ $ mqvpnctl events
 
 `mqvpnctl events --follow` の表示が追いつかないと、クライアントは一部のイベントを送らずに飛ばし、`mqvpnctl` は `mqvpnctl: 42 events were dropped` と表示します。すべてのイベントを見るには `mqvpnctl events` を実行してください。
 
+### 接続と切断 {#connect-and-disconnect}
+
+`mqvpnctl connect`、`mqvpnctl disconnect`、`mqvpnctl reconnect` は、クライアントを常駐モードで動かしているときだけ使えます。
+
+```ini
+[ClientManagement]
+Enabled = true
+Persistent = true
+```
+
+常駐モードのクライアントは、接続が終わっても終了せず、`mqvpnctl connect` を待ちます。設定の `[Server] Address` は省略できます。書いてある場合は、通常どおり起動時に接続します。`Persistent = true` でないクライアントは、これらのコマンドに `unsupported` を返します（終了コード 1）。
+
+ソケットを開けるユーザーは、好きなサーバーに、独自の DNS サーバーとルートでクライアントを接続させられます。`SocketGroup` は慎重に選んでください。
+
+```
+$ mqvpnctl connect
+State: connected
+```
+
+- `mqvpnctl connect` は、クライアントが起動したときの設定で接続します。接続できるまで待って `State: connected` と表示するか、失敗した理由を表示します。すでに接続している、または再接続を試している最中のときは、`session active` で失敗します。先に `mqvpnctl disconnect` を実行してください。
+- `mqvpnctl connect --config ファイル` は、代わりにそのファイルの設定で接続します。ファイルは [設定](./configuration)で説明している JSON 形式のクライアント設定で、60 KiB までです。INI 形式は使えません。接続に使うのはこのファイルの設定と既定値だけです。`[ClientManagement]` の設定とログレベルは、クライアントの起動時のままです。
+- `mqvpnctl disconnect` は接続を終わらせます。再接続を試している最中なら、それをやめさせます。完了を待たずに戻り、接続していないときも成功します。
+- `mqvpnctl reconnect` は接続をいったん終わらせて同じ設定で接続し直し、`connect` と同じように待ちます。やり直す接続がないときは `not connected` で失敗します。
+
+`connect` と `reconnect` は最大 30 秒待ちます。待つ時間の合計は `--timeout 秒数` で変更できます。`--no-wait` を付けると、クライアントがコマンドを受け付けた時点で戻ります。結果は `mqvpnctl status` で確認してください。
+
+接続に失敗すると、`mqvpnctl` は理由（`mqvpnctl status` の `Last error` と同じもの）を表示し、終了コード 6 で終わります。クライアントが再接続を続けている場合は、メッセージの最後に `the client keeps retrying` が付きます。待っている間にほかの人がクライアントを切断した場合は、`cancelled` と表示します。
+
+接続していない間は VPN を通る通信はなく、`KillSwitch` による遮断も働きません。通信は VPN を通らずに直接出ていきます。`mqvpnctl status` には `State: closed` と表示されます。
+
 ### `mqvpnctl version`
 
 `mqvpnctl` とクライアントのバージョン、およびクライアントが提供する API の範囲を表示します。
@@ -183,14 +213,16 @@ $ mqvpnctl stats --json
 |---|---|
 | 0 | 成功。 |
 | 1 | そのほかの失敗。 |
-| 2 | コマンドまたはオプションの誤り。`--json` を付けていても、使い方の説明を標準エラー出力に表示します。 |
+| 2 | コマンドまたはオプションの誤り。`--json` を付けていても、使い方の説明を標準エラー出力に表示します。`--config` のファイルが読めない、大きすぎる、JSON オブジェクトでない場合もこのコードです。 |
 | 4 | 権限がない。 |
 | 5 | クライアントに接続できない。 |
-| 6 | クライアントがエラーを返した（例: 存在しないパス）。 |
-| 8 | タイムアウト。 |
+| 6 | クライアントがエラーを返した（例: 存在しないパス）。または、`connect` や `reconnect` で待っていた接続が失敗した。 |
+| 8 | タイムアウト。`connect` と `reconnect` では、時間内に接続できなかった。 |
 | 9 | 応答が不正、またはバージョンが合わない。 |
 
-`--timeout 秒数` で、`mqvpnctl` が各段階で待つ時間を変更できます。
+`--timeout 秒数` で、`mqvpnctl` が各段階で待つ時間を変更できます。`connect` と `reconnect` では、待つ時間全体の上限になります。
+
+`mqvpnctl connect --json` と `mqvpnctl reconnect --json` は、接続できたら `mqvpnctl status --json` と同じ内容を出力します。失敗したときのエラーには最後のエラーのコードとメッセージが入りますが、クライアントが再接続を続けているかどうかはわかりません。`mqvpnctl status --json` で確認してください。
 
 ## トラブルシューティング
 
@@ -199,6 +231,12 @@ $ mqvpnctl stats --json
 **`mqvpnctl: permission denied connecting to ...`**（終了コード 4）。このユーザーではソケットを開けません。root か、ソケットのグループ（`SocketGroup`）に属するユーザーで実行してください。Windows では管理者として開いたプロンプトを使います。
 
 **`mqvpnctl: timed out ...`**（終了コード 8）。クライアントが時間内に応答しませんでした。`--timeout` を長くして試してください。
+
+**`connect`、`disconnect`、`reconnect` で `mqvpnctl: unsupported`**（終了コード 1）。クライアントが常駐モードで動いていません。`[ClientManagement]` に `Persistent = true` を設定して、クライアントを再起動してください。
+
+**`mqvpnctl: session active`**（終了コード 6）。クライアントはすでに接続しているか、再接続を試しています。先に `mqvpnctl disconnect` を実行してください。
+
+**`mqvpnctl connect` の応答がしばらく返ってこない。** クライアントは接続を始めるときにサーバー名を名前解決します。それが終わるまで、`mqvpnctl` のどのコマンドにも応答しません。
 
 **`mqvpnctl: path 99 not found`**（終了コード 6）。指定した番号またはインターフェース名が `mqvpnctl paths` にありません。
 

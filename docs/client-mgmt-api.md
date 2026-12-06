@@ -2,7 +2,8 @@
 
 A running mqvpn client can expose a local management endpoint. Programs on the
 same machine, such as `mqvpnctl` or a GUI, connect to it to read the
-connection state, the paths and the traffic counters. This document is the
+connection state, the paths and the traffic counters, and, when the client
+runs in persistent mode, to start and stop the connection. This document is the
 authoritative wire-protocol contract for those programs. For the server's TCP
 control API, see [control-api.md](control-api.md). For the `mqvpnctl` tool, see
 the [user guide](../website/guide/mqvpnctl.md).
@@ -60,7 +61,7 @@ variable `MQVPN_CLIENT_ENDPOINT`, then from the OS default.
   client's group) and its mode is `SocketMode` (default `0660`). The parent directory must be owned by root
   (or by the user the client runs as) and must not be writable by group or
   others. Otherwise the endpoint is not created and the client keeps running
-  without it.
+  without it (a client in persistent mode, section 6.14, exits instead).
 - **Windows:** the socket and its directory allow only SYSTEM and
   Administrators. Run the client and `mqvpnctl` from an elevated (Administrator)
   prompt. `SocketMode` and `SocketGroup` are ignored.
@@ -151,6 +152,8 @@ one line.
 }
 ```
 
+A client in persistent mode (section 6.14) also lists `session`.
+
 - `cmp_version` is one of the versions the caller sent in `cmp_versions`.
   The endpoint replies with a version it speaks that is in the caller's list.
   If there is none, it returns `protocol incompatible`.
@@ -177,7 +180,7 @@ before a successful hello returns `handshake required` (-32001).
 ## 5. Error Codes
 
 Codes -32700 to -32600 and -32602, -32603 are the JSON-RPC 2.0 codes. Codes -32000 to -32006 are
-protocol errors of CMP. Codes 1000 to 1014 describe the state of the client; they
+protocol errors of CMP. Codes 1000 to 1015 describe the state of the client; they
 are the codes used in `session.last_error` and in the domain errors of
 section 6.
 
@@ -210,24 +213,26 @@ section 6.
 | 1012   | `CONNECTION_CLOSED`       | connection closed |
 | 1013   | `PROTOCOL_UNSUPPORTED`    | protocol unsupported |
 | 1014   | `ENGINE_FAILED`           | engine failed |
+| 1015   | `SESSION_ACTIVE`          | session active |
 
-The table has 27 codes. An endpoint sends only some of them today:
+The table has 28 codes. An endpoint sends only some of them today:
 
 - **Protocol errors sent by the endpoint:** -32700, -32600, -32601, -32602,
   -32603, -32000 (a reply that would exceed 256 KiB is replaced by this error),
-  -32001, -32002, -32003, -32004. A request line over 64 KiB gets
+  -32001, -32002, -32003, -32004, -32006. A request line over 64 KiB gets
   `invalid request` with the message `request line exceeds 65536 bytes`, and the
   connection is then closed.
 - **-32005 `TIMEOUT`** is produced by `mqvpnctl` for its own timeouts. The
-  endpoint does not send it. **-32006 `UNSUPPORTED`** is reserved for a
-  platform that cannot provide a method; no current platform returns it.
+  endpoint does not send it. **-32006 `UNSUPPORTED`** is the answer to a
+  `session.*` method from a client that is not in persistent mode
+  (section 6.14).
 - **1000** is the only domain error of the event methods. The read methods
-  return **1000 and 1009** (section 6).
-- **1006, 1007, 1012, 1013, 1014** appear in `session.last_error` of the
-  current client (section 7). **1004** is reserved for it: the current client
-  does not set it, and a client of this API must still handle it.
-- **1001, 1002, 1003, 1005, 1008, 1010, 1011** are defined and not sent by
-  any current client.
+  return **1000 and 1009** (section 6). The session methods return **1001,
+  1002 and 1015** (section 6.14).
+- **1003, 1005, 1006, 1007, 1012, 1013, 1014** appear in `session.last_error`
+  of the current client (section 7). **1004** is reserved for it: the current
+  client does not set it, and a client of this API must still handle it.
+- **1008, 1010, 1011** are defined and not sent by any current client.
 
 ---
 
@@ -248,6 +253,9 @@ The table has 27 codes. An endpoint sends only some of them today:
 | `events.list`         | `events`   | `since`, `limit`, `types` | Events from the event log (section 8). |
 | `events.subscribe`    | `events`   | `since`, `types` | Receive events as notifications. |
 | `stream.cancel`       | `events`   | `stream_id` | End the subscription. |
+| `session.connect`     | `session`  | `config` | Start a session (section 6.14). Persistent mode only. |
+| `session.disconnect`  | `session`  | none   | Stop the session. Persistent mode only. |
+| `session.reconnect`   | `session`  | none   | Stop the session and start it again with the same settings. Persistent mode only. |
 
 A method that is not in the table returns `method not found` (-32601).
 
@@ -257,9 +265,11 @@ The state is in the result. The only domain errors the read methods return are:
 
 - `path.get` with a handle that is not in the path list: `path not found` (1009).
 - `path.list`, `path.get`, `stats.get`, `stats.hybrid` and `stats.reorder`
-  when the client has not been created yet: `unavailable` (1000).
+  when the client has not been created yet, which includes a client in
+  persistent mode between sessions: `unavailable` (1000).
   `status.get` answers without a client: it reports the session state
-  `starting` (see section 6.4 for when a client can report it).
+  `starting` (see section 6.4 for when a client can report it), or `closed`
+  for a client in persistent mode between sessions.
 - `events.list` and `events.subscribe` when the client could not allocate its
   event log at start (out of memory): `unavailable` (1000). The capability
   `events` is still listed.
@@ -281,6 +291,8 @@ example `invalid params` for a `params` that is not an object, or
 ```json
 {"capabilities":["status","paths","stats","events"]}
 ```
+
+A client in persistent mode also lists `session`.
 
 ### 6.3 `system.ping`
 
@@ -401,18 +413,18 @@ Members:
 |--------|-------------|
 | `schema_version` | Version of this result's layout (`"1.0"`). |
 | `timestamp` | Time of the reply, UTC, millisecond resolution. `session.connected_at` and `session.next_retry_at` are instants expressed on this same clock. Every `uptime_seconds` is a duration measured on a clock that wall-clock changes (NTP, a manual change) do not move. |
-| `client_process` | `version`, `pid`, `uptime_seconds` (seconds since the client process started) of the client process, and `state` (`"running"`). |
-| `session.state` | One of `starting` (reserved for a client that has no session object yet; the current client answers only after it has started connecting, so it does not report it), `connecting`, `authenticating`, `tunnel_ready`, `connected`, `reconnecting`, `closed`. |
+| `client_process` | `version`, `pid`, `uptime_seconds` (seconds since the client process started; in persistent mode it keeps counting across sessions) of the client process, and `state` (`"running"`). |
+| `session.state` | One of `starting` (reserved for a client that has no session object yet; the current client answers only after it has started connecting, so it does not report it), `connecting`, `authenticating`, `tunnel_ready`, `connected`, `reconnecting`, `closed`. A client in persistent mode reads `closed` before its first session and between sessions. |
 | `session.health` | `healthy` while `state` is `connected`, otherwise `unknown`. |
 | `session.connected_at` | The instant the session was established, or `null` when not connected. It stays the same value for the life of the session. A change of the system clock larger than about two seconds moves it with the clock; a smaller change is not followed, so it can differ from `timestamp` minus `uptime_seconds` by up to about two seconds. |
 | `session.uptime_seconds` | Whole seconds the session has been established, always the true elapsed time (no system clock change affects it); 0 when not connected. |
-| `session.reconnect_count` | Number of times the session was established again after it had been established once. Failed attempts are not counted. |
+| `session.reconnect_count` | Number of times the session was established again after it had been established once. Failed attempts are not counted. A new session (section 6.14) starts again at 0. |
 | `session.next_retry_at` | The instant the next attempt starts, expressed on the clock of `timestamp`. It stays the same value for the length of the wait. A change of the system clock larger than about two seconds moves it with the clock; a smaller change is not followed. Not null only while `state` is `reconnecting`. |
-| `session.last_error` | `null`, or `{"code": <number>, "message": "<text>"}` for the last connection failure. Cleared when a session is established again. See section 7. |
+| `session.last_error` | `null`, or `{"code": <number>, "message": "<text>"}` for the last connection failure. Cleared when a session is established again, and in persistent mode also when a new session starts and when `session.disconnect` or `session.reconnect` stops the session (section 6.14). See section 7. |
 | `server` | `host` and `port` as configured (`host` is `""` if its name is not valid UTF-8), `resolved_address` (null until the address is resolved), and `authenticated` (true in `tunnel_ready` and `connected`). |
 | `tunnel` | `name` (`""` if unknown or not valid UTF-8), `state` (`up` or `down`), `mtu`, `ipv4` and `ipv6` (null when none), and the flag pairs `routes`, `dns`, `kill_switch`. |
 | `traffic` | Session counters (section 6.8). `null` when no client exists. |
-| `multipath.scheduler` | `requested` is the scheduler in the client configuration. `applied` is the one the server reports. It is null until the server tells the client. |
+| `multipath.scheduler` | `requested` is the scheduler in the client configuration. `applied` is the one the server reports. It is null until the server tells the client, and again from the start of each new session. |
 | `multipath.congestion_control` | Configured congestion controller name. |
 | `multipath.configured_path_count`, `active_path_count`, `standby_path_count` | Number of entries in `paths`, and how many of them are `active` and `standby`. |
 | `paths` | The same objects as `path.list` (section 6.5). Empty when there is no client. |
@@ -427,7 +439,7 @@ when the platform reports it, `null` when it reports it but has no value now,
 and **the member is left out** when the platform does not report it. A client
 must treat a missing member like `null`.
 
-The endpoint opens when the client starts connecting, so the first state a program can read is `connecting`. Until then there is no socket, and `mqvpnctl` exits with code 5 (cannot connect). A client with no session object at all answers `starting`, `traffic` set to `null` and an empty `paths` array; the current client does not do this.
+The endpoint opens when the client starts connecting, so the first state a program can read is `connecting`. A client in persistent mode with no server in its startup configuration opens it at once. Between sessions it answers `closed`, with `traffic` set to `null` and an empty `paths` array. Until the endpoint opens there is no socket, and `mqvpnctl` exits with code 5 (cannot connect). A client with no session object at all answers `starting`, `traffic` set to `null` and an empty `paths` array; the current client does not do this.
 
 During a reconnect, the session part looks like this (a test endpoint with a
 fixed fake state; the values are made up):
@@ -783,6 +795,137 @@ follows the reply. The connection stays open and can subscribe again.
 |------|------|
 | -32602 `invalid params` | `stream_id` is missing, is not an integer, or is not the subscription of this connection. `error.data.details.param` is `"stream_id"`. |
 
+### 6.14 Session control: `session.connect`, `session.disconnect`, `session.reconnect`
+
+These methods start and stop the connection of a client that runs in
+**persistent mode** (`[ClientManagement] Persistent = true`, see
+[Configuration](../website/guide/configuration.md#clientmanagement-client-only)).
+In persistent mode the client process stays running when a session ends, and
+waits for the next `session.connect`. Its startup configuration does not need
+a server address; when it has one, the client starts a session with it at
+startup, as in the default mode. A client that is not in persistent mode does
+not list the capability `session` and answers each of these methods with
+`unsupported` (-32006).
+
+**Each method answers at once.** It checks the request and schedules the work;
+the result is never in the reply. The client starts or stops the session after
+the reply has been sent, and before it handles the next request on any
+connection. A program reads the outcome from `status.get` (section 6.4) or
+from the events (section 8):
+
+- `session.state` reads `connected`: the session is up.
+- `session.state` reads anything other than `connected` and
+  `session.last_error` is not `null`: this attempt failed. With reconnection
+  enabled the state is `reconnecting` and the client keeps trying; otherwise
+  it is `closed`.
+- `session.state` reads `closed` and `session.last_error` is `null`: the
+  session was stopped on request (for example by another program's
+  `session.disconnect`) before it connected.
+
+Because `session.last_error` is cleared when a new session starts, a value
+read after `session.connect` belongs to the new attempt.
+
+#### `session.connect`
+
+| Param    | Type   | Required | Description |
+|----------|--------|----------|-------------|
+| `config` | object | no       | The settings of the new session. Without it, the startup configuration is used. |
+
+**Request**
+
+```json
+{"jsonrpc":"2.0","id":5,"method":"session.connect","params":{"config":{"server_addr":"vpn.example.com:443","auth_key":"<PSK>","paths":["eth0","wlan0"]}}}
+```
+
+**Result**
+
+```json
+{}
+```
+
+`config` is a client configuration object with the keys of a JSON client
+configuration file (see
+[Configuration](../website/guide/configuration.md)). The session's settings
+are the defaults plus this object. Nothing comes from the startup
+configuration file or the command line, except:
+
+- every `client_mgmt_*` key and `log_level`: the startup values always apply,
+  and these keys in `config` are ignored;
+- `"mode": "client"` is accepted. A server configuration (`"mode": "server"`
+  or a `listen` key) is refused.
+
+The object is checked as a configuration file is checked at startup. A key
+the client does not know is ignored, and some invalid values only produce a
+warning in the client log and keep their default. Strings are UTF-8. On
+Windows the interface names (`paths`, `backup_paths`, `tun_name`) are
+converted to the system code page; a name that cannot be represented in it,
+or is too long after the conversion, is refused.
+
+The whole request line, `config` included, is at most 64 KiB (section 1).
+
+**Errors**
+
+| Code | When |
+|------|------|
+| -32602 `invalid params` | `config` is present and is not an object. `error.data.details.param` is `"config"`. |
+| 1002 `CONFIG_INVALID` | The settings are not valid. The message is the first line of the reason, as the client prints it at startup. It uses the startup wording, which names command-line options (for example `--server is required for client mode` when `config` has no `server_addr`), and it can contain values the caller sent; it never contains `auth_key`. Without `config`, a startup configuration with no server address gives `no server address in the startup configuration`. |
+| 1015 `SESSION_ACTIVE` | A session exists (in any state, `reconnecting` included) or a start is already scheduled. Call `session.disconnect` first. |
+
+#### `session.disconnect`
+
+No parameters. The result is `{}`. Stops the session, whatever its state. A
+start that was scheduled and has not run yet is dropped. With no session it
+does nothing and still succeeds.
+
+#### `session.reconnect`
+
+No parameters. The result is `{}`. Stops the session and starts a new one with
+the same settings, as one step: no other request is handled between the stop
+and the start.
+
+| Code | When |
+|------|------|
+| 1001 `NOT_CONNECTED` | There is no session. |
+
+#### A new session
+
+Each start, by `session.connect` or `session.reconnect`, begins a new session:
+
+- `session.last_error`, `session.reconnect_count`, `session.connected_at`,
+  `session.uptime_seconds`, `session.next_retry_at` and
+  `multipath.scheduler.applied` start again from their empty values.
+- `client_process.uptime_seconds` and the event log (section 8), with its
+  `sequence` numbers, carry on.
+
+A close that was asked for (`session.disconnect` or `session.reconnect`)
+clears `session.last_error`, and its `session.closed` event has severity
+`info` and `last_error` `null`. A stop signal to the process records no new
+reason either. A session
+that ends by itself (the server is gone, a failure with reconnection
+disabled) keeps its `last_error`, and the process waits for the next
+`session.connect`.
+
+A start can fail before the client reports any state change. The client then
+records `session.closed` with `previous_state` `closed` and the reason in
+`last_error`: 1005 when the server address cannot be resolved, 1014 when the
+session cannot be set up (for example an interface in `paths` that does not
+exist), 1003 when the tunnel setup fails.
+
+#### Limits
+
+- The server name is resolved while the session starts, and the client does
+  not answer any request until the resolution ends.
+- When a session stops, a failure to undo a host change (routes, DNS, kill
+  switch) that the client does not detect stays in place until the next
+  session starts.
+- On Linux, a kill-switch rule left by another client process that was
+  killed with SIGKILL is not removed.
+- Between sessions there is no tunnel and no kill switch: traffic goes out
+  directly.
+- A program that waits for its own `session.connect` or `session.reconnect`
+  cannot tell its session from one another program started meanwhile. There
+  is no session identifier.
+
 ---
 
 ## 7. `session.last_error`
@@ -795,12 +938,17 @@ follows the reply. The connection stays open and can subscribe again.
 
 | Code | Cause |
 |------|-------|
+| 1003 `TUN_UNAVAILABLE` | The tunnel could not be set up on this machine (message `tunnel setup failed`). |
+| 1005 `DNS_RESOLUTION_FAILED` | A session start could not resolve the server address (message `could not resolve the server address`). |
 | 1006 `TLS_HANDSHAKE_FAILED` | The server certificate was rejected (the TLS handshake failed). |
 | 1007 `AUTH_FAILED` | The client received the server's 401 or 403 answer to the tunnel request. |
 | 1012 `CONNECTION_CLOSED` | The connection closed with no tunnel request failing first: the server is gone or unreachable, or the handshake never completed. |
 | 1013 `PROTOCOL_UNSUPPORTED` | The tunnel request failed with another answer from the server, or the connection closed before the client read the answer. A pre-shared key the server rejects usually ends here: the server closes the connection before the client reads its 401 or 403 answer. |
-| 1014 `ENGINE_FAILED` | Any other failure. For example, the server assigns an IPv6 address and the inner MTU is below 1280 (message `invalid argument`); every library error outside the cases above also reads 1014. |
+| 1014 `ENGINE_FAILED` | Any other failure. For example, the server assigns an IPv6 address and the inner MTU is below 1280 (message `invalid argument`); every library error outside the cases above also reads 1014. A session start that fails after the client was created reads 1014 with the message `session setup failed`. |
 
+- 1003, 1005 and the `session setup failed` case of 1014 are readable in
+  persistent mode (section 6.14). In the default mode such a failure ends the
+  client process.
 - **Reserved, not set by the current client:** 1004 `SERVER_UNREACHABLE` (the
   client never reports a timeout; an unreachable server gives 1012).
 - A client must treat a code it does not know like 1014, and must not rely on
@@ -843,7 +991,7 @@ receives new events with `events.subscribe`.
 | `client.started` | `info` | none |
 | `session.connecting`, `session.authenticating`, `session.tunnel_ready`, `session.connected` | `info` | `state`, `previous_state` |
 | `session.reconnecting` | `warning` | `state`, `previous_state`, `last_error` |
-| `session.closed` | `error` when `last_error` is not null, otherwise `info` | `state`, `previous_state`, `last_error` |
+| `session.closed` | `error` when `last_error` is not null, otherwise `info` (a close that was asked for) | `state`, `previous_state`, `last_error` |
 | `session.reconnect_scheduled` | `info` | `delay_seconds`, `next_retry_at` |
 | `path.adding`, `path.active`, `path.standby` | `info` | `handle`, `interface`, `state` |
 | `path.degraded`, `path.closed` | `warning` | `handle`, `interface`, `state` |
@@ -854,7 +1002,11 @@ receives new events with `events.subscribe`.
   after `session.` is the new state, in the words of `session.state` in
   `status.get` (section 6.4). `state` is the new state and `previous_state`
   the old one. The first `session.connecting` has `previous_state` set to
-  `starting`. No `session.starting` event is recorded.
+  `starting`; in persistent mode the first state change of every session,
+  the first one included, has `previous_state` set to `closed`. No
+  `session.starting` event is recorded. A session start that fails before
+  any state change records `session.closed` with `previous_state` `closed`
+  (section 6.14).
 - `last_error` is `null` or `{"code": <number>, "message": "<text>"}`, the
   same value as `session.last_error` (section 7).
 - `session.reconnect_scheduled` is recorded when the client sets the time of
@@ -904,6 +1056,9 @@ matches no type is not an error.
   path, for example two `path.adding` events.
 - When a reconnect is scheduled, `session.reconnect_scheduled` follows
   `session.reconnecting`. A client must not wait for it.
+- In persistent mode a `session.closed` can be followed by a
+  `session.connecting` with `previous_state` `closed`: a new session
+  (section 6.14). `session.reconnect` records both, in this order.
 
 ### 8.5 Subscriptions and overflow
 
@@ -990,6 +1145,9 @@ mqvpnctl [--endpoint EP] [--timeout SEC] [--json] <command>
 | `stats hybrid`, `stats reorder` | `stats.hybrid`, `stats.reorder` |
 | `status --watch [--interval SEC]` | `status.get`, repeated |
 | `events [--since N] [--type PATTERN]... [--follow]` | `events.list`, then `events.subscribe` with `--follow` |
+| `connect [--config FILE] [--no-wait]` | `session.connect`, then `status.get`, repeated |
+| `disconnect` | `session.disconnect` |
+| `reconnect [--no-wait]` | `session.reconnect`, then `status.get`, repeated |
 
 Every command opens a connection and sends `system.hello` with
 `cmp_versions` set to `["1.0"]`. Most commands then send one request and close
@@ -1018,11 +1176,35 @@ the connection. The others:
   `TIMESTAMP SEVERITY TYPE MESSAGE`, followed by ` (INTERFACE)` for a path
   event that has an interface name, and a `stream.overflow` prints `mqvpnctl: N events were dropped` on
   stderr.
+- `connect`, `disconnect` and `reconnect` need a client in persistent mode
+  (section 6.14); another client answers `unsupported` (exit code 1).
+  `connect --config FILE` reads `FILE` as a JSON object, at most 60 KiB, and
+  sends it as `config`. A file that cannot be read, is larger, or is not a
+  JSON object is refused before anything is sent (exit code 2, code -32602
+  with `--json`, message `cannot read the config file`,
+  `config file is too large` or `config file is not a JSON object`). Only
+  JSON is accepted, not the INI format.
+- `connect` and `reconnect` then call `status.get` on the same connection
+  every 200 ms until the session settles (section 6.14), and exit 0 when
+  `session.state` is `connected`. The whole wait, connecting to the
+  endpoint included, is limited to 30 seconds, or to `--timeout` seconds;
+  past it they exit 8 with `timed out waiting for the client` (code -32005
+  with `--json`). A failed attempt exits 6 with the message of
+  `session.last_error`; without `--json`, when the state is `reconnecting`,
+  `; the client keeps retrying` is added to it. With `--json` the error object
+  carries the code and message of `session.last_error` and does not tell a
+  failed attempt from one the client keeps retrying; read `status.get` for
+  that. A session stopped on request before it connected exits 6 with the
+  message `cancelled` (code 1001). On success, the text output is
+  `State: connected` and the `--json` output is the `status.get` result.
+- `--no-wait` returns after the reply: exit 0, no text output, `{}` with
+  `--json`. `disconnect` never waits and exits 0 also when there is no
+  session.
 
 | Option | Description |
 |--------|-------------|
 | `--endpoint EP` | Endpoint path (section 2). |
-| `--timeout SEC` | Seconds to wait in each step (connect, hello, request): 1 to 3600. Without it the steps wait 2, 2 and 5 seconds. |
+| `--timeout SEC` | Seconds to wait in each step (connect, hello, request): 1 to 3600. Without it the steps wait 2, 2 and 5 seconds. For `connect` and `reconnect` without `--no-wait`, it limits the whole wait instead (default 30 seconds). |
 | `--json` | Print the result as one line of JSON. |
 | `-h`, `--help` | Print the usage text and exit 0. |
 
@@ -1039,11 +1221,11 @@ shown, or the first match if all matches are `closed`. No match gives
 |------|---------|
 | 0 | Success. |
 | 1 | Another failure: the connection broke after it was made, the endpoint returned an error that has no code of its own below (for example `busy`), or the output could not be written. |
-| 2 | Usage error: unknown command, option or argument, a bad `--timeout`, or an endpoint path that is too long. For the first three the usage text goes to stderr, with or without `--json`, and stdout stays empty. For a path that is too long, see below. |
+| 2 | Usage error: unknown command, option or argument, a bad `--timeout`, an endpoint path that is too long, or a `--config` file that cannot be used. For the first three the usage text goes to stderr, with or without `--json`, and stdout stays empty. For a path that is too long or a `--config` file, see below. |
 | 4 | Permission denied: the socket cannot be opened by this user, or the endpoint returned `permission denied`. |
 | 5 | Cannot connect: no socket at the endpoint, or nothing listens on it (client not running or the endpoint is disabled). |
-| 6 | The endpoint returned a domain error (code 1000 to 1999), for example `path not found`. |
-| 8 | Timeout: connecting, or waiting for a reply. |
+| 6 | The endpoint returned a domain error (code 1000 to 1999), for example `path not found` or `session active`; or the session that `connect` or `reconnect` waited for failed or was cancelled. |
+| 8 | Timeout: connecting, or waiting for a reply; for `connect` and `reconnect`, the session did not settle in time. |
 | 9 | Protocol error: the reply is not valid, or the versions are incompatible. |
 
 The codes 3 and 7 are not used.
@@ -1067,15 +1249,15 @@ The codes 3 and 7 are not used.
   reply. For a failure inside `mqvpnctl` (cannot connect, timeout), `mqvpnctl`
   fills the same shape with a code from section 5: 1000 for cannot connect or
   a broken connection, -32003 for permission denied, -32005 for a timeout, -32002
-  for an invalid reply, -32602 for an endpoint path that is too long (exit
-  code 2). The exit code is set as in the table above.
+  for an invalid reply, -32602 for an endpoint path that is too long or a
+  `--config` file that cannot be used (exit code 2). The exit code is set as in the table above.
 - If a message would contain bytes that are not valid UTF-8 (for example a
   name typed on the command line), the error object carries the fixed message
   of its code instead.
 - A usage error about the command line (unknown command, option or argument,
   bad `--timeout`; exit code 2) prints the usage text on stderr, with or without
-  `--json`, and nothing on stdout. Only the too-long endpoint path prints an
-  error object with `--json`.
+  `--json`, and nothing on stdout. Only the too-long endpoint path and a
+  `--config` file that cannot be used print an error object with `--json`.
 
 Without `--json`, a failure prints `mqvpnctl: <message>` on stderr. A path that
 is too long prints `mqvpnctl: endpoint path too long for AF_UNIX` when it

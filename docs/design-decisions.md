@@ -490,3 +490,41 @@ stays off for the rest of the connection, because a frame already made plain
 at the queue exit never gets its header back. While the capacity is not known
 yet, dedup is not used and nothing is decided. The server's tunnel MTU is not
 reduced, because it never sends Context ID 4.
+
+## §18 Client session control: answer at once, read the result from status (2026-12)
+
+With `[ClientManagement] Persistent`, the client process outlives its
+sessions and the management endpoint starts and stops them
+(`session.connect`, `session.disconnect`, `session.reconnect`). Each of these
+methods validates the request, schedules the work and answers at once; the
+reply never carries the outcome. The scheduled stop or start runs after the
+reply has been sent and before the next request on any connection is
+dispatched (`session_ctl_flush()`), so a reply always leaves before the events
+it causes and a request never observes half of an operation. A program learns
+the result the same way it learns every other change: `status.get` reads
+`connected`, or a state other than `connected` with a `last_error`, and the
+`session.*` events tell the same story. A deferred reply would need a
+per-request state that survives the session it waits for, and a second path
+for the result that status and events already carry; one path keeps the
+protocol core free of session lifetimes. `mqvpnctl connect` and `reconnect`
+build their wait on this: they poll `status.get` until the session settles.
+
+Persistent mode is opt-in. The default mode keeps its behaviour, exit codes
+and log lines, and offers no `session` capability: the session methods
+answer `unsupported`. Both modes still run every session through the same
+controller (`src/platform/common/session_ctl.c`), which owns the scheduled
+work, the session's config, the exit request and the management side of the
+client callbacks; the modes differ only in what a closed session leads to
+(the process exits, or it waits for the next `session.connect`). The three
+desktop platforms keep their own start and stop, which differ in what they
+set up on the host; the controller only calls them, and the destroy contract
+(DD §2) holds for every stop.
+
+A session's settings come from the startup configuration or from a client
+config object passed with `session.connect`. The object goes through the same
+loader and checks as a JSON config file at startup and stands alone: defaults
+plus the object, nothing from the startup file or the command line except the
+`client_mgmt_*` keys and `log_level`, which belong to the process. Values
+that are reset per session (last error, reconnect count, connection times,
+the applied scheduler) live in one per-session block that each start
+clears; the process uptime and the event log continue across sessions.

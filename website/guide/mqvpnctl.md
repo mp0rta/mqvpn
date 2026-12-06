@@ -1,6 +1,6 @@
 # mqvpnctl
 
-`mqvpnctl` shows what a running mqvpn client is doing: whether it is connected, which network connections (paths) it uses, how fast each one answers, and how much data has passed. It only reads. It cannot change the connection.
+`mqvpnctl` shows what a running mqvpn client is doing: whether it is connected, which network connections (paths) it uses, how fast each one answers, and how much data has passed. When the client runs in persistent mode, `mqvpnctl` can also connect, disconnect and reconnect it.
 
 ## Turn it on
 
@@ -11,7 +11,7 @@ The client does not offer this by default. Add this to the client configuration 
 Enabled = true
 ```
 
-The other keys (`Endpoint`, `SocketMode`, `SocketGroup`) are described in [Configuration → `[ClientManagement]`](./configuration#clientmanagement-client-only). The default socket path is `/run/mqvpn/client.sock` on Linux, `/var/run/mqvpn/client.sock` on macOS and `%ProgramData%\mqvpn\client.sock` on Windows.
+To start and stop the connection with `mqvpnctl`, also set `Persistent = true` (see [Connect and disconnect](#connect-and-disconnect)). The other keys (`Endpoint`, `SocketMode`, `SocketGroup`) are described in [Configuration → `[ClientManagement]`](./configuration#clientmanagement-client-only). The default socket path is `/run/mqvpn/client.sock` on Linux, `/var/run/mqvpn/client.sock` on macOS and `%ProgramData%\mqvpn\client.sock` on Windows.
 
 On Linux and macOS, run `mqvpnctl` as root or as a user in the socket's group. On Windows, open an elevated (Administrator) prompt for both the client and `mqvpnctl`.
 
@@ -164,6 +164,36 @@ Options:
 
 If `mqvpnctl events --follow` cannot keep up, the client skips some events and `mqvpnctl` prints `mqvpnctl: 42 events were dropped`. Run `mqvpnctl events` to see the full list.
 
+### Connect and disconnect
+
+`mqvpnctl connect`, `mqvpnctl disconnect` and `mqvpnctl reconnect` work only when the client runs in persistent mode:
+
+```ini
+[ClientManagement]
+Enabled = true
+Persistent = true
+```
+
+In persistent mode the client keeps running when the connection ends, and waits for `mqvpnctl connect`. `[Server] Address` may be left out of its configuration. If it is there, the client connects at startup, as usual. A client without `Persistent = true` answers these commands with `unsupported` (exit code 1).
+
+Anyone who can open the socket can connect the client to a server of their choice, with their own DNS servers and routes. Choose `SocketGroup` with care.
+
+```
+$ mqvpnctl connect
+State: connected
+```
+
+- `mqvpnctl connect` connects with the settings the client started with. It waits until the connection is up and prints `State: connected`, or prints why it failed. If the client is already connected, or is trying to reconnect, it fails with `session active`: run `mqvpnctl disconnect` first.
+- `mqvpnctl connect --config FILE` connects with the settings in `FILE` instead. The file must be a JSON client configuration, as described in [Configuration](./configuration), of at most 60 KiB. The INI format is not accepted. The connection uses only the settings in this file and the defaults; the `[ClientManagement]` settings and the log level stay as the client started.
+- `mqvpnctl disconnect` ends the connection, or stops the client trying to reconnect. It does not wait, and it succeeds also when the client is not connected.
+- `mqvpnctl reconnect` ends the connection and connects again with the same settings, then waits like `connect`. It fails with `not connected` when there is no connection to restart.
+
+`connect` and `reconnect` wait up to 30 seconds. `--timeout SECONDS` changes how long they wait in total. Add `--no-wait` to return as soon as the client has accepted the command; then check the result with `mqvpnctl status`.
+
+When a connection attempt fails, `mqvpnctl` prints the reason (the same as `Last error` in `mqvpnctl status`) and exits with code 6. If the client keeps trying to reconnect, the message ends with `the client keeps retrying`. If someone else disconnected the client while `mqvpnctl` was waiting, it prints `cancelled`.
+
+While the client is not connected, nothing goes through the VPN and `KillSwitch` blocks nothing: traffic goes out directly. `mqvpnctl status` shows `State: closed`.
+
 ### `mqvpnctl version`
 
 Shows the version of `mqvpnctl` and of the client, and which parts of the API the client offers.
@@ -183,14 +213,16 @@ On a failure, `--json` prints `{"error":{"code":...,"message":"..."}}` on standa
 |---|---|
 | 0 | Success. |
 | 1 | Another failure. |
-| 2 | Wrong command or option. The usage text is printed on standard error, also with `--json`. |
+| 2 | Wrong command or option. The usage text is printed on standard error, also with `--json`. Also a `--config` file that cannot be read, is too large or is not a JSON object. |
 | 4 | Permission denied. |
 | 5 | Cannot connect to the client. |
-| 6 | The client reported an error, for example an unknown path. |
-| 8 | Timeout. |
+| 6 | The client reported an error, for example an unknown path, or the connection that `connect` or `reconnect` waited for failed. |
+| 8 | Timeout. For `connect` and `reconnect`, the connection was not up in time. |
 | 9 | The reply was not valid, or the versions do not match. |
 
-Use `--timeout SECONDS` to change how long `mqvpnctl` waits in each step.
+Use `--timeout SECONDS` to change how long `mqvpnctl` waits in each step. For `connect` and `reconnect`, it is the limit for the whole wait.
+
+`mqvpnctl connect --json` and `mqvpnctl reconnect --json` print the output of `mqvpnctl status --json` once connected. On a failure, the error object has the code and message of the last error, and does not say whether the client keeps retrying; run `mqvpnctl status --json` to find out.
 
 ## Troubleshooting
 
@@ -199,6 +231,12 @@ Use `--timeout SECONDS` to change how long `mqvpnctl` waits in each step.
 **`mqvpnctl: permission denied connecting to ...`** (exit code 4). Your user may not open the socket. Run `mqvpnctl` as root, or as a user in the socket's group (`SocketGroup`). On Windows, use an elevated prompt.
 
 **`mqvpnctl: timed out ...`** (exit code 8). The client did not answer in time. Try a longer `--timeout`.
+
+**`mqvpnctl: unsupported`** (exit code 1) after `connect`, `disconnect` or `reconnect`. The client does not run in persistent mode. Set `Persistent = true` under `[ClientManagement]` and restart the client.
+
+**`mqvpnctl: session active`** (exit code 6). The client is already connected, or is trying to reconnect. Run `mqvpnctl disconnect` first.
+
+**`mqvpnctl connect` does not answer for a while.** The client looks up the server name while it starts the connection, and does not answer any `mqvpnctl` command until the lookup ends.
 
 **`mqvpnctl: path 99 not found`** (exit code 6). The handle or interface name is not in `mqvpnctl paths`.
 
