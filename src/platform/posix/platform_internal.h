@@ -25,6 +25,7 @@
 #include <event2/event.h>
 
 typedef struct platform_ctx platform_ctx_t;
+typedef struct session_ctl session_ctl_t; /* session_ctl.h */
 
 /* One platform path slot: the socket this platform owns for a configured
  * interface, the library incarnation registered on it, and the per-path
@@ -64,19 +65,20 @@ struct platform_ctx {
     mqvpn_client_t *client;
 
     /* Management endpoint: what the session reports that the client cannot
-     * be asked for. obs and cfg survive client_ctx_reset(); cfg is the
+     * be asked for. obs, cfg and sctl survive client_ctx_reset(); cfg is the
      * caller's config, borrowed for the run (set by mgmt_provider_posix_init)
-     * and read by the provider. */
+     * and read by the provider when there is no sctl. */
     mgmt_obs_t obs;
     const struct mqvpn_client_cfg_s *cfg;
+    session_ctl_t *sctl; /* always set while the loop can run (Linux) */
 
     /* Event loop */
     struct event_base *eb;
     struct event *ev_tick;
     struct event *ev_tun;
-    mqvpn_stop_signals_t stop_signals;
-    struct event *ev_status;  /* periodic status log timer */
-    struct event *ev_recover; /* periodic dropped-path re-add timer (3s) */
+    mqvpn_stop_signals_t stop_signals; /* macOS; Linux holds them for the process */
+    struct event *ev_status;           /* periodic status log timer */
+    struct event *ev_recover;          /* periodic dropped-path re-add timer (3s) */
 
     /* Path slots (UDP sockets + their transports), append-only */
     platform_path_t paths[MQVPN_MAX_PATHS];

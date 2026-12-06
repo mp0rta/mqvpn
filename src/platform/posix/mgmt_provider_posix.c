@@ -13,6 +13,7 @@
 #include "dns.h"
 #include "mqvpn_internal.h"
 #include "mgmt_provider_common.h"
+#include "session_ctl.h"
 #include "vpn_client.h"
 
 #include <stdio.h>
@@ -74,7 +75,9 @@ prov_snapshot(void *ctx, mgmt_snapshot_t *out)
     uint64_t now_ms = mgmt_obs_now_ms();
 
     out->pid = (int64_t)getpid();
-    mgmt_prov_fill_session(out, &p->obs, p->cfg, mgmt_obs_mono_ms(), now_ms);
+    /* macOS does not create sctl yet */
+    mgmt_prov_fill_session(out, &p->obs, p->sctl ? session_ctl_cfg(p->sctl) : p->cfg,
+                           mgmt_obs_mono_ms(), now_ms);
     /* not server_ip_str: only setup_routes() fills it, so it is empty with ManageRoutes
      * off */
     if (p->server_addrlen > 0)
