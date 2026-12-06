@@ -8,7 +8,10 @@ StartLimitBurst=3
 
 [Service]
 Type=simple
-ExecStartPre=-/usr/bin/touch /etc/resolv.conf.mqvpn.bak
+# The DNS backup must exist before ExecStart= for ReadWritePaths= to make it
+# writable; "+" lets this step write /etc, and "-" on that ReadWritePaths=
+# entry lets this step's own sandbox start while the file is still missing.
+ExecStartPre=-+/usr/bin/touch /etc/resolv.conf.mqvpn.bak
 ExecStart=@CMAKE_INSTALL_PREFIX@/bin/mqvpn --config /etc/mqvpn/client-%i.conf
 Restart=on-failure
 RestartSec=5
@@ -24,7 +27,7 @@ ProtectKernelModules=yes
 ProtectControlGroups=yes
 RestrictSUIDSGID=yes
 ReadOnlyPaths=/etc/mqvpn
-ReadWritePaths=/dev/net/tun /etc/resolv.conf /etc/resolv.conf.mqvpn.bak
+ReadWritePaths=/dev/net/tun /etc/resolv.conf -/etc/resolv.conf.mqvpn.bak
 # /run/mqvpn for the [ClientManagement] socket. Instances share it, so one
 # instance stopping must not remove it.
 RuntimeDirectory=mqvpn

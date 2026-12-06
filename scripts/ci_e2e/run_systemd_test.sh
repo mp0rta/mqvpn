@@ -212,8 +212,7 @@ StartLimitBurst=10
 [Service]
 ExecStart=
 ExecStart=/usr/bin/ip netns exec sd-client /usr/local/bin/mqvpn --config /etc/mqvpn/client-%i.conf
-ReadWritePaths=
-ReadWritePaths=/dev/net/tun /run/netns
+ReadWritePaths=/run/netns
 DROPIN
 
 systemctl daemon-reload
@@ -262,6 +261,14 @@ pass "Phase 3 (server start)"
 echo ""
 echo "=== Phase 4: Client start ==="
 
+# A fresh install has no DNS backup yet; the unit must create it before its
+# ReadWritePaths= sandbox needs it. A non-empty one may hold this host's real
+# resolv.conf, so leave it alone.
+if [ -s /etc/resolv.conf.mqvpn.bak ]; then
+    echo "FAIL: /etc/resolv.conf.mqvpn.bak is not empty; restore or remove it first"
+    exit 1
+fi
+rm -f /etc/resolv.conf.mqvpn.bak
 systemctl start mqvpn-client@test1
 sleep 3
 
