@@ -56,10 +56,10 @@ void session_ctl_connect_startup(session_ctl_t *sc);
 /* The management side of the client callbacks, the same on every OS: each
  * reads the clocks and records into obs. on_state also acts on CLOSED:
  * persistent = schedule the stop and stay; not persistent = request the exit. */
-void session_ctl_on_state(session_ctl_t *sc, mqvpn_client_state_t old_s,
-                          mqvpn_client_state_t new_s);
 /* Persistent mode: the first transition of a session is recorded as coming
  * from CLOSED (a new client starts in IDLE, which would read "starting"). */
+void session_ctl_on_state(session_ctl_t *sc, mqvpn_client_state_t old_s,
+                          mqvpn_client_state_t new_s);
 /* setup_failed: the platform aborted the tunnel setup (reported as 1003). A
  * requested close records nothing. */
 void session_ctl_on_tunnel_closed(session_ctl_t *sc, mqvpn_error_t reason,

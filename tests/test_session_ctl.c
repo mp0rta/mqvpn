@@ -76,7 +76,7 @@ f_stop(void *p)
     fake_t *f = p;
     rec(f, 'T');
     if (f->on_stop) f->on_stop(f);
-    f->session = 0;
+    if (f->stop_result == 0) f->session = 0; /* a failed cleanup leaves it */
     return f->stop_result;
 }
 
@@ -398,8 +398,12 @@ stop_failure_exits(void)
     do_connect(&x, JSON_A, NULL);
     flush(&x);
     CHECK(count(&x.f, 'S') == 0);
+    CHECK(x.f.session == 1);
     session_ctl_shutdown(x.sc);
     CHECK(count(&x.f, 'T') == 1); /* never stops again */
+    CHECK(x.ctl->disconnect(x.ctl->ctx) == 0);
+    flush(&x);
+    CHECK(count(&x.f, 'T') == 1);
     fx_free(&x);
 }
 
@@ -416,7 +420,7 @@ shutdown_failure_exits(void)
         session_ctl_shutdown(x.sc);
         CHECK(count(&x.f, 'T') == 1);
         CHECK(session_ctl_exit_code(x.sc) == persistent);
-        session_ctl_shutdown(x.sc); /* no session left: nothing */
+        session_ctl_shutdown(x.sc); /* session still there: still no stop */
         CHECK(count(&x.f, 'T') == 1);
         fx_free(&x);
     }
