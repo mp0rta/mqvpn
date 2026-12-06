@@ -521,6 +521,11 @@ if [ "$CTL_RC" -eq 0 ] && [ "$(py_file "$WORK_DIR/ctl.out" "'session' in r['endp
 else
     fail "C1  capability session" "$(ctl_report)"
 fi
+if [ "$CTL_RC" -eq 0 ] && [ "$(py_file "$WORK_DIR/ctl.out" "r['endpoint']['role']")" = "user" ]; then
+    pass "C1  endpoint role user"
+else
+    fail "C1  endpoint role user" "$(ctl_report)"
+fi
 
 echo ""
 echo "=== C2: connect ==="
