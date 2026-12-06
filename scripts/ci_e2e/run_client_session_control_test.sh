@@ -30,6 +30,9 @@
 #        last_error, session.closed info, still alive past the timer
 #   C9   unresolvable host: exit 6, last_error 1005
 #   C10  unknown interface in paths: exit 6, last_error, next connect works
+#   C10b tunnel setup fails (TUN named "lo"): exit 6, last_error 1003, the
+#        session.closed it records is error with last_error 1003; next
+#        connect works
 #   C11  server gone, no reconnect: closed with last_error, connect again works
 #   C12  disconnect and connect written back to back on one connection: the
 #        connect succeeds and the session reaches connected (the scheduled stop
@@ -494,6 +497,7 @@ write_json "$WORK_DIR/badkey_noreconnect.json" "dict($GOOD_BASE, auth_key='${BAD
 write_json "$WORK_DIR/badkey_reconnect.json" "dict($GOOD_BASE, auth_key='${BAD_PSK}', reconnect=True)"
 write_json "$WORK_DIR/unresolvable.json" "dict($GOOD_BASE, server_addr='no-such-host.invalid:4433')"
 write_json "$WORK_DIR/badiface.json" "dict($GOOD_BASE, paths=['nosuchif0'])"
+write_json "$WORK_DIR/tunfail.json" "dict($GOOD_BASE, tun_name='lo')"
 write_json "$WORK_DIR/unreachable.json" "dict($GOOD_BASE, server_addr='10.100.0.99:4433', reconnect=False)"
 
 CONNECTED='r["session"]["state"] == "connected"'
@@ -616,6 +620,22 @@ check_alive "C10 process alive"
 expect_ctl "C10 next connect exits 0" 0 - connect --config "$WORK_DIR/good.json"
 check "C10 connected" 5 "$CONNECTED"
 expect_ctl "C10 disconnect exits 0" 0 - disconnect
+
+echo ""
+echo "=== C10b: tunnel setup failure ==="
+mark_events
+expect_ctl "C10b connect exits 6" 6 - connect --config "$WORK_DIR/tunfail.json"
+check "C10b closed with last_error 1003" 5 "r['session']['state'] == 'closed' and r['session']['last_error'] is not None and r['session']['last_error']['code'] == 1003"
+if events_get; then
+    v=$(py_file "$WORK_DIR/events.json" "[(e['severity'], (e['data']['last_error'] or {}).get('code')) for e in r if e['type'] == 'session.closed' and e['sequence'] > ${EV_MARK}][-1:]")
+    if [ "$v" = '[["error", 1003]]' ]; then pass "C10b session.closed is error with 1003"; else fail "C10b session.closed is error with 1003" "newest session.closed after sequence ${EV_MARK}: $v"; fi
+else
+    fail "C10b session.closed is error with 1003" "mqvpnctl events did not answer"
+fi
+check_alive "C10b process alive"
+expect_ctl "C10b next connect exits 0" 0 - connect --config "$WORK_DIR/good.json"
+check "C10b connected" 5 "$CONNECTED"
+expect_ctl "C10b disconnect exits 0" 0 - disconnect
 
 echo ""
 echo "=== C11: server gone, no reconnect ==="

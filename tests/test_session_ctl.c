@@ -586,6 +586,33 @@ setup_failure_is_1003(void)
     session_ctl_on_tunnel_closed(x.sc, MQVPN_ERR_CLOSED, 1);
     CHECK(x.obs.s.last_error_code == CMP_E_TUN_UNAVAILABLE);
     fx_free(&x);
+
+    /* the platform order: recorded, then the disconnect reaches CLOSED, then
+     * the destroy repeats it */
+    fx_init(&x, 1);
+    CHECK(do_connect(&x, JSON_A, NULL) == 0);
+    flush(&x);
+    session_ctl_on_state(x.sc, MQVPN_STATE_IDLE, MQVPN_STATE_CONNECTING);
+    session_ctl_on_tunnel_closed(x.sc, MQVPN_ERR_CLOSED, 1);
+    session_ctl_on_state(x.sc, MQVPN_STATE_CONNECTING, MQVPN_STATE_CLOSED);
+    char type[64], sev[16];
+    last_event_str(&x, 0, "type", type, sizeof(type));
+    last_event_str(&x, 0, "severity", sev, sizeof(sev));
+    CHECK(strcmp(type, "session.closed") == 0);
+    CHECK(strcmp(sev, "error") == 0);
+    yyjson_val *evs;
+    yyjson_doc *d = read_events(x.obs.events, &evs);
+    yyjson_val *le = yyjson_obj_get(
+        yyjson_obj_get(yyjson_arr_get(evs, yyjson_arr_size(evs) - 1), "data"),
+        "last_error");
+    CHECK(yyjson_get_int(yyjson_obj_get(le, "code")) == CMP_E_TUN_UNAVAILABLE);
+    yyjson_doc_free(d);
+    size_t before = n_events(&x);
+    flush(&x); /* the scheduled stop; its destroy reports tunnel_closed again */
+    session_ctl_on_tunnel_closed(x.sc, MQVPN_ERR_CLOSED, 1);
+    CHECK(n_events(&x) == before);
+    CHECK(x.obs.s.last_error_code == CMP_E_TUN_UNAVAILABLE);
+    fx_free(&x);
 }
 
 static void

@@ -208,6 +208,9 @@ fail:
      * (platform_windows.c cb_tunnel_config_ready, its rc in win_platform_run_client). */
     p->fatal_error = PLATFORM_FATAL_TUNNEL_SETUP;
     p->shutting_down = 1;
+    /* Record it now: the disconnect reaches CLOSED at once, but tunnel_closed
+     * fires only when the client is destroyed. */
+    session_ctl_on_tunnel_closed(p->sctl, MQVPN_ERR_CLOSED, 1);
     mqvpn_client_disconnect(p->client);
 }
 
