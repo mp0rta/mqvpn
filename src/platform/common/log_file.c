@@ -31,14 +31,15 @@ static char g_path[1024]; /* "" = closed */
 static char g_path1[sizeof(g_path) + 2];
 static uint64_t g_max;
 
-/* Append mode, not inherited by the helper processes the platforms run. */
+/* Append mode, not inherited by the helper processes the platforms run.
+ * 0640: the log carries server addresses and local IPs. */
 static FILE *
 open_append(const char *path)
 {
 #ifdef _WIN32
     return fopen(path, "aN");
 #else
-    int fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
+    int fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0640);
     if (fd < 0) return NULL;
     FILE *fp = fdopen(fd, "a");
     if (!fp) close(fd);
