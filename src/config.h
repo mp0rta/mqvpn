@@ -156,6 +156,10 @@ int mqvpn_config_load(mqvpn_file_config_t *cfg, const char *path);
 /* Parse JSON text into CLI cfg. Returns 0 on success, -1 on error. */
 int mqvpn_config_load_json_filecfg(mqvpn_file_config_t *cfg, const char *json_text);
 
+/* 1 if Windows can take name as the TUN name: netsh gets it inside double
+ * quotes, so a name with '"' is refused. */
+int mqvpn_config_win_tun_name_ok(const char *name);
+
 /* Parse HOST:PORT / [HOST]:PORT without truncation; port must be 1..65535. */
 int mqvpn_parse_host_port(const char *str, char *host, size_t host_len, int *port);
 

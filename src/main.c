@@ -906,6 +906,12 @@ check_client_settings(const mqvpn_file_config_t *f, const struct eff_settings *e
                  "Insecure, or remove the pin");
         return -1;
     }
+#ifdef _WIN32
+    if (eff->tun_name && !mqvpn_config_win_tun_name_ok(eff->tun_name)) {
+        snprintf(err, errlen, "the TUN name cannot contain '\"' on Windows");
+        return -1;
+    }
+#endif
     return 0;
 }
 

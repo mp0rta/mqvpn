@@ -1003,6 +1003,56 @@ test_dns_empty_entries(void)
     ASSERT_EQ_STR(cfg.dns_servers[1], "8.8.8.8", "dns[1] after empty");
 }
 
+/* DNS servers reach root commands and files: only IP addresses load. */
+static void
+test_dns_ip_only(void)
+{
+    static const char *const bad_ini[] = {
+        "[Interface]\nDNS = dns.example\n",
+        "[Interface]\nDNS = 1.1.1.1 8.8.8.8\n",
+        "[Interface]\nDNS = 1.1.1.1, -x\n",
+    };
+    for (size_t i = 0; i < sizeof(bad_ini) / sizeof(bad_ini[0]); i++) {
+        char *path = write_tmp(bad_ini[i]);
+        mqvpn_file_config_t cfg;
+        mqvpn_config_defaults(&cfg);
+        ASSERT_EQ_INT(mqvpn_config_load(&cfg, path), -1, bad_ini[i]);
+        unlink(path);
+    }
+
+    char *path = write_tmp("[Interface]\nDNS = 1.1.1.1, 2606:4700::1111\n");
+    mqvpn_file_config_t cfg;
+    mqvpn_config_defaults(&cfg);
+    ASSERT_EQ_INT(mqvpn_config_load(&cfg, path), 0, "ini dns v4 + v6");
+    unlink(path);
+    ASSERT_EQ_INT(cfg.n_dns, 2, "ini dns v4 + v6 count");
+
+    static const char *const bad_json[] = {
+        "{\"dns\":[\"dns.example\"]}",
+        "{\"dns\":[\"1.1.1.1\\nnameserver 6.6.6.6\"]}",
+        "{\"dns\":[\"1.1.1.1 8.8.8.8\"]}",
+    };
+    for (size_t i = 0; i < sizeof(bad_json) / sizeof(bad_json[0]); i++) {
+        mqvpn_config_defaults(&cfg);
+        ASSERT_EQ_INT(mqvpn_config_load_json_filecfg(&cfg, bad_json[i]), -1, bad_json[i]);
+    }
+    mqvpn_config_defaults(&cfg);
+    ASSERT_EQ_INT(mqvpn_config_load_json_filecfg(
+                      &cfg, "{\"dns\":[\"1.1.1.1\",\"2606:4700::1111\"]}"),
+                  0, "json dns v4 + v6");
+    ASSERT_EQ_INT(cfg.n_dns, 2, "json dns v4 + v6 count");
+}
+
+/* Windows passes the TUN name to netsh inside double quotes. */
+static void
+test_win_tun_name_ok(void)
+{
+    ASSERT_TRUE(mqvpn_config_win_tun_name_ok("mqvpn0"), "plain tun name");
+    ASSERT_TRUE(mqvpn_config_win_tun_name_ok("My VPN 1"), "tun name with spaces");
+    ASSERT_TRUE(!mqvpn_config_win_tun_name_ok("a\" static 6.6.6.6 primary"),
+                "tun name with a quote");
+}
+
 static void
 test_semicolon_comment(void)
 {
@@ -3404,6 +3454,8 @@ main(void)
     test_case_insensitive_section();
     test_unknown_section();
     test_dns_empty_entries();
+    test_dns_ip_only();
+    test_win_tun_name_ok();
     test_semicolon_comment();
 
     /* kill switch tests */
