@@ -869,7 +869,7 @@ The whole request line, `config` included, is at most 64 KiB (section 1).
 | Code | When |
 |------|------|
 | -32602 `invalid params` | `config` is present and is not an object. `error.data.details.param` is `"config"`. |
-| 1002 `CONFIG_INVALID` | The settings are not valid. The message is the first line of the reason, as the client prints it at startup. It uses the startup wording, which names command-line options (for example `--server is required for client mode` when `config` has no `server_addr`), and it can contain values the caller sent; it never contains `auth_key`. Without `config`, a startup configuration with no server address gives `no server address in the startup configuration`. |
+| 1002 `CONFIG_INVALID` | The settings are not valid. The message is the first line of the reason, as the client prints it at startup. It uses the startup wording, which names command-line options (for example `--server is required for client mode` when `config` has no `server_addr`), and it can contain values the caller sent; it never contains `auth_key`. On Windows, a `config` with no `paths` gives `paths is required on Windows: …`, because Windows has no default interface. Without `config`, a startup configuration with no server address gives `no server address in the startup configuration`. |
 | 1015 `SESSION_ACTIVE` | A session exists, in any state, `reconnecting` included. Call `session.disconnect` first. |
 
 #### `session.disconnect`
@@ -950,7 +950,7 @@ failure, even with reconnection enabled.
 | 1007 `AUTH_FAILED` | The client received the server's 401 or 403 answer to the tunnel request. |
 | 1012 `CONNECTION_CLOSED` | The connection closed with no tunnel request failing first: the server is gone or unreachable, or the handshake never completed. |
 | 1013 `PROTOCOL_UNSUPPORTED` | The tunnel request failed with another answer from the server, or the connection closed before the client read the answer. A pre-shared key the server rejects usually ends here: the server closes the connection before the client reads its 401 or 403 answer. |
-| 1014 `ENGINE_FAILED` | Any other failure. For example, the server assigns an IPv6 address and the inner MTU is below 1280 (message `invalid argument`); every library error outside the cases above also reads 1014. A session start that fails for any reason other than an unresolvable server address, before or after the client is created, reads 1014 with the message `session setup failed`: for example the library refuses a configuration value, memory runs out, an interface in `paths` does not exist, or (Windows) no path is configured. |
+| 1014 `ENGINE_FAILED` | Any other failure. For example, the server assigns an IPv6 address and the inner MTU is below 1280 (message `invalid argument`); every library error outside the cases above also reads 1014. A session start that fails for any reason other than an unresolvable server address, before or after the client is created, reads 1014 with the message `session setup failed`: for example the library refuses a configuration value, memory runs out, or an interface in `paths` does not exist. |
 
 - 1003, 1005 and the `session setup failed` case of 1014 are readable in
   persistent mode (section 6.14). In the default mode such a failure ends the

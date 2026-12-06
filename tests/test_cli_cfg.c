@@ -519,6 +519,22 @@ test_from_json_failures(void)
                 NULL);
 }
 
+/* The Windows rule, run on every OS through its paths_required argument. */
+static void
+test_session_paths_required(void)
+{
+    struct eff_settings eff;
+    char err[256] = "";
+    memset(&eff, 0, sizeof(eff));
+    if (check_session_paths(&eff, 1, err, sizeof(err)) != -1 || !strstr(err, "paths"))
+        fail("session_paths_required none", err);
+    if (check_session_paths(&eff, 0, err, sizeof(err)) != 0)
+        fail("session_paths_required not required", "refused");
+    eff.n_paths = 1;
+    if (check_session_paths(&eff, 1, err, sizeof(err)) != 0)
+        fail("session_paths_required one", "refused");
+}
+
 static void
 test_from_json_mode_client_ok(void)
 {
@@ -714,6 +730,7 @@ main(void)
     test_from_json_minimal();
     test_from_json_non_default_names();
     test_from_json_failures();
+    test_session_paths_required();
     test_from_json_mode_client_ok();
     test_from_json_unknown_key_ignored();
     test_from_json_does_not_touch_log_level();

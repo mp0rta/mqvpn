@@ -909,6 +909,26 @@ check_client_settings(const mqvpn_file_config_t *f, const struct eff_settings *e
     return 0;
 }
 
+/* A session config with no path fails on Windows (no default interface there);
+ * session.connect refuses it at the reply. paths_required: 1 on Windows. */
+#ifdef _WIN32
+#  define SESSION_PATHS_REQUIRED 1
+#else
+#  define SESSION_PATHS_REQUIRED 0
+#endif
+static int
+check_session_paths(const struct eff_settings *eff, int paths_required, char *err,
+                    size_t errlen)
+{
+    if (paths_required && eff->n_paths == 0) {
+        snprintf(err, errlen,
+                 "paths is required on Windows: name at least one adapter by its "
+                 "FriendlyName (Get-NetAdapter lists them)");
+        return -1;
+    }
+    return 0;
+}
+
 /* One session's settings and everything they point into, in one block. cfg
  * comes first: release() frees the block through it. */
 struct session_cfg {
@@ -1081,6 +1101,7 @@ client_cfg_from_json(const char *json_text, const mqvpn_client_cfg_t *startup,
     if (rc == 0)
         rc = check_client_settings(&s->f, &s->eff, 0, s->host, sizeof(s->host), &port,
                                    err, errlen);
+    if (rc == 0) rc = check_session_paths(&s->eff, SESSION_PATHS_REQUIRED, err, errlen);
     if (rc < 0) {
         free(s);
         return -1;
