@@ -531,19 +531,17 @@ acquire_instance_lock(void)
     return fd;
 }
 
-/* The tunnel-independent part of ctx: zeroed, with no fd open. eb, obs, cfg and sctl
- * are kept. */
+/* The tunnel-independent part of ctx: zeroed, with no fd open. eb, obs and sctl are
+ * kept. */
 static void
 client_ctx_reset(platform_ctx_t *ctx)
 {
     struct event_base *eb = ctx->eb;
     mgmt_obs_t obs = ctx->obs;
-    const struct mqvpn_client_cfg_s *cfg = ctx->cfg;
     session_ctl_t *sctl = ctx->sctl;
     memset(ctx, 0, sizeof(*ctx));
     ctx->eb = eb;
     ctx->obs = obs;
-    ctx->cfg = cfg;
     ctx->sctl = sctl;
     ctx->tun.fd = -1;
     ctx->rt_fd = -1; /* 0 is a valid fd: close(rt_fd) on a zeroed ctx would
@@ -804,9 +802,7 @@ client_session_stop(platform_ctx_t *ctx)
 static session_start_result_t
 op_start(void *pctx, const mqvpn_client_cfg_t *cfg)
 {
-    platform_ctx_t *ctx = pctx;
-    ctx->cfg = cfg;
-    return client_session_start(ctx, cfg);
+    return client_session_start(pctx, cfg);
 }
 
 static int
@@ -882,7 +878,7 @@ darwin_platform_run_client(const mqvpn_client_cfg_t *cfg,
      * (nothing to run without it) exits 1. */
     ctx.obs.started_mono_ms = mgmt_obs_mono_ms();
     ctx.obs.events = mgmt_runtime_init(&mgmt, cfg, mgmt_obs_now_ms());
-    mgmt_provider_posix_init(&prov, &ctx, cfg);
+    mgmt_provider_posix_init(&prov, &ctx);
     ctx.sctl =
         session_ctl_new(ctx.eb, &k_session_ops, &ctx, &ctx.obs, cfg, src, persistent);
     if (!ctx.sctl) {

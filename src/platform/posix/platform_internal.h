@@ -58,17 +58,14 @@ typedef struct platform_path {
     int route_gate_blocked; /* consecutive route-gate blocks, warn debounce */
 } platform_path_t;
 
-struct mqvpn_client_cfg_s;
 struct mgmt_provider;
 
 struct platform_ctx {
     mqvpn_client_t *client;
 
     /* Management endpoint: what the session reports that the client cannot
-     * be asked for. obs, cfg and sctl survive client_ctx_reset(); cfg is the
-     * caller's config, borrowed for the run (set by mgmt_provider_posix_init). */
+     * be asked for. obs and sctl survive client_ctx_reset(). */
     mgmt_obs_t obs;
-    const struct mqvpn_client_cfg_s *cfg;
     session_ctl_t *sctl; /* always set while the loop can run */
 
     /* Event loop */
@@ -235,10 +232,8 @@ void platform_path_close_socket(platform_path_t *s);
 void platform_paths_close_all(platform_ctx_t *p);
 
 /* mgmt_provider_posix.c — fills *out so the management protocol core reads this
- * client. Also stores cfg in p->cfg; p and cfg must outlive the management
- * endpoint. */
-void mgmt_provider_posix_init(struct mgmt_provider *out, platform_ctx_t *p,
-                              const struct mqvpn_client_cfg_s *cfg);
+ * client. p must outlive the management endpoint. */
+void mgmt_provider_posix_init(struct mgmt_provider *out, platform_ctx_t *p);
 
 /* routing.c */
 int setup_routes(platform_ctx_t *p);

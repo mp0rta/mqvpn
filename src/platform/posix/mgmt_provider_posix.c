@@ -116,10 +116,8 @@ prov_snapshot(void *ctx, mgmt_snapshot_t *out)
 }
 
 void
-mgmt_provider_posix_init(mgmt_provider_t *out, platform_ctx_t *p,
-                         const mqvpn_client_cfg_t *cfg)
+mgmt_provider_posix_init(mgmt_provider_t *out, platform_ctx_t *p)
 {
-    p->cfg = cfg;
     memset(out, 0, sizeof(*out));
     out->ctx = p;
     out->snapshot = prov_snapshot;
