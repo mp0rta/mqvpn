@@ -1003,44 +1003,44 @@ test_dns_empty_entries(void)
     ASSERT_EQ_STR(cfg.dns_servers[1], "8.8.8.8", "dns[1] after empty");
 }
 
-/* DNS servers reach root commands and files: only IP addresses load. */
+/* The loaders keep DNS entries as written: a client checks them at startup
+ * (mqvpn_config_dns_server_ok), and a server never reads them. */
 static void
-test_dns_ip_only(void)
+test_dns_loads_as_written(void)
 {
-    static const char *const bad_ini[] = {
-        "[Interface]\nDNS = dns.example\n",
-        "[Interface]\nDNS = 1.1.1.1 8.8.8.8\n",
-        "[Interface]\nDNS = 1.1.1.1, -x\n",
-    };
-    for (size_t i = 0; i < sizeof(bad_ini) / sizeof(bad_ini[0]); i++) {
-        char *path = write_tmp(bad_ini[i]);
-        mqvpn_file_config_t cfg;
-        mqvpn_config_defaults(&cfg);
-        ASSERT_EQ_INT(mqvpn_config_load(&cfg, path), -1, bad_ini[i]);
-        unlink(path);
-    }
-
-    char *path = write_tmp("[Interface]\nDNS = 1.1.1.1, 2606:4700::1111\n");
+    char *path = write_tmp("[Interface]\nListen = 0.0.0.0:443\nDNS = dns.example\n"
+                           "[Auth]\nKey = k\n");
     mqvpn_file_config_t cfg;
     mqvpn_config_defaults(&cfg);
-    ASSERT_EQ_INT(mqvpn_config_load(&cfg, path), 0, "ini dns v4 + v6");
+    ASSERT_EQ_INT(mqvpn_config_load(&cfg, path), 0, "server ini with a host name in DNS");
     unlink(path);
-    ASSERT_EQ_INT(cfg.n_dns, 2, "ini dns v4 + v6 count");
+    ASSERT_EQ_INT(cfg.n_dns, 1, "ini dns count");
+    ASSERT_EQ_STR(cfg.dns_servers[0], "dns.example", "ini dns kept");
 
-    static const char *const bad_json[] = {
-        "{\"dns\":[\"dns.example\"]}",
-        "{\"dns\":[\"1.1.1.1\\nnameserver 6.6.6.6\"]}",
-        "{\"dns\":[\"1.1.1.1 8.8.8.8\"]}",
-    };
-    for (size_t i = 0; i < sizeof(bad_json) / sizeof(bad_json[0]); i++) {
-        mqvpn_config_defaults(&cfg);
-        ASSERT_EQ_INT(mqvpn_config_load_json_filecfg(&cfg, bad_json[i]), -1, bad_json[i]);
-    }
     mqvpn_config_defaults(&cfg);
     ASSERT_EQ_INT(mqvpn_config_load_json_filecfg(
-                      &cfg, "{\"dns\":[\"1.1.1.1\",\"2606:4700::1111\"]}"),
-                  0, "json dns v4 + v6");
-    ASSERT_EQ_INT(cfg.n_dns, 2, "json dns v4 + v6 count");
+                      &cfg, "{\"listen\":\"0.0.0.0:443\",\"dns\":[\"dns.example\"]}"),
+                  0, "server json with a host name in dns");
+    ASSERT_EQ_STR(cfg.dns_servers[0], "dns.example", "json dns kept");
+}
+
+/* DNS servers reach root commands and files: only IP addresses pass. */
+static void
+test_dns_server_ok(void)
+{
+    static const char *const good[] = {"1.1.1.1", "2606:4700::1111", "::1"};
+    for (size_t i = 0; i < sizeof(good) / sizeof(good[0]); i++)
+        ASSERT_TRUE(mqvpn_config_dns_server_ok(good[i]), good[i]);
+    static const char *const bad[] = {
+        "dns.example",
+        "1.1.1.1 8.8.8.8",
+        "-x",
+        "fe80::1%eth0",
+        "1.1.1.1\nnameserver 6.6.6.6",
+        "",
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+        ASSERT_TRUE(!mqvpn_config_dns_server_ok(bad[i]), bad[i]);
 }
 
 /* Windows passes the TUN name to netsh inside double quotes. */
@@ -3454,7 +3454,8 @@ main(void)
     test_case_insensitive_section();
     test_unknown_section();
     test_dns_empty_entries();
-    test_dns_ip_only();
+    test_dns_loads_as_written();
+    test_dns_server_ok();
     test_win_tun_name_ok();
     test_semicolon_comment();
 

@@ -22,6 +22,8 @@
 #   C4   disconnect: exit 0, closed, no last_error, session.closed is info,
 #        process alive, no kill switch, route or DNS override left
 #   C5   disconnect again: exit 0
+#   C5b  a config whose dns is a host name: exit 6, error 1002 naming the DNS
+#        server, still closed
 #   C6   connect, then reconnect: connected, reconnect_count 0 both times
 #   C7   wrong key, no reconnect, --json: exit 6, one JSON error line, empty
 #        stderr, last_error set, process alive; disconnect, then connect works
@@ -502,6 +504,7 @@ write_json "$WORK_DIR/badkey_reconnect.json" "dict($GOOD_BASE, auth_key='${BAD_P
 write_json "$WORK_DIR/unresolvable.json" "dict($GOOD_BASE, server_addr='no-such-host.invalid:4433')"
 write_json "$WORK_DIR/badiface.json" "dict($GOOD_BASE, paths=['nosuchif0'])"
 write_json "$WORK_DIR/tunfail.json" "dict($GOOD_BASE, tun_name='lo')"
+write_json "$WORK_DIR/baddns.json" "dict($GOOD_BASE, dns=['dns.example'])"
 write_json "$WORK_DIR/unreachable.json" "dict($GOOD_BASE, server_addr='10.100.0.99:4433', reconnect=False)"
 
 CONNECTED='r["session"]["state"] == "connected"'
@@ -550,6 +553,16 @@ check_closed_info_since_mark "C4  the disconnect's session.closed is info"
 check_alive "C4  process alive"
 check_no_leftovers "C4  no kill switch, route or DNS override left"
 expect_ctl "C5  disconnect again exits 0" 0 - disconnect
+
+echo ""
+echo "=== C5b: dns that is not an IP address ==="
+expect_ctl "C5b host name in dns: exit 6, error 1002" 6 1002 --json connect --config "$WORK_DIR/baddns.json"
+if [ "$(py_file "$WORK_DIR/ctl.out" "'invalid DNS server 1' in r['error']['message']")" = "True" ]; then
+    pass "C5b the message names the DNS server"
+else
+    fail "C5b the message names the DNS server" "$(ctl_report)"
+fi
+check "C5b still closed" 5 "$CLOSED_CLEAN"
 
 echo ""
 echo "=== C19: a config that grows past 60 KiB as sent ==="

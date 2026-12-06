@@ -84,7 +84,8 @@ usage(const char *prog)
         "  --backup-path IFACE       Like --path, as a backup path: with --scheduler "
         "failover\n"
         "                            it carries traffic only while no --path works\n"
-        "  --dns ADDR                DNS server to use (repeatable, client mode, max 4)\n"
+        "  --dns ADDR                DNS server IP address (repeatable, client mode, max "
+        "4)\n"
         "  --no-reconnect            Disable automatic reconnection (client mode)\n"
         "  --kill-switch             Block traffic outside the VPN tunnel (client mode)\n"
         "  --no-manage-routes        Do not modify the host routing table "
@@ -921,6 +922,13 @@ check_client_settings(const mqvpn_file_config_t *f, const struct eff_settings *e
                  "a server pin cannot be used with insecure mode: remove --insecure / "
                  "Insecure, or remove the pin");
         return -1;
+    }
+    for (int i = 0; i < eff->n_dns; i++) {
+        if (!mqvpn_config_dns_server_ok(eff->dns_servers[i])) {
+            snprintf(err, errlen, "invalid DNS server %d: use an IPv4 or IPv6 address",
+                     i + 1);
+            return -1;
+        }
     }
 #ifdef _WIN32
     if (eff->tun_name && !mqvpn_config_win_tun_name_ok(eff->tun_name)) {

@@ -160,6 +160,10 @@ int mqvpn_config_load_json_filecfg(mqvpn_file_config_t *cfg, const char *json_te
  * quotes, so a name with '"' is refused. */
 int mqvpn_config_win_tun_name_ok(const char *name);
 
+/* 1 if addr is an IPv4 or IPv6 address. DNS servers reach root's commands and
+ * files (resolv.conf, netsh), so a client refuses anything else. */
+int mqvpn_config_dns_server_ok(const char *addr);
+
 /* Parse HOST:PORT / [HOST]:PORT without truncation; port must be 1..65535. */
 int mqvpn_parse_host_port(const char *str, char *host, size_t host_len, int *port);
 

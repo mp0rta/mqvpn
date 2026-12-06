@@ -194,22 +194,6 @@ parse_dns_list(mqvpn_file_config_t *cfg, const char *val)
     }
 }
 
-/* The servers reach root's commands and files (resolv.conf, netsh): both
- * loaders refuse anything but an IP address. Returns 0 if all are. */
-static int
-check_dns_servers(const mqvpn_file_config_t *cfg)
-{
-    for (int i = 0; i < cfg->n_dns; i++) {
-        unsigned char a[16];
-        if (inet_pton(AF_INET, cfg->dns_servers[i], a) != 1 &&
-            inet_pton(AF_INET6, cfg->dns_servers[i], a) != 1) {
-            LOG_ERR("config: invalid DNS server %d: use an IPv4 or IPv6 address", i + 1);
-            return -1;
-        }
-    }
-    return 0;
-}
-
 static void
 add_user_entry(mqvpn_file_config_t *cfg, const char *name, const char *key,
                const char *ip, int lineno, const char *path)
@@ -1318,8 +1302,6 @@ mqvpn_config_load_json_filecfg(mqvpn_file_config_t *cfg, const char *json_text)
     v = yyjson_obj_get(root, "reorder_rules");
     if (v && json_read_reorder_rules(cfg, v) < 0) goto out;
 
-    if (check_dns_servers(cfg) < 0) goto out;
-
     rc = 0;
 out:
     yyjson_doc_free(doc);
@@ -1330,6 +1312,13 @@ int
 mqvpn_config_win_tun_name_ok(const char *name)
 {
     return strchr(name, '"') == NULL;
+}
+
+int
+mqvpn_config_dns_server_ok(const char *addr)
+{
+    unsigned char a[16];
+    return inet_pton(AF_INET, addr, a) == 1 || inet_pton(AF_INET6, addr, a) == 1;
 }
 
 /* Split "host:port" or "[host]:port" (IPv6 bracket form). Pure — no I/O.
@@ -1540,6 +1529,5 @@ mqvpn_config_load(mqvpn_file_config_t *cfg, const char *path)
     }
 
     free(buf);
-    if (!bad && check_dns_servers(cfg) < 0) bad = 1;
     return bad ? -1 : 0;
 }
