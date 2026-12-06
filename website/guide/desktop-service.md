@@ -36,6 +36,10 @@ you would let change this computer's network settings.
 On macOS and Windows the log moves to the same name with `.1` added when it
 reaches 1 MiB, and a new log starts.
 
+Reading the log needs administrator rights on every system: on Linux, `sudo`
+or membership in the `systemd-journal` group; on macOS, `sudo`; on Windows, an
+administrator account. Being allowed to control the service is not enough.
+
 ## Linux
 
 The `mqvpn` deb installs `mqvpn-desktop.service` turned off, and creates the

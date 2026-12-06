@@ -25,6 +25,8 @@ SocketGroup = mqvpn
 
 macOS と Windows では、ログが 1 MiB に達すると名前の末尾に `.1` を付けたファイルに移り、新しいログが始まります。
 
+ログを読むには、どの OS でも管理者の権限が必要です。Linux では `sudo` か `systemd-journal` グループへの所属、macOS では `sudo`、Windows では管理者アカウントが要ります。サービスを操作できるだけでは読めません。
+
 ## Linux
 
 `mqvpn` deb は `mqvpn-desktop.service` を無効の状態でインストールし、`mqvpn` グループを作ります。手で設定する場合は次のとおりです。
