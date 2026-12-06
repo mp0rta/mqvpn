@@ -413,8 +413,8 @@ wait_tunnel() {
         ip netns exec vpn-client ping -c 1 -W 1 172.16.0.2 >/dev/null 2>&1 && return 0
         sleep 1
     done
-    echo "=== Test 5 ($1): FAIL — tunnel did not come up ==="
-    cat "${WORK_DIR}/client_down.log"
+    echo "=== FAIL ($1) — tunnel did not come up ==="
+    cat "${2:-${WORK_DIR}/client_down.log}"
     exit 1
 }
 
@@ -497,3 +497,36 @@ for ipt in iptables ip6tables; do
 done
 echo ""
 echo "=== Test 6 (IPv6 server): PASS ==="
+
+echo ""
+echo "=== Test 7: Kill switch rules that cannot be removed are reported ==="
+# An iptables that refuses to remove anything while the flag file exists.
+mkdir "${WORK_DIR}/shim"
+cat > "${WORK_DIR}/shim/iptables" <<SHIM
+#!/bin/sh
+if [ -e "${WORK_DIR}/ks-fail" ]; then
+    case " \$* " in *" -D "*|*" -F "*|*" -X "*) exit 4 ;; esac
+fi
+exec "$(command -v iptables)" "\$@"
+SHIM
+chmod +x "${WORK_DIR}/shim/iptables"
+start_ks_client "${WORK_DIR}/client_stuck.log" "env PATH=${WORK_DIR}/shim:${PATH}"
+wait_tunnel "rules that cannot be removed" "${WORK_DIR}/client_stuck.log"
+touch "${WORK_DIR}/ks-fail"
+rc=0
+kill "$CLIENT_PID"
+wait "$CLIENT_PID" 2>/dev/null || rc=$?
+CLIENT_PID=""
+rm "${WORK_DIR}/ks-fail"
+if [ "$rc" -ne 1 ] || [ -z "$(ks_rules)" ] ||
+        ! grep -q "kill switch rules could not be removed" "${WORK_DIR}/client_stuck.log" ||
+        ! grep -q "exiting: cleanup failed" "${WORK_DIR}/client_stuck.log" ||
+        grep -q "kill switch rules removed" "${WORK_DIR}/client_stuck.log" ||
+        grep -qE "$_SANITIZER_RE" "${WORK_DIR}/client_stuck.log"; then
+    echo "=== Test 7: FAIL — exit code ${rc}, rules left: ==="
+    ks_rules
+    cat "${WORK_DIR}/client_stuck.log"
+    exit 1
+fi
+echo ""
+echo "=== Test 7 (Rules that cannot be removed are reported): PASS ==="

@@ -197,6 +197,24 @@ killswitch_allow_tun(platform_ctx_t *p)
     return 0;
 }
 
+/* Whether one family's chain survived its removal. Only iptables saying
+ * that there is no such chain (status 1) counts as gone: a listing that
+ * could not run says nothing about the rules. */
+static int
+ks_family_left(const platform_ctx_t *p, const char *ipt)
+{
+    const char *list[] = {ipt, "-S", p->ks_chain, NULL};
+    pid_t pid = helper_spawn(list, (helper_opts_t){.stdout_fd = -1, .discard_output = 1});
+    int status = pid < 0 ? -1 : helper_wait_status(pid);
+    if (status == 1) return 0;
+    LOG_ERR("kill switch rules %s; remove them with: %s -D OUTPUT -j %s -m comment "
+            "--comment %s; %s -F %s; %s -X %s",
+            status == 0 ? "could not be removed and still block traffic"
+                        : "could not be checked and may still block traffic",
+            ipt, p->ks_chain, p->ks_comment, ipt, p->ks_chain, ipt, p->ks_chain);
+    return 1;
+}
+
 void
 cleanup_killswitch(platform_ctx_t *p)
 {
@@ -204,6 +222,12 @@ cleanup_killswitch(platform_ctx_t *p)
 
     ks_family_remove(KS_IPV4, p->ks_chain, p->ks_comment);
     if (p->ks_v6_active) ks_family_remove(KS_IPV6, p->ks_chain, p->ks_comment);
+    /* The removal commands also fail when a firewall reload already took the
+     * rules, so what counts is whether the chain is still there. While it
+     * is, killswitch_active stays set: the caller reads it as the failure. */
+    int left = ks_family_left(p, KS_IPV4);
+    if (p->ks_v6_active && ks_family_left(p, KS_IPV6)) left = 1;
+    if (left) return;
     p->ks_v6_active = 0;
     p->ks_tun[0] = '\0';
     p->killswitch_active = 0;

@@ -114,8 +114,8 @@ copy_file(const char *src, const char *dst)
         }
     }
     fclose(in);
-    fclose(out);
-    return 0;
+    /* A file this small is written out only here. */
+    return fclose(out) == 0 ? 0 : -1;
 }
 
 /* First line of the resolv.conf mqvpn writes. It is how a later run tells a
@@ -274,7 +274,9 @@ mqvpn_dns_restore(mqvpn_dns_t *dns)
         return;
     }
 
-    if (copy_file(dns->backup_path, dns->resolv_path) < 0) {
+    /* A failure leaves the backup for the next start to restore from. */
+    dns->restore_failed = copy_file(dns->backup_path, dns->resolv_path) < 0;
+    if (dns->restore_failed) {
         LOG_ERR("dns: failed to restore %s from %s", dns->resolv_path, dns->backup_path);
     } else {
         unlink(dns->backup_path);

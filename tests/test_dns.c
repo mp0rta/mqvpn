@@ -169,6 +169,47 @@ test_apply_and_restore(void)
     unlink(backup_path);
 }
 
+/* A restore that cannot put resolv.conf back says so: the client's exit
+ * code depends on it. The next successful restore clears it. */
+static void
+test_restore_failure_is_recorded(void)
+{
+    char resolv_path[] = "/tmp/test_dns_resolv_XXXXXX";
+    char backup_path[] = "/tmp/test_dns_backup_XXXXXX";
+    close(mkstemp(resolv_path));
+    close(mkstemp(backup_path));
+    unlink(backup_path);
+    write_file(resolv_path, "nameserver 192.168.1.1\n");
+
+    mqvpn_dns_t dns;
+    mqvpn_dns_init(&dns);
+    dns.resolv_path = resolv_path;
+    dns.backup_path = backup_path;
+    mqvpn_dns_add_server(&dns, "1.1.1.1");
+
+    ASSERT_EQ_INT(mqvpn_dns_apply(&dns), 0, "apply ok");
+    ASSERT_EQ_INT(dns.restore_failed, 0, "no failure before a restore");
+    unlink(backup_path); /* nothing to restore from */
+    mqvpn_dns_restore(&dns);
+    ASSERT_EQ_INT(dns.restore_failed, 1, "failed restore recorded");
+
+    write_file(resolv_path, "nameserver 192.168.1.1\n");
+    ASSERT_EQ_INT(mqvpn_dns_apply(&dns), 0, "second apply ok");
+    mqvpn_dns_restore(&dns);
+    ASSERT_EQ_INT(dns.restore_failed, 0, "cleared by a restore that worked");
+
+    /* A write that fails only when the file is closed (a full disk). */
+    write_file(resolv_path, "nameserver 192.168.1.1\n");
+    ASSERT_EQ_INT(mqvpn_dns_apply(&dns), 0, "third apply ok");
+    dns.resolv_path = "/dev/full";
+    mqvpn_dns_restore(&dns);
+    ASSERT_EQ_INT(dns.restore_failed, 1, "failed write recorded");
+    ASSERT_EQ_INT(access(backup_path, F_OK), 0, "backup kept after a failed write");
+
+    unlink(resolv_path);
+    unlink(backup_path);
+}
+
 static void
 test_no_servers_no_apply(void)
 {
@@ -787,6 +828,7 @@ main(void)
     test_restore_fail_releases_lock();
     test_double_apply();
     test_long_server_address();
+    test_restore_failure_is_recorded();
     test_no_stale_backup();
     test_restore_stale_noop();
     test_apply_creates_marker();
