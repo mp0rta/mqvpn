@@ -50,7 +50,8 @@ usage(FILE *f)
                "Options:\n"
                "  --endpoint EP   management socket (default: $MQVPN_CLIENT_ENDPOINT or "
                "the OS default)\n"
-               "  --timeout SEC   overall wait per step, 1-3600 seconds\n"
+               "  --timeout SEC   time limit per step, 1-3600 seconds\n"
+               "                  (connect and reconnect: for the whole wait)\n"
                "  --json          machine-readable output\n"
                "  -h, --help      show this help\n");
 }

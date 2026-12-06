@@ -12,6 +12,7 @@ typedef struct {
     const char *endpoint;
     int timeout_ms_override; /* 0 = per-stage defaults */
     int json;
+    long long deadline_ms; /* ctl_sock_now_ms() time that caps every step; 0 = none */
 } ctl_opts_t;
 
 /* argv = the positional arguments after the command name. Return value = process
@@ -43,6 +44,7 @@ int ctl_acp_to_utf8(const char *in, char *out, size_t out_len);
  * released by the caller with ctl_reply_free). Non-zero = the exit code, the error is
  * already printed. */
 int ctl_session_open(const ctl_opts_t *o, ctl_sock_t *s, ctl_reply_t *hello);
+/* ctl_session_open and ctl_session_call wait at most until o->deadline_ms. */
 /* One request. 0 = ok (reply released by the caller). Non-zero = the exit code, the
  * error is already printed. pdoc stays owned by the caller. */
 int ctl_session_call(const ctl_opts_t *o, ctl_sock_t *s, const char *method,

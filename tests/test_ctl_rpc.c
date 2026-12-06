@@ -491,6 +491,36 @@ count_rounds(yyjson_val *result, void *arg)
     return 0;
 }
 
+/* stderr goes to a temporary file between the two calls; stderr_end returns what
+ * was written (static buffer). */
+static int saved_stderr = -1;
+static FILE *stderr_file;
+
+static void
+stderr_begin(void)
+{
+    fflush(stderr);
+    CHECK((stderr_file = tmpfile()) != NULL);
+    CHECK((saved_stderr = dup(STDERR_FILENO)) >= 0);
+    CHECK(dup2(fileno(stderr_file), STDERR_FILENO) >= 0);
+}
+
+static const char *
+stderr_end(void)
+{
+    static char buf[1024];
+    fflush(stderr);
+    CHECK(dup2(saved_stderr, STDERR_FILENO) >= 0);
+    close(saved_stderr);
+    rewind(stderr_file);
+    size_t n = fread(buf, 1, sizeof(buf) - 1, stderr_file);
+    buf[n] = '\0';
+    fclose(stderr_file);
+    return buf;
+}
+
+#define TIMED_OUT "mqvpnctl: timed out waiting for the client\n"
+
 static void
 poll_deadline(void)
 {
@@ -502,14 +532,37 @@ poll_deadline(void)
         pid_t pid = spawn_status_peer(&p, silent ? 3 : -1);
         int rounds = 0;
         long long start = ctl_sock_now_ms();
+        stderr_begin();
         int rc = ctl_status_poll(&o, &p.s, 300, start + 1000, count_rounds, &rounds);
+        const char *err = stderr_end();
         long long ms = ctl_sock_now_ms() - start;
         CHECK(rc == 8);
+        CHECK(strcmp(err, TIMED_OUT) == 0);
         CHECK(ms >= 990 && ms < 2000);
         CHECK(silent ? rounds == 3 : rounds >= 3);
         pair_close(&p);
         waitpid(pid, NULL, 0);
     }
+}
+
+/* o.deadline_ms caps a call that would otherwise wait the full default timeout. */
+static void
+call_deadline(void)
+{
+    pair_t p;
+    pair_open(&p);
+    ctl_opts_t o = {.endpoint = "test"};
+    long long start = ctl_sock_now_ms();
+    o.deadline_ms = start + 300;
+    ctl_reply_t r;
+    stderr_begin();
+    int rc = ctl_session_call(&o, &p.s, "session.connect", NULL, NULL, &r);
+    const char *err = stderr_end();
+    long long ms = ctl_sock_now_ms() - start;
+    CHECK(rc == 8);
+    CHECK(strcmp(err, TIMED_OUT) == 0);
+    CHECK(ms >= 290 && ms < 1500);
+    pair_close(&p);
 }
 
 static ctl_wait_verdict_t
@@ -570,6 +623,7 @@ main(void)
     read_notification_timeout();
     read_notification_eof();
     poll_deadline();
+    call_deadline();
     wait_verdict();
     printf("test_ctl_rpc: all passed\n");
     return 0;

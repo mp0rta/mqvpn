@@ -18,7 +18,7 @@ typedef struct {
     const ctl_opts_t *o;
     int done;
     int rc;
-} wait_t;
+} settle_t;
 
 static void
 emit_last_error(const ctl_opts_t *o, yyjson_val *status_result, int retrying)
@@ -40,9 +40,9 @@ emit_last_error(const ctl_opts_t *o, yyjson_val *status_result, int retrying)
 }
 
 static int
-wait_round(yyjson_val *status_result, void *arg)
+settle_round(yyjson_val *status_result, void *arg)
 {
-    wait_t *w = arg;
+    settle_t *w = arg;
     ctl_wait_verdict_t v = ctl_session_wait_verdict(status_result);
     switch (v) {
     case CTL_WAIT_PENDING: return 0;
@@ -68,14 +68,19 @@ wait_round(yyjson_val *status_result, void *arg)
     return 1;
 }
 
-/* method, then (wait) status.get until the session settles. pdoc stays the caller's. */
+/* method, then (settle) status.get until the session settles. With settle, every
+ * step shares one deadline: --timeout or WAIT_TOTAL_MS_DEFAULT from now. pdoc stays
+ * the caller's. */
 static int
-run(const ctl_opts_t *o, const char *method, yyjson_mut_doc *pdoc, yyjson_mut_val *params,
-    int wait)
+run(const ctl_opts_t *opts, const char *method, yyjson_mut_doc *pdoc,
+    yyjson_mut_val *params, int settle)
 {
-    long long deadline =
-        ctl_sock_now_ms() +
-        (o->timeout_ms_override ? o->timeout_ms_override : WAIT_TOTAL_MS_DEFAULT);
+    ctl_opts_t so = *opts;
+    const ctl_opts_t *o = &so;
+    if (settle)
+        so.deadline_ms =
+            ctl_sock_now_ms() +
+            (so.timeout_ms_override ? so.timeout_ms_override : WAIT_TOTAL_MS_DEFAULT);
     ctl_sock_t s;
     ctl_reply_t r;
     int rc = ctl_session_open(o, &s, &r);
@@ -83,13 +88,13 @@ run(const ctl_opts_t *o, const char *method, yyjson_mut_doc *pdoc, yyjson_mut_va
     ctl_reply_free(&r);
     rc = ctl_session_call(o, &s, method, pdoc, params, &r);
     if (rc == 0) {
-        if (!wait && o->json && (rc = ctl_print_result_json(r.result)) != 0)
+        if (!settle && o->json && (rc = ctl_print_result_json(r.result)) != 0)
             ctl_emit_error(o, CMP_E_INTERNAL_ERROR, "out of memory", NULL);
         ctl_reply_free(&r);
     }
-    if (rc == 0 && wait) {
-        wait_t w = {o, 0, 0};
-        rc = ctl_status_poll(o, &s, WAIT_INTERVAL_MS, deadline, wait_round, &w);
+    if (rc == 0 && settle) {
+        settle_t w = {o, 0, 0};
+        rc = ctl_status_poll(o, &s, WAIT_INTERVAL_MS, so.deadline_ms, settle_round, &w);
         if (w.done) rc = w.rc;
     }
     ctl_sock_close(&s);
@@ -129,16 +134,16 @@ int
 ctl_cmd_connect(const ctl_opts_t *o, int argc, char **argv)
 {
     const char *file = NULL;
-    int wait = 1;
+    int settle = 1;
     for (int i = 0; i < argc; i++) {
         if (strcmp(argv[i], "--no-wait") == 0)
-            wait = 0;
+            settle = 0;
         else if (strcmp(argv[i], "--config") == 0 && i + 1 < argc && !file)
             file = argv[++i];
         else
             return -1;
     }
-    if (!file) return run(o, "session.connect", NULL, NULL, wait);
+    if (!file) return run(o, "session.connect", NULL, NULL, settle);
 
     yyjson_doc *cfg = read_config(o, file);
     if (!cfg) return 2;
@@ -148,7 +153,7 @@ ctl_cmd_connect(const ctl_opts_t *o, int argc, char **argv)
     if (params &&
         yyjson_mut_obj_add_val(pdoc, params, "config",
                                yyjson_val_mut_copy(pdoc, yyjson_doc_get_root(cfg)))) {
-        rc = run(o, "session.connect", pdoc, params, wait);
+        rc = run(o, "session.connect", pdoc, params, settle);
     } else {
         ctl_emit_error(o, CMP_E_INTERNAL_ERROR, "out of memory", NULL);
         rc = 1;

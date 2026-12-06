@@ -55,17 +55,27 @@ fail(const ctl_opts_t *o, ctl_rpc_status_t st, ctl_sock_err_t se, ctl_reply_t *r
     return ctl_exit_code_for(st, se, 0);
 }
 
+/* One step's timeout: --timeout or normal_ms, capped by the time left before
+ * o->deadline_ms (at least 1 ms, so a passed deadline still ends in a timeout). */
+static int
+step_ms(const ctl_opts_t *o, int normal_ms)
+{
+    int ms = o->timeout_ms_override ? o->timeout_ms_override : normal_ms;
+    if (!o->deadline_ms) return ms;
+    long long left = o->deadline_ms - ctl_sock_now_ms();
+    return left < 1 ? 1 : left < ms ? (int)left : ms;
+}
+
 int
 ctl_session_open(const ctl_opts_t *o, ctl_sock_t *s, ctl_reply_t *hello)
 {
-    int ov = o->timeout_ms_override;
     ctl_sock_err_t se = CTL_SOCK_OK;
     memset(hello, 0, sizeof(*hello));
 
-    int st = ctl_rpc_connect(s, o->endpoint, ov ? ov : CTL_TIMEOUT_CONNECT_MS, &se);
+    int st = ctl_rpc_connect(s, o->endpoint, step_ms(o, CTL_TIMEOUT_CONNECT_MS), &se);
     if (st != 0) return fail(o, (ctl_rpc_status_t)st, se, hello, o->endpoint);
 
-    st = ctl_rpc_hello(s, ov ? ov : CTL_TIMEOUT_HELLO_MS, hello, &se);
+    st = ctl_rpc_hello(s, step_ms(o, CTL_TIMEOUT_HELLO_MS), hello, &se);
     int rc;
     if (st != CTL_RPC_OK) {
         rc = fail(o, (ctl_rpc_status_t)st, se, hello, o->endpoint);
@@ -94,9 +104,8 @@ int
 ctl_session_call(const ctl_opts_t *o, ctl_sock_t *s, const char *method,
                  yyjson_mut_doc *pdoc, yyjson_mut_val *params, ctl_reply_t *reply)
 {
-    int ov = o->timeout_ms_override;
     ctl_sock_err_t se = CTL_SOCK_OK;
-    int st = ctl_rpc_call(s, 2, method, pdoc, params, ov ? ov : CTL_TIMEOUT_DEFAULT_MS,
+    int st = ctl_rpc_call(s, 2, method, pdoc, params, step_ms(o, CTL_TIMEOUT_DEFAULT_MS),
                           reply, &se);
     if (st == CTL_RPC_OK) return 0;
     int rc = fail(o, (ctl_rpc_status_t)st, se, reply, o->endpoint);
@@ -118,10 +127,9 @@ ctl_status_poll(const ctl_opts_t *o, ctl_sock_t *s, int interval_ms,
                 long long deadline_ms, int (*cb)(yyjson_val *status_result, void *arg),
                 void *arg)
 {
-    int ov = o->timeout_ms_override;
     for (;;) {
         /* the deadline covers the time spent in the call as well */
-        int call_ms = until_deadline(deadline_ms, ov ? ov : CTL_TIMEOUT_DEFAULT_MS);
+        int call_ms = until_deadline(deadline_ms, step_ms(o, CTL_TIMEOUT_DEFAULT_MS));
         if (!call_ms) break;
         ctl_reply_t r;
         ctl_sock_err_t se = CTL_SOCK_OK;
