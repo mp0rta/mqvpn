@@ -1318,6 +1318,8 @@ int
 mqvpn_config_dns_server_ok(const char *addr)
 {
     unsigned char a[16];
+    /* macOS inet_pton() takes a zone ("fe80::1%en0"); glibc and Windows do not */
+    if (strchr(addr, '%')) return 0;
     return inet_pton(AF_INET, addr, a) == 1 || inet_pton(AF_INET6, addr, a) == 1;
 }
 
