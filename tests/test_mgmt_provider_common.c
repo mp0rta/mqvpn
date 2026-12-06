@@ -31,14 +31,15 @@ test_fill_session_from_obs(void)
     memset(&s, 0, sizeof(s));
 
     o.started_mono_ms = MONO - 60000;
-    o.connected_mono_ms = MONO - 10000;
-    o.connected_wall_ms = WALL - 10000;
-    o.next_retry_mono_ms = MONO + 5000;
-    o.next_retry_wall_ms = WALL + 5000;
-    o.reconnect_count = 3;
-    o.last_error_code = MQVPN_ERR_TIMEOUT;
-    o.has_server_scheduler = 1;
-    o.server_scheduler = MQVPN_SCHED_WLB;
+    o.s.connected_mono_ms = MONO - 10000;
+    o.s.connected_wall_ms = WALL - 10000;
+    o.s.next_retry_mono_ms = MONO + 5000;
+    o.s.next_retry_wall_ms = WALL + 5000;
+    o.s.reconnect_count = 3;
+    o.s.last_error_code = 1004;
+    strcpy(o.s.last_error_msg, "connection timeout");
+    o.s.has_server_scheduler = 1;
+    o.s.server_scheduler = MQVPN_SCHED_WLB;
     cfg.server_addr = "vpn.example.net";
     cfg.server_port = 8443;
     cfg.scheduler = MQVPN_SCHED_MINRTT;
@@ -52,7 +53,7 @@ test_fill_session_from_obs(void)
     CHECK(s.connected_at_ms == WALL - 10000);
     CHECK(s.next_retry_at_ms == WALL + 5000);
     CHECK(s.reconnect_count == 3);
-    CHECK(s.last_error_code == MQVPN_ERR_TIMEOUT);
+    CHECK(s.last_error_code == 1004);
     CHECK(strcmp(s.last_error, "connection timeout") == 0);
     CHECK(strcmp(s.scheduler_requested, "minrtt") == 0);
     CHECK(strcmp(s.scheduler_applied, "wlb") == 0);
@@ -64,11 +65,30 @@ test_fill_session_from_obs(void)
 
     /* no error, server did not say: both strings stay "" */
     memset(&s, 0, sizeof(s));
-    o.last_error_code = 0;
-    o.has_server_scheduler = 0;
+    o.s.last_error_code = 0;
+    o.s.last_error_msg[0] = '\0';
+    o.s.has_server_scheduler = 0;
     mgmt_prov_fill_session(&s, &o, &cfg, MONO, WALL);
     CHECK(s.last_error_code == 0 && s.last_error[0] == '\0');
     CHECK(s.scheduler_applied[0] == '\0');
+}
+
+/* the obs reason reaches the snapshot as recorded: code and text, no remapping */
+static void
+test_fill_session_copies_error(void)
+{
+    mgmt_obs_t o;
+    mqvpn_client_cfg_t cfg;
+    mgmt_snapshot_t s;
+    memset(&o, 0, sizeof(o));
+    memset(&cfg, 0, sizeof(cfg));
+    memset(&s, 0, sizeof(s));
+    cfg.server_addr = "h";
+    o.s.last_error_code = 1005;
+    strcpy(o.s.last_error_msg, "could not resolve the server address");
+    mgmt_prov_fill_session(&s, &o, &cfg, MONO, WALL);
+    CHECK(s.last_error_code == 1005);
+    CHECK(strcmp(s.last_error, "could not resolve the server address") == 0);
 }
 
 static void
@@ -103,6 +123,7 @@ int
 main(void)
 {
     test_fill_session_from_obs();
+    test_fill_session_copies_error();
     test_set_flag();
     test_ops_without_client();
     if (g_failed) {

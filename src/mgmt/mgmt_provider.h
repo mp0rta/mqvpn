@@ -48,7 +48,7 @@ typedef struct {
     uint64_t process_uptime_ms, session_uptime_ms;
     uint64_t connected_at_ms;
     uint32_t reconnect_count;
-    int32_t last_error_code;   /* mqvpn_error_t, 0 = none */
+    int32_t last_error_code;   /* CMP error code, 0 = none */
     char last_error[128];      /* display message, "" = none */
     uint64_t next_retry_at_ms; /* 0 = none scheduled */
     char scheduler_requested[24];
@@ -103,8 +103,5 @@ typedef struct mgmt_control {
     /* Runs the scheduled work now; a no-op when none is scheduled. */
     void (*flush)(void *ctx);
 } mgmt_control_t;
-
-/* mqvpn_error_t -> CMP error code; unknown and engine errors -> CMP_E_ENGINE_FAILED. */
-int mgmt_error_from_mqvpn(mqvpn_error_t err);
 
 #endif /* MGMT_PROVIDER_H */

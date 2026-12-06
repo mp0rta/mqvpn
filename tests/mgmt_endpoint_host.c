@@ -13,6 +13,7 @@
  *       [--stop-file PATH] [--fake-provider[=noclient]]
  *       [--events N] [--event-interval-ms M]
  */
+#include "cmp_error.h"
 #include "mgmt_conn.h"
 #include "mgmt_events.h"
 #include "mgmt_fake_provider.h"
@@ -109,7 +110,7 @@ fake_fill(mgmt_fake_t *f, int noclient)
     f->snap.now_ms = 1761219245000ULL;
     f->snap.process_uptime_ms = 60000;
     f->snap.reconnect_count = 2;
-    f->snap.last_error_code = MQVPN_ERR_AUTH;
+    f->snap.last_error_code = CMP_E_AUTH_FAILED;
     snprintf(f->snap.last_error, sizeof(f->snap.last_error), "authentication failed");
     f->snap.next_retry_at_ms = f->snap.now_ms + 4000;
     snprintf(f->snap.scheduler_requested, sizeof(f->snap.scheduler_requested), "wlb");

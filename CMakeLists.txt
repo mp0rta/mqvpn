@@ -495,7 +495,6 @@ add_library(mqvpn_mgmt STATIC
     src/mgmt/mgmt_paths.c
     src/mgmt/mgmt_status.c
     src/mgmt/mgmt_stats.c
-    src/mgmt/mgmt_error_map.c
     src/json_stats.c
 )
 target_include_directories(mqvpn_mgmt PUBLIC

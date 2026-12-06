@@ -45,9 +45,9 @@ test_first_connect(void)
     memset(&o, 0, sizeof(o));
     mgmt_obs_on_state(&o, MQVPN_STATE_IDLE, MQVPN_STATE_CONNECTING, 500, 500);
     to_established(&o, MQVPN_STATE_CONNECTING, 1000);
-    CHECK(o.connected_mono_ms == 1000);
-    CHECK(o.reconnect_count == 0);
-    CHECK(o.established_once == 1);
+    CHECK(o.s.connected_mono_ms == 1000);
+    CHECK(o.s.reconnect_count == 0);
+    CHECK(o.s.established_once == 1);
 }
 
 static void
@@ -58,24 +58,24 @@ test_reconnect_cycle(void)
     memset(&o, 0, sizeof(o));
     to_established(&o, MQVPN_STATE_CONNECTING, 1000);
     mgmt_obs_on_tunnel_info(&o, &ti);
-    CHECK(o.has_server_scheduler == 1 && o.server_scheduler == MQVPN_SCHED_WLB);
+    CHECK(o.s.has_server_scheduler == 1 && o.s.server_scheduler == MQVPN_SCHED_WLB);
 
     mgmt_obs_on_state(&o, MQVPN_STATE_ESTABLISHED, MQVPN_STATE_RECONNECTING, 2000, 2000);
-    CHECK(o.has_server_scheduler == 0);
+    CHECK(o.s.has_server_scheduler == 0);
     mgmt_obs_on_closed(&o, MQVPN_ERR_CLOSED);
     mgmt_obs_on_reconnect_scheduled(&o, 5, 2000, 2000);
-    CHECK(o.connected_mono_ms == 0);
-    CHECK(o.last_error_code == MQVPN_ERR_CLOSED);
-    CHECK(o.next_retry_mono_ms == 7000);
+    CHECK(o.s.connected_mono_ms == 0);
+    CHECK(o.s.last_error_code == 1012);
+    CHECK(o.s.next_retry_mono_ms == 7000);
 
     mgmt_obs_on_state(&o, MQVPN_STATE_RECONNECTING, MQVPN_STATE_CONNECTING, 7000, 7000);
-    CHECK(o.next_retry_mono_ms == 0);
-    CHECK(o.last_error_code == MQVPN_ERR_CLOSED);
+    CHECK(o.s.next_retry_mono_ms == 0);
+    CHECK(o.s.last_error_code == 1012);
 
     to_established(&o, MQVPN_STATE_CONNECTING, 8000);
-    CHECK(o.reconnect_count == 1);
-    CHECK(o.last_error_code == 0);
-    CHECK(o.connected_mono_ms == 8000);
+    CHECK(o.s.reconnect_count == 1);
+    CHECK(o.s.last_error_code == 0);
+    CHECK(o.s.connected_mono_ms == 8000);
 }
 
 static void
@@ -87,8 +87,8 @@ test_failed_retries_do_not_count(void)
         mgmt_obs_on_state(&o, MQVPN_STATE_RECONNECTING, MQVPN_STATE_CONNECTING, 100, 100);
         mgmt_obs_on_state(&o, MQVPN_STATE_CONNECTING, MQVPN_STATE_RECONNECTING, 200, 200);
     }
-    CHECK(o.reconnect_count == 0);
-    CHECK(o.established_once == 0);
+    CHECK(o.s.reconnect_count == 0);
+    CHECK(o.s.established_once == 0);
 }
 
 static void
@@ -96,9 +96,65 @@ test_closed_ok_ignored(void)
 {
     mgmt_obs_t o;
     memset(&o, 0, sizeof(o));
-    o.last_error_code = MQVPN_ERR_CLOSED;
+    mgmt_obs_on_closed(&o, MQVPN_ERR_CLOSED);
     mgmt_obs_on_closed(&o, MQVPN_OK);
-    CHECK(o.last_error_code == MQVPN_ERR_CLOSED);
+    CHECK(o.s.last_error_code == 1012);
+}
+
+static void
+test_session_reset_clears_session_fields(void)
+{
+    mgmt_events_t *ev = mgmt_events_new();
+    mgmt_obs_t o;
+    mqvpn_tunnel_info_t ti = info_with_scheduler();
+    memset(&o, 0, sizeof(o));
+    o.started_mono_ms = 42;
+    o.events = ev;
+    to_established(&o, MQVPN_STATE_CONNECTING, 1000);
+    mgmt_obs_on_tunnel_info(&o, &ti);
+    mgmt_obs_on_state(&o, MQVPN_STATE_ESTABLISHED, MQVPN_STATE_RECONNECTING, 2000, 2000);
+    mgmt_obs_on_closed(&o, MQVPN_ERR_CLOSED);
+    mgmt_obs_on_reconnect_scheduled(&o, 5, 2000, 2000);
+    to_established(&o, MQVPN_STATE_CONNECTING, 8000);
+    mgmt_obs_on_tunnel_info(&o, &ti);
+    mgmt_obs_on_closed(&o, MQVPN_ERR_TLS);
+    CHECK(o.s.reconnect_count == 1);
+
+    mgmt_obs_session_reset(&o);
+    mgmt_obs_session_t zero;
+    memset(&zero, 0, sizeof(zero));
+    CHECK(memcmp(&o.s, &zero, sizeof(zero)) == 0);
+    CHECK(o.s.last_error_msg[0] == '\0');
+    CHECK(o.started_mono_ms == 42 && o.events == ev);
+
+    to_established(&o, MQVPN_STATE_CONNECTING, 9000);
+    CHECK(o.s.reconnect_count == 0 && o.s.established_once == 1);
+    mgmt_events_free(ev);
+}
+
+static void
+test_on_closed_maps_at_record_time(void)
+{
+    mgmt_obs_t o;
+    memset(&o, 0, sizeof(o));
+    mgmt_obs_on_closed(&o, MQVPN_ERR_TLS);
+    CHECK(o.s.last_error_code == 1006);
+    CHECK(strcmp(o.s.last_error_msg, mqvpn_error_string(MQVPN_ERR_TLS)) == 0);
+    mgmt_obs_on_closed(&o, MQVPN_OK);
+    CHECK(o.s.last_error_code == 1006);
+    CHECK(strcmp(o.s.last_error_msg, mqvpn_error_string(MQVPN_ERR_TLS)) == 0);
+}
+
+static void
+test_error_map(void)
+{
+    CHECK(mgmt_error_from_mqvpn(MQVPN_ERR_TLS) == 1006);
+    CHECK(mgmt_error_from_mqvpn(MQVPN_ERR_AUTH) == 1007);
+    CHECK(mgmt_error_from_mqvpn(MQVPN_ERR_TIMEOUT) == 1004);
+    CHECK(mgmt_error_from_mqvpn(MQVPN_ERR_CLOSED) == 1012);
+    CHECK(mgmt_error_from_mqvpn(MQVPN_ERR_PROTOCOL) == 1013);
+    CHECK(mgmt_error_from_mqvpn(MQVPN_ERR_ENGINE) == 1014);
+    CHECK(mgmt_error_from_mqvpn(MQVPN_ERR_NO_MEMORY) == 1014);
 }
 
 static void
@@ -107,10 +163,10 @@ test_tunnel_info_old_struct(void)
     mgmt_obs_t o;
     mqvpn_tunnel_info_t ti = info_with_scheduler();
     memset(&o, 0, sizeof(o));
-    o.has_server_scheduler = 1;
+    o.s.has_server_scheduler = 1;
     ti.struct_size = offsetof(mqvpn_tunnel_info_t, has_server_scheduler);
     mgmt_obs_on_tunnel_info(&o, &ti);
-    CHECK(o.has_server_scheduler == 0);
+    CHECK(o.s.has_server_scheduler == 0);
 }
 
 static void
@@ -294,6 +350,79 @@ test_closed_severity(void)
 }
 
 static void
+test_clear_error_makes_closed_info(void)
+{
+    mgmt_events_t *ev = mgmt_events_new();
+    mgmt_obs_t o;
+    memset(&o, 0, sizeof(o));
+    o.events = ev;
+    mgmt_obs_on_closed(&o, MQVPN_ERR_AUTH);
+    mgmt_obs_clear_error(&o);
+    CHECK(o.s.last_error_code == 0 && o.s.last_error_msg[0] == '\0');
+    mgmt_obs_on_state(&o, MQVPN_STATE_ESTABLISHED, MQVPN_STATE_CLOSED, 1, 1000);
+    yyjson_val *evs;
+    yyjson_doc *d = read_events(ev, &evs);
+    CHECK(d && yyjson_arr_size(evs) == 1);
+    if (d && yyjson_arr_size(evs) == 1) {
+        yyjson_val *e = yyjson_arr_get(evs, 0);
+        CHECK(strcmp(str_of(e, "type"), "session.closed") == 0);
+        CHECK(strcmp(str_of(e, "severity"), "info") == 0);
+        yyjson_val *le = yyjson_obj_get(yyjson_obj_get(e, "data"), "last_error");
+        CHECK(le && yyjson_is_null(le));
+    }
+    yyjson_doc_free(d);
+    mgmt_events_free(ev);
+}
+
+static void
+test_start_failed_sets_error_and_event(void)
+{
+    mgmt_events_t *ev = mgmt_events_new();
+    mgmt_obs_t o;
+    memset(&o, 0, sizeof(o));
+    o.events = ev;
+    mgmt_obs_on_start_failed(&o, 1005, "could not resolve the server address", 1, 3000);
+    CHECK(o.s.last_error_code == 1005);
+    CHECK(strcmp(o.s.last_error_msg, "could not resolve the server address") == 0);
+    yyjson_val *evs;
+    yyjson_doc *d = read_events(ev, &evs);
+    size_t n = d ? yyjson_arr_size(evs) : 0;
+    CHECK(n == 1);
+    if (n >= 1) {
+        yyjson_val *e = yyjson_arr_get(evs, n - 1);
+        yyjson_val *data = yyjson_obj_get(e, "data");
+        yyjson_val *le = yyjson_obj_get(data, "last_error");
+        CHECK(strcmp(str_of(e, "type"), "session.closed") == 0);
+        CHECK(strcmp(str_of(e, "severity"), "error") == 0);
+        CHECK(strcmp(str_of(data, "state"), "closed") == 0);
+        CHECK(strcmp(str_of(data, "previous_state"), "closed") == 0);
+        CHECK(yyjson_get_sint(yyjson_obj_get(le, "code")) == 1005);
+        CHECK(strcmp(str_of(le, "message"), "could not resolve the server address") == 0);
+    }
+    yyjson_doc_free(d);
+
+    /* emit_event == 0: the error is kept, no event */
+    mgmt_obs_session_reset(&o);
+    mgmt_obs_on_start_failed(&o, 1003, "tunnel setup failed", 0, 4000);
+    CHECK(o.s.last_error_code == 1003);
+    d = read_events(ev, &evs);
+    CHECK(d && yyjson_arr_size(evs) == 1);
+    yyjson_doc_free(d);
+    mgmt_events_free(ev);
+}
+
+static void
+test_start_failed_keeps_first_error(void)
+{
+    mgmt_obs_t o;
+    memset(&o, 0, sizeof(o));
+    mgmt_obs_on_closed(&o, MQVPN_ERR_TLS);
+    mgmt_obs_on_start_failed(&o, 1014, "engine failed", 1, 1000); /* no ring: no event */
+    CHECK(o.s.last_error_code == 1006);
+    CHECK(strcmp(o.s.last_error_msg, mqvpn_error_string(MQVPN_ERR_TLS)) == 0);
+}
+
+static void
 test_path_events(void)
 {
     mgmt_events_t *ev = mgmt_events_new();
@@ -345,8 +474,8 @@ test_no_ring(void)
     mgmt_obs_on_reconnect_scheduled(&o, 5, 3, 1000);
     mgmt_obs_on_path_event(&o, 1, MQVPN_PATH_ACTIVE, "eth0", 1000);
     mgmt_obs_on_state(&o, MQVPN_STATE_RECONNECTING, MQVPN_STATE_ESTABLISHED, 4, 1000);
-    CHECK(o.reconnect_count == 1);
-    CHECK(o.next_retry_wall_ms == 0);
+    CHECK(o.s.reconnect_count == 1);
+    CHECK(o.s.next_retry_wall_ms == 0);
 }
 
 int
@@ -365,6 +494,12 @@ main(void)
     test_closed_severity();
     test_path_events();
     test_no_ring();
+    test_session_reset_clears_session_fields();
+    test_on_closed_maps_at_record_time();
+    test_error_map();
+    test_clear_error_makes_closed_info();
+    test_start_failed_sets_error_and_event();
+    test_start_failed_keeps_first_error();
     if (g_failed) {
         fprintf(stderr, "%d check(s) failed\n", g_failed);
         return 1;
