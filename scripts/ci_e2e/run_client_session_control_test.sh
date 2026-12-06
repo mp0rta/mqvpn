@@ -49,7 +49,8 @@
 #        after a failed start, after a disconnect and after a reconnect: exit 0,
 #        nothing left behind
 #   C16  disconnect while mqvpnctl connect waits: the waiting side exits 6
-#   C17  restart after SIGKILL with the DNS override applied: restored at start
+#   C17  restart after SIGKILL with the DNS override and kill switch applied:
+#        both removed at start, before any connect
 #   C18  default mode: no session capability, session.disconnect is -32006
 #
 # Usage: sudo ./run_client_session_control_test.sh [path-to-mqvpn-binary]
@@ -758,11 +759,11 @@ ctl reconnect --no-wait
 signal_exit "C15 SIGTERM right after reconnect --no-wait: exit 0, nothing left" TERM
 
 # =================================================================
-#  C17: DNS override left by a killed process
+#  C17: DNS override and kill switch left by a killed process
 # =================================================================
 
 echo ""
-echo "=== C17: restart after SIGKILL with DNS applied ==="
+echo "=== C17: restart after SIGKILL with DNS and kill switch applied ==="
 start_persistent || exit 1
 expect_ctl "C17 connect exits 0" 0 - connect --config "$WORK_DIR/good.json"
 check "C17 connected" 5 "$CONNECTED"
@@ -770,6 +771,11 @@ if [ "$(cat "$RESOLV")" != "$RESOLV_ORIG" ] && [ -e "$DNS_BACKUP" ]; then
     pass "C17 DNS override applied"
 else
     fail "C17 DNS override applied" "resolv.conf: $(cat "$RESOLV")"
+fi
+if [ -n "$(ks_rules)" ]; then
+    pass "C17 kill switch applied"
+else
+    fail "C17 kill switch applied" "no MQVPN-KS rule in iptables or ip6tables"
 fi
 kill -KILL "$CLIENT_PID" 2>/dev/null
 wait "$CLIENT_PID" 2>/dev/null
@@ -780,9 +786,14 @@ if [ "$(cat "$RESOLV")" = "$RESOLV_ORIG" ] && [ ! -e "$DNS_BACKUP" ]; then
 else
     fail "C17 DNS restored at start" "resolv.conf: $(cat "$RESOLV")"
 fi
+KS_LEFT=$(ks_rules)
+if [ -z "$KS_LEFT" ]; then
+    pass "C17 kill switch removed at start"
+else
+    fail "C17 kill switch removed at start" "$KS_LEFT"
+fi
 stop_and_check_sanitizer "$CLIENT_PID" "client" "$CLIENT_LOG" || SANITIZER_FAIL=1
 CLIENT_PID=""
-# the killed process's kill switch chain: the namespace goes at cleanup
 
 # =================================================================
 #  C14: a session at LogLevel = debug

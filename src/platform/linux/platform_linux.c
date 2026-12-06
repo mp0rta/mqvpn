@@ -857,7 +857,10 @@ linux_platform_run_client(const mqvpn_client_cfg_t *cfg,
 
     /* A persistent client may idle without a session: put back now what an
      * earlier run left, not at the first connect. */
-    if (persistent) restore_stale_dns(cfg->tun_name ? cfg->tun_name : "mqvpn0");
+    if (persistent) {
+        restore_stale_dns(cfg->tun_name ? cfg->tun_name : "mqvpn0");
+        killswitch_remove_stale();
+    }
 
     /* The startup session starts here, before the loop, as it always has. */
     if (cfg->server_addr[0]) {

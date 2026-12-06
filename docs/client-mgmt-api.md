@@ -929,8 +929,11 @@ failure, even with reconnection enabled.
 - When a session stops, a failure to undo a host change (routes, DNS, kill
   switch) that the client does not detect stays in place until the next
   session starts.
-- On Linux, a kill-switch rule left by another client process that was
-  killed with SIGKILL is not removed.
+- On Linux, the kill switch of a client process that was killed (for
+  example with SIGKILL) is removed when a persistent client starts and when
+  a session starts. It stays while its process ID belongs to a running
+  process: another program that reused the ID, or the killed client until
+  its parent reaps it.
 - Between sessions there is no tunnel and no kill switch: traffic goes out
   directly.
 - A program that waits for its own `session.connect` or `session.reconnect`
