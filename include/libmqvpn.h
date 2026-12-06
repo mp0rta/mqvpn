@@ -599,6 +599,11 @@ typedef struct {
     /* Reconnect control — appended under ABI 2 (additive struct_size
      * growth; older callers with a shorter struct leave this NULL). */
     void (*reconnect_scheduled)(int delay_sec, void *user_ctx);
+
+    /* Redundant mode — appended under ABI 3 (additive struct_size growth;
+     * OPTIONAL). paused = 1 when no path can carry the stream alone and
+     * copies stop; 0 when copies resume. Called on the tick thread. */
+    void (*redundant_copies)(int paused, void *user_ctx);
 } mqvpn_client_callbacks_t;
 
 #define MQVPN_CLIENT_CALLBACKS_INIT                      \
