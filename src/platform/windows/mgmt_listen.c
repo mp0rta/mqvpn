@@ -239,8 +239,8 @@ dir_acl_ok(const wchar_t *dir)
 
 /* The default directory: created with the SYSTEM/Administrators DACL, or
  * verified when it exists. Nothing is created or changed on a mismatch. */
-static int
-ensure_managed_dir(const wchar_t *dir, char *errbuf, size_t errlen)
+int
+mgmt_win_ensure_managed_dir(const wchar_t *dir, char *errbuf, size_t errlen)
 {
     char u8[1024];
     DWORD a = GetFileAttributesW(dir);
@@ -314,7 +314,7 @@ ensure_parents(const wchar_t *wpath, char *errbuf, size_t errlen)
         *p = L'\\';
     }
     if (is_default) {
-        rc = ensure_managed_dir(dir, errbuf, errlen);
+        rc = mgmt_win_ensure_managed_dir(dir, errbuf, errlen);
     } else if (make_dir_plain(dir, NULL) == 0) {
         rc = 0;
     } else {

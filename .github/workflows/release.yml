@@ -535,6 +535,7 @@ jobs:
           Copy-Item "third_party/xquic/build/Release/xquic.dll" "$staging/"
           Copy-Item "wintun-extract/wintun/bin/${env:MATRIX_ARCH}/wintun.dll" "$staging/"
           Copy-Item "packaging/windows/README.txt" "$staging/"
+          Copy-Item "packaging/desktop/desktop-windows.conf" "$staging/desktop.conf"
 
           # Apache 2.0 §4(a) requires the License text to accompany binary
           # distributions. mqvpn.exe (Apache 2.0) and xquic.dll (Apache 2.0,
@@ -570,6 +571,7 @@ jobs:
             "$staging/xquic.dll",
             "$staging/wintun.dll",
             "$staging/README.txt",
+            "$staging/desktop.conf",
             "$staging/LICENSE",
             "$staging/NOTICE",
             "$staging/THIRD_PARTY_LICENSES"

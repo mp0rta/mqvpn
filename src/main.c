@@ -16,6 +16,7 @@
 #include "cli_connect.h"
 #include "mqvpn_pin.h"
 #include "json_util.h"
+#include "log_file.h"
 #if !defined(__APPLE__)
 #  include "show_link.h"
 #endif
@@ -118,6 +119,13 @@ usage(const char *prog)
         "                            --path-mtu is the cap\n"
         "  --max-clients N           Max concurrent clients (server mode, default 64)\n"
         "  --log-level debug|info|warn|error  (default info)\n"
+        "  --log-file PATH           Write the log to PATH instead of stderr; at 1 MiB\n"
+        "                            it moves to PATH.1 and PATH starts again\n"
+#ifdef _WIN32
+        "  --service                 Run as the Windows service (needs --config);\n"
+        "                            logs to %%ProgramData%%\\mqvpn\\logs\\client.log\n"
+        "                            unless --log-file is given\n"
+#endif
         "  --version                 Show version and exit\n"
         "  --help                    Show this help\n"
         "\n"
@@ -145,7 +153,7 @@ parse_host_port(const char *str, char *host, size_t host_len, int *port,
 {
     char err[512];
     if (host_port_or_err(str, host, host_len, port, label, err, sizeof(err)) < 0) {
-        fprintf(stderr, "error: %s\n", err);
+        LOG_ERR("error: %s", err);
         return -1;
     }
     return 0;
@@ -216,6 +224,8 @@ struct cli_args {
     int control_port_set; /* 1 iff --control-port was passed explicitly */
     const char *control_addr;
     int status_mode;
+    const char *log_file;
+    int service; /* --service (Windows builds only) */
 };
 
 /* An empty command line: nothing passed. */
@@ -280,6 +290,10 @@ parse_args(int argc, char *argv[], struct cli_args *cli)
         {"control-port", required_argument, NULL, 'X'},
         {"control-addr", required_argument, NULL, 'x'},
         {"status", no_argument, NULL, 'T'},
+        {"log-file", required_argument, NULL, 0x115},
+#ifdef _WIN32
+        {"service", no_argument, NULL, 0x116},
+#endif
         {"version", no_argument, NULL, 'V'},
         {"help", no_argument, NULL, 'h'},
         {NULL, 0, NULL, 0},
@@ -416,12 +430,18 @@ parse_args(int argc, char *argv[], struct cli_args *cli)
         case 'x': cli->control_addr = optarg; break;
         case 'T': cli->status_mode = 1; break;
         case 'L': cli->log_level_str = optarg; break;
+        case 0x115: cli->log_file = optarg; break;
+        case 0x116: cli->service = 1; break;
         case 'V': printf("mqvpn %s\n", mqvpn_version_string()); return 0;
         case 'h': usage(argv[0]); return 0;
         default: usage(argv[0]); return 1;
         }
     }
 
+    if (cli->service && !cli->config_path) {
+        fprintf(stderr, "error: --service requires --config\n");
+        return 1;
+    }
     if (cli->host_str && !cli->show_link) {
         fprintf(stderr, "error: --host requires --show-link\n");
         return 1;
@@ -645,14 +665,12 @@ pick_mode(const struct cli_args *cli, const mqvpn_file_config_t *f,
             /* Client mode needs server address, unless it waits for one over
              * the management IPC */
             if (!f->is_server && !f->client_mgmt_persistent && eff->server[0] == '\0') {
-                fprintf(
-                    stderr,
-                    "error: config has no [Server] Address and no --mode specified\n");
+                LOG_ERR("error: config has no [Server] Address and no --mode specified");
                 usage(cli->prog);
                 return -1;
             }
         } else {
-            fprintf(stderr, "error: --mode is required\n");
+            LOG_ERR("error: --mode is required");
             usage(cli->prog);
             return -1;
         }
@@ -759,9 +777,8 @@ resolve_names(const mqvpn_file_config_t *f, struct eff_settings *eff, char *err,
     int reinj_lookup = mqvpn_reinj_from_name(f->reinjection);
     eff->reinjection = MQVPN_REINJ_OFF;
     if (reinj_lookup < 0) {
-        fprintf(stderr,
-                "warning: [Multipath] Reinjection '%s' not recognized "
-                "(expected 'off', 'deadline', or 'idle'); using 'off'\n",
+        LOG_WRN("warning: [Multipath] Reinjection '%s' not recognized "
+                "(expected 'off', 'deadline', or 'idle'); using 'off'",
                 f->reinjection);
     } else {
         eff->reinjection = reinj_lookup;
@@ -857,13 +874,12 @@ build_client_cfg(const mqvpn_file_config_t *f, const struct eff_settings *eff,
     for (int i = 0; i < eff->n_paths; i++)
         n_backup += eff->path_backup[i];
     if (n_backup && !sched_backup)
-        fprintf(stderr,
-                "warning: backup paths have no effect with --scheduler %s; "
-                "they are used like any other path\n",
+        LOG_WRN("warning: backup paths have no effect with --scheduler %s; "
+                "they are used like any other path",
                 mqvpn_sched_to_name((mqvpn_scheduler_t)eff->scheduler));
     if (n_backup && n_backup == eff->n_paths)
-        fprintf(stderr, "warning: every path is a backup path; they are used "
-                        "together\n");
+        LOG_WRN("warning: every path is a backup path; they are used "
+                "together");
     for (int i = 0; i < eff->n_paths; i++) {
         cfg->path_ifaces[i] = eff->path_ifaces[i];
         cfg->path_backup[i] = sched_backup && (n_backup ? eff->path_backup[i] : i > 0);
@@ -1142,7 +1158,7 @@ run_client(const struct cli_args *cli, const mqvpn_file_config_t *f,
     char err[512];
     if (check_client_settings(f, eff, cli->connect_str != NULL, host, sizeof(host), &port,
                               err, sizeof(err)) < 0) {
-        fprintf(stderr, "error: %s\n", err);
+        LOG_ERR("error: %s", err);
         return 1;
     }
 
@@ -1154,6 +1170,7 @@ run_client(const struct cli_args *cli, const mqvpn_file_config_t *f,
     build_client_cfg(f, eff, host, port, &cfg);
     if (cli->connect_str) cli_connect_apply(&cfg, &cli->link, cli->tls_server_name);
 #ifdef _WIN32
+    if (cli->service) return win_platform_run_service(&cfg, &k_cfg_source);
     return win_platform_run_client(&cfg, &k_cfg_source);
 #elif defined(__APPLE__)
     return darwin_platform_run_client(&cfg, &k_cfg_source);
@@ -1224,8 +1241,8 @@ static int
 run_server(const mqvpn_file_config_t *f, const struct eff_settings *eff)
 {
     if ((!eff->auth_key || eff->auth_key[0] == '\0') && eff->n_users == 0) {
-        fprintf(stderr, "error: auth is required for server mode (--auth-key or --user)\n"
-                        "       generate one with: mqvpn --genkey\n");
+        LOG_ERR("error: auth is required for server mode (--auth-key or --user)\n"
+                "       generate one with: mqvpn --genkey");
         return 1;
     }
 
@@ -1241,7 +1258,7 @@ run_server(const mqvpn_file_config_t *f, const struct eff_settings *eff)
 #ifdef _WIN32
     return win_platform_run_server(&cfg);
 #elif defined(__APPLE__)
-    fprintf(stderr, "error: server mode is not supported on macOS yet\n");
+    LOG_ERR("error: server mode is not supported on macOS yet");
     return 1;
 #else
     return linux_platform_run_server(&cfg);
@@ -1263,6 +1280,25 @@ main(int argc, char *argv[])
     int rc = parse_args(argc, argv, &cli);
     if (rc >= 0) return rc;
 
+    /* The log file opens before anything else logs. A service has no stderr,
+     * so it logs to a file by default. */
+    const char *log_path = cli.log_file;
+#ifdef _WIN32
+    char svc_log[512];
+    if (!log_path && cli.service) {
+        char why[256];
+        if (win_service_log_path(svc_log, sizeof(svc_log), why, sizeof(why)) < 0) {
+            fprintf(stderr, "error: %s\n", why);
+            return 1;
+        }
+        log_path = svc_log;
+    }
+#endif
+    if (log_path && mqvpn_log_file_open(log_path, MQVPN_LOG_FILE_MAX_BYTES) < 0) {
+        fprintf(stderr, "error: cannot open the log file %s\n", log_path);
+        return 1;
+    }
+
     /* --genkey: generate PSK and exit */
     if (cli.genkey) {
         return mqvpn_auth_genkey() < 0 ? 1 : 0;
@@ -1283,7 +1319,7 @@ main(int argc, char *argv[])
     char err[512];
     struct eff_settings eff;
     if (merge_settings(&cli, &file_cfg, &eff, err, sizeof(err)) < 0) {
-        fprintf(stderr, "error: %s\n", err);
+        LOG_ERR("error: %s", err);
         return 1;
     }
 
@@ -1306,13 +1342,13 @@ main(int argc, char *argv[])
 #endif
 
     if (resolve_names(&file_cfg, &eff, err, sizeof(err)) < 0) {
-        fprintf(stderr, "error: %s\n", err);
+        LOG_ERR("error: %s", err);
         return 1;
     }
     mqvpn_log_set_level(eff.log_level);
 
     if (strcmp(eff.mode, "client") == 0) return run_client(&cli, &file_cfg, &eff);
     if (strcmp(eff.mode, "server") == 0) return run_server(&file_cfg, &eff);
-    fprintf(stderr, "error: --mode must be 'client' or 'server'\n");
+    LOG_ERR("error: --mode must be 'client' or 'server'");
     return 1;
 }

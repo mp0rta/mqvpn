@@ -63,4 +63,14 @@ evutil_socket_t mgmt_listen_fd(const mgmt_listen_t *l);
  */
 void mgmt_listen_close(mgmt_listen_t *l);
 
+#ifdef _WIN32
+#  include <wchar.h>
+/*
+ * Windows: the directory dir (its parent must exist) with the DACL of the
+ * default endpoint directory (SYSTEM and Administrators only): created with
+ * it, or verified when it exists. 0, or -1 with a reason in errbuf.
+ */
+int mgmt_win_ensure_managed_dir(const wchar_t *dir, char *errbuf, size_t errlen);
+#endif
+
 #endif /* MQVPN_MGMT_LISTEN_H */

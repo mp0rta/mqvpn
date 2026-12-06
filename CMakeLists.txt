@@ -576,6 +576,7 @@ add_executable(mqvpn
     src/platform/common/mgmt_obs.c
     src/platform/common/mgmt_provider_common.c
     src/platform/common/session_ctl.c
+    src/platform/common/log_file.c
     src/config.c
     src/compat/getopt.c
     src/qr_term.c
@@ -670,6 +671,11 @@ if(BUILD_TESTING)
     add_executable(test_mgmt_group tests/test_mgmt_group.c src/platform/windows/mgmt_group.c)
     target_include_directories(test_mgmt_group PRIVATE ${CMAKE_SOURCE_DIR}/src/platform/windows)
     add_test(NAME test_mgmt_group COMMAND test_mgmt_group)
+    # Log-file sink and its rotation (the same test runs on Linux and macOS)
+    add_executable(test_log_file tests/test_log_file.c src/platform/common/log_file.c src/log.c)
+    target_include_directories(test_log_file PRIVATE ${CMAKE_SOURCE_DIR}/include
+        ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/src/platform/common)
+    add_test(NAME test_log_file COMMAND test_log_file)
     # CryptoAPI half, driven with an exclusive-root chain engine. Links only
     # what it needs.
     add_executable(test_cert_verify_win tests/test_cert_verify_win.c
@@ -763,7 +769,7 @@ if(BUILD_TESTING)
     endforeach()
     if(MSVC)
         # same gate as the product build; target-scoped options are not inherited
-        foreach(t test_cert_identity test_cert_verify_win test_bind_winsock test_path_readd test_path_line test_clock_source test_mgmt_win_charset test_mgmt_group
+        foreach(t test_cert_identity test_cert_verify_win test_bind_winsock test_path_readd test_path_line test_clock_source test_mgmt_win_charset test_mgmt_group test_log_file
                   test_cmp_error test_cmp_endpoint test_mgmt_dispatch test_mgmt_session test_mgmt_status test_mgmt_paths test_mgmt_stats test_mgmt_events test_mgmt_obs test_mgmt_provider_common test_mgmt_conn test_session_ctl mgmt_endpoint_host mgmt_raw_client)
             target_compile_options(${t} PRIVATE /WX /utf-8)
             target_compile_definitions(${t} PRIVATE _CRT_SECURE_NO_WARNINGS)
@@ -795,6 +801,7 @@ add_executable(mqvpn
     src/platform/posix/status.c
     src/platform/posix/dns_common.c
     ${MQVPN_MGMT_POSIX_SRCS}
+    src/platform/common/log_file.c
     src/config.c
 )
 
@@ -1045,6 +1052,7 @@ add_executable(mqvpn
     src/platform/linux/dns.c
     src/platform/posix/dns_common.c
     ${MQVPN_MGMT_POSIX_SRCS}
+    src/platform/common/log_file.c
     src/config.c
     src/qr_term.c
     src/show_link.c
@@ -1577,10 +1585,12 @@ if(BUILD_TESTING)
     # Every config key reaches the cfg the CLI hands to the platform. The test
     # includes src/config.c and src/main.c to reach the key table and main.c's
     # file-local steps, and defines the platform entry points itself.
-    add_executable(test_cli_cfg tests/test_cli_cfg.c src/cli_connect.c)
+    add_executable(test_cli_cfg tests/test_cli_cfg.c src/cli_connect.c
+        src/platform/common/log_file.c)
     target_link_libraries(test_cli_cfg mqvpn_lib ${XQUIC_LIB} ${SSL_LIB} ${CRYPTO_LIB} dl m stdc++)
     target_include_directories(test_cli_cfg PRIVATE ${CMAKE_SOURCE_DIR}/src
         ${CMAKE_SOURCE_DIR}/src/platform/linux ${CMAKE_SOURCE_DIR}/src/platform/posix
+        ${CMAKE_SOURCE_DIR}/src/platform/common
         ${CMAKE_SOURCE_DIR}/include ${XQUIC_INCLUDE_DIR})
     set_target_properties(test_cli_cfg PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/tests)
     add_test(NAME test_cli_cfg COMMAND test_cli_cfg)
@@ -1856,6 +1866,12 @@ if(NOT WIN32 AND BUILD_TESTING)
     target_include_directories(test_mgmt_group PRIVATE ${CMAKE_SOURCE_DIR}/src/platform/windows)
     set_target_properties(test_mgmt_group PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/tests)
     add_test(NAME test_mgmt_group COMMAND test_mgmt_group)
+    # Log-file sink and its rotation (the same test runs on Windows)
+    add_executable(test_log_file tests/test_log_file.c src/platform/common/log_file.c src/log.c)
+    target_include_directories(test_log_file PRIVATE ${CMAKE_SOURCE_DIR}/include
+        ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/src/platform/common)
+    set_target_properties(test_log_file PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/tests)
+    add_test(NAME test_log_file COMMAND test_log_file)
     add_executable(mgmt_endpoint_host tests/mgmt_endpoint_host.c
         src/platform/common/mgmt_conn.c src/platform/posix/mgmt_listen.c
         src/log.c third_party/yyjson/yyjson.c)

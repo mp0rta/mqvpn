@@ -37,6 +37,8 @@ void mqvpn_log_swap_sink(mqvpn_log_fn fn, void *user_ctx, mqvpn_log_fn *old_fn,
 /* Writes msg as mqvpn_log() does with no sink: timestamp, level and a
  * newline on stderr. No level filter. For a sink that passes lines on. */
 void mqvpn_log_stderr(mqvpn_log_level_t level, const char *msg);
+/* The same line on fp (a sink that writes a file). */
+void mqvpn_log_fprint(FILE *fp, mqvpn_log_level_t level, const char *msg);
 #ifdef _MSC_VER
 void mqvpn_log(mqvpn_log_level_t level, const char *fmt, ...);
 #else

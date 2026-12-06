@@ -148,6 +148,17 @@ struct platform_win_ctx {
 #  define PLATFORM_FATAL_CLOSED       3
 #  define PLATFORM_FATAL_CLEANUP      4
 
+/* How win_platform_run_client() and the service run the same client
+ * (platform_windows.c). on_ready(ctx) is called once, when the management
+ * endpoint is up and the event loop is about to run. service: install no
+ * console Ctrl+C handler, and report the stop to the service control
+ * manager. */
+typedef struct {
+    void (*on_ready)(void *ctx);
+    void *ctx;
+    int service;
+} win_run_hooks_t;
+
 /* mgmt_provider_win.c — fills *out so the management protocol core reads this
  * client. p must outlive the management endpoint. */
 void mgmt_provider_win_init(struct mgmt_provider *out, platform_win_ctx_t *p);
