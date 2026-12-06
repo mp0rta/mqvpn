@@ -115,6 +115,13 @@ src_from_json(const char *json, const mqvpn_client_cfg_t *startup,
     }
     mqvpn_client_cfg_t *c = calloc(1, sizeof(*c));
     char *a = malloc(strlen(s) + 1);
+    if (!c || !a) {
+        snprintf(err, errlen, "out of memory");
+        free(c);
+        free(a);
+        yyjson_doc_free(d);
+        return -1;
+    }
     memcpy(a, s, strlen(s) + 1);
     c->server_addr = a;
     yyjson_doc_free(d);
