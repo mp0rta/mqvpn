@@ -7,7 +7,9 @@
   The label is fixed: the desktop app looks the service up by it.
   mqvpn rotates its own log at 1 MiB to mqvpn-client.log.1 (newsyslog cannot:
   mqvpn keeps writing to the renamed file). The stderr file only catches
-  failures from before the log file opens.
+  failures from before the log file opens. Umask 23 is octal 027: files
+  launchd creates for the job, such as the stderr file, are not readable
+  by other users.
 -->
 <plist version="1.0">
 <dict>
@@ -28,6 +30,8 @@
 		<key>SuccessfulExit</key>
 		<false/>
 	</dict>
+	<key>Umask</key>
+	<integer>23</integer>
 	<key>StandardErrorPath</key>
 	<string>/var/log/mqvpn-client.stderr</string>
 </dict>
