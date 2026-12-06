@@ -14,6 +14,7 @@
 #  include "mgmt_obs.h"
 #  include "mqvpn_internal.h"
 #  include "mgmt_provider_common.h"
+#  include "session_ctl.h"
 #  include "vpn_client.h"
 
 #  include <stdio.h>
@@ -77,7 +78,8 @@ prov_snapshot(void *ctx, mgmt_snapshot_t *out)
     uint64_t now_ms = mgmt_obs_now_ms();
 
     out->pid = (int64_t)GetCurrentProcessId();
-    mgmt_prov_fill_session(out, &p->obs, p->cfg, mgmt_obs_mono_ms(), now_ms);
+    mgmt_prov_fill_session(out, &p->obs, session_ctl_cfg(p->sctl), mgmt_obs_mono_ms(),
+                           now_ms);
     /* client_session_start() fills server_ip_str whether or not routes are managed */
     snprintf(out->server_resolved, sizeof(out->server_resolved), "%s", p->server_ip_str);
 
@@ -109,10 +111,8 @@ prov_snapshot(void *ctx, mgmt_snapshot_t *out)
 }
 
 void
-mgmt_provider_win_init(mgmt_provider_t *out, platform_win_ctx_t *p,
-                       const mqvpn_client_cfg_t *cfg)
+mgmt_provider_win_init(mgmt_provider_t *out, platform_win_ctx_t *p)
 {
-    p->cfg = cfg;
     memset(out, 0, sizeof(*out));
     out->ctx = p;
     out->snapshot = prov_snapshot;
