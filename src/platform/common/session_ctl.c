@@ -89,7 +89,8 @@ do_stop(session_ctl_t *sc)
     if (sc->cleanup_failed) return;
     if (sc->ops->stop(sc->pctx) == 0) return;
     sc->cleanup_failed = 1;
-    LOG_ERR("session control: session cleanup failed, exiting");
+    /* the default mode names it after the loop */
+    if (sc->persistent) LOG_ERR("session control: session cleanup failed, exiting");
     mark_exit(sc);
 }
 
@@ -164,7 +165,6 @@ static int
 c_connect(void *ctx, const char *cfg_json, char *err, size_t errlen)
 {
     session_ctl_t *sc = ctx;
-    LOG_INF("session control: %s requested", "connect");
     if (sc->ops->has_session(sc->pctx) || sc->pending == SC_START ||
         sc->pending == SC_RESTART)
         return CMP_E_SESSION_ACTIVE;
@@ -180,6 +180,7 @@ c_connect(void *ctx, const char *cfg_json, char *err, size_t errlen)
             return CMP_E_CONFIG_INVALID;
         cfg = out;
     }
+    LOG_INF("session control: %s requested", "connect");
     sc->start_cfg = cfg;
     schedule(sc, SC_START);
     return 0;
@@ -201,8 +202,8 @@ static int
 c_reconnect(void *ctx)
 {
     session_ctl_t *sc = ctx;
-    LOG_INF("session control: %s requested", "reconnect");
     if (!sc->ops->has_session(sc->pctx)) return CMP_E_NOT_CONNECTED;
+    LOG_INF("session control: %s requested", "reconnect");
     schedule(sc, SC_RESTART);
     return 0;
 }
