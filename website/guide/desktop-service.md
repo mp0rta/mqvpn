@@ -65,7 +65,7 @@ sudo usermod -aG mqvpn "$USER"
 The release archive contains the launchd file `dev.mp0rta.mqvpn.client.plist`
 and `desktop.conf`. Its `README.txt` shows how to install them.
 
-- Errors from before the log file opens, and messages from the system tools mqvpn runs (for example `route` and `networksetup`), go to `/var/log/mqvpn-client.stderr`.
+- Errors from before the log file opens, and error messages from the system tools mqvpn runs (for example `route` and `networksetup`), go to `/var/log/mqvpn-client.stderr`.
 - If the client keeps stopping with an error, for example because another
   mqvpn client is already running, launchd starts it again about every 10
   seconds. Stop the other client, or remove the service.
