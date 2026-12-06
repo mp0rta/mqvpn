@@ -44,6 +44,13 @@ int ctl_session_open(const ctl_opts_t *o, ctl_sock_t *s, ctl_reply_t *hello);
  * error is already printed. pdoc stays owned by the caller. */
 int ctl_session_call(const ctl_opts_t *o, ctl_sock_t *s, const char *method,
                      yyjson_mut_doc *pdoc, yyjson_mut_val *params, ctl_reply_t *reply);
+/* Calls status.get on one connection every interval_ms until cb returns
+ * non-zero (that value is returned) or deadline_ms passes (returns 8).
+ * deadline_ms 0 = no deadline. Other failures return their exit code, the
+ * error already printed. */
+int ctl_status_poll(const ctl_opts_t *o, ctl_sock_t *s, int interval_ms,
+                    long long deadline_ms,
+                    int (*cb)(yyjson_val *status_result, void *arg), void *arg);
 /* --json: the result on one line. 0, or 1 when it cannot be built. */
 int ctl_print_result_json(yyjson_val *result);
 /* "key: value" per scalar member (prefix + key), nested objects as "a.b"; null is "-". */

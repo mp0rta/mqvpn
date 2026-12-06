@@ -1803,6 +1803,7 @@ if(NOT WIN32 AND BUILD_TESTING)
     add_executable(test_cmp_error tests/test_cmp_error.c src/common/ipc/cmp_error.c)
     add_executable(test_cmp_endpoint tests/test_cmp_endpoint.c src/common/ipc/cmp_endpoint.c)
     add_executable(test_ctl_rpc tests/test_ctl_rpc.c src/cli/ctl_rpc.c src/cli/ctl_sock_posix.c
+                   src/cli/ctl_session.c src/cli/ctl_cmd_version.c
                    src/common/ipc/cmp_error.c third_party/yyjson/yyjson.c)
     add_executable(test_mgmt_dispatch tests/test_mgmt_dispatch.c third_party/yyjson/yyjson.c)
     target_link_libraries(test_mgmt_dispatch mqvpn_mgmt)

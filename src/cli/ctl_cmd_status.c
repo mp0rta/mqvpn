@@ -4,7 +4,6 @@
 #include "ctl_cmd.h"
 
 #include "cmp_error.h"
-#include "cmp_proto.h"
 
 #ifndef _WIN32
 #  include <unistd.h>
@@ -143,8 +142,35 @@ write_failed(const ctl_opts_t *o)
     return 1;
 }
 
-/* One status.get per interval on one connection. The wait is the socket read: nothing
- * is requested meanwhile, so a line arriving then is a protocol error. */
+typedef struct {
+    const ctl_opts_t *o;
+    int tty;
+    int round;
+    watch_prev_t prev;
+} watch_state_t;
+
+static int
+watch_round(yyjson_val *result, void *arg)
+{
+    watch_state_t *w = arg;
+    long long now = ctl_sock_now_ms();
+    int bad = 0;
+    if (w->o->json) {
+        bad = ctl_print_result_json(result) != 0;
+    } else {
+        char rate[96];
+        format_rate(result, now, &w->prev, rate, sizeof(rate));
+        if (w->tty)
+            bad = fputs("\033[H\033[2J", stdout) == EOF;
+        else if (w->round > 0)
+            bad = fputc('\n', stdout) == EOF;
+        if (!bad) print_text(result, rate);
+    }
+    w->round++;
+    if (bad || fflush(stdout) != 0 || ferror(stdout)) return write_failed(w->o);
+    return 0;
+}
+
 static int
 watch(const ctl_opts_t *o, int interval_s)
 {
@@ -154,52 +180,11 @@ watch(const ctl_opts_t *o, int interval_s)
     if (rc != 0) return rc;
     ctl_reply_free(&hello);
 
+    watch_state_t w = {.o = o};
 #ifndef _WIN32
-    int tty = !o->json && isatty(STDOUT_FILENO);
-#else
-    int tty = 0;
+    w.tty = !o->json && isatty(STDOUT_FILENO);
 #endif
-    watch_prev_t prev = {0};
-    for (int round = 0;; round++) {
-        ctl_reply_t r;
-        rc = ctl_session_call(o, &s, "status.get", NULL, NULL, &r);
-        if (rc != 0) break;
-        long long now = ctl_sock_now_ms();
-        int bad = 0;
-        if (o->json) {
-            bad = ctl_print_result_json(r.result) != 0;
-        } else {
-            char rate[96];
-            format_rate(r.result, now, &prev, rate, sizeof(rate));
-            if (tty)
-                bad = fputs("\033[H\033[2J", stdout) == EOF;
-            else if (round > 0)
-                bad = fputc('\n', stdout) == EOF;
-            if (!bad) print_text(r.result, rate);
-        }
-        ctl_reply_free(&r);
-        if (bad || fflush(stdout) != 0 || ferror(stdout)) {
-            rc = write_failed(o);
-            break;
-        }
-
-        const char *line;
-        size_t len;
-        int e =
-            ctl_sock_recv_line(&s, CMP_MAX_RESPONSE_LINE, interval_s * 1000, &line, &len);
-        if (e == CTL_SOCK_E_TIMEOUT) continue;
-        if (e == CTL_SOCK_OK) {
-            ctl_emit_error(o, CMP_E_PROTOCOL_INCOMPATIBLE, "unexpected message", NULL);
-            rc = 9;
-        } else {
-            ctl_emit_error(o, CMP_E_UNAVAILABLE,
-                           e == CTL_SOCK_E_EOF ? "endpoint closed the connection"
-                                               : "connection to the client failed",
-                           NULL);
-            rc = 1;
-        }
-        break;
-    }
+    rc = ctl_status_poll(o, &s, interval_s * 1000, 0, watch_round, &w);
     ctl_sock_close(&s);
     return rc;
 }

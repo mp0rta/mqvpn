@@ -105,6 +105,66 @@ ctl_session_call(const ctl_opts_t *o, ctl_sock_t *s, const char *method,
 }
 
 int
+ctl_status_poll(const ctl_opts_t *o, ctl_sock_t *s, int interval_ms,
+                long long deadline_ms, int (*cb)(yyjson_val *status_result, void *arg),
+                void *arg)
+{
+    int ov = o->timeout_ms_override;
+    int rpc_ms = ov ? ov : CTL_TIMEOUT_DEFAULT_MS;
+    for (;;) {
+        /* the deadline covers the time spent in the call as well */
+        int call_ms = rpc_ms, clipped = 0;
+        if (deadline_ms) {
+            long long left = deadline_ms - ctl_sock_now_ms();
+            if (left <= 0) return 8;
+            if (left < call_ms) {
+                call_ms = (int)left;
+                clipped = 1;
+            }
+        }
+        ctl_reply_t r;
+        ctl_sock_err_t se = CTL_SOCK_OK;
+        int st = ctl_rpc_call(s, 2, "status.get", NULL, NULL, call_ms, &r, &se);
+        if (st == CTL_RPC_E_TIMEOUT && clipped) {
+            ctl_reply_free(&r);
+            return 8;
+        }
+        if (st != CTL_RPC_OK) {
+            int rc = fail(o, (ctl_rpc_status_t)st, se, &r, o->endpoint);
+            ctl_reply_free(&r);
+            return rc;
+        }
+        int rc = cb(r.result, arg);
+        ctl_reply_free(&r);
+        if (rc != 0) return rc;
+
+        int wait_ms = interval_ms;
+        if (deadline_ms) {
+            long long left = deadline_ms - ctl_sock_now_ms();
+            if (left <= 0) return 8;
+            if (left < wait_ms) wait_ms = (int)left;
+        }
+        /* nothing is requested meanwhile, so a line arriving now is a protocol error */
+        const char *line;
+        size_t len;
+        int e = ctl_sock_recv_line(s, CMP_MAX_RESPONSE_LINE, wait_ms, &line, &len);
+        if (e == CTL_SOCK_E_TIMEOUT) {
+            if (deadline_ms && ctl_sock_now_ms() >= deadline_ms) return 8;
+            continue;
+        }
+        if (e == CTL_SOCK_OK) {
+            ctl_emit_error(o, CMP_E_PROTOCOL_INCOMPATIBLE, "unexpected message", NULL);
+            return 9;
+        }
+        ctl_emit_error(o, CMP_E_UNAVAILABLE,
+                       e == CTL_SOCK_E_EOF ? "endpoint closed the connection"
+                                           : "connection to the client failed",
+                       NULL);
+        return 1;
+    }
+}
+
+int
 ctl_oneshot(const ctl_opts_t *o, const char *method, yyjson_mut_doc *pdoc,
             yyjson_mut_val *params, ctl_reply_t *reply)
 {

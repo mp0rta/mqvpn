@@ -4,7 +4,7 @@
 /* mqvpnctl RPC client against a scripted peer on a socketpair (POSIX only). */
 
 #include "cmp_error.h"
-#include "ctl_rpc.h"
+#include "ctl_cmd.h"
 
 #include <signal.h>
 #include <stdio.h>
@@ -458,6 +458,60 @@ rate_bps(void)
     CHECK(ctl_rate_bps(0, UINT64_MAX, 1000, &bps) == 1 && bps == UINT64_MAX);
 }
 
+/* Child that answers the first `answers` status.get requests (-1 = all) with a
+ * connecting session, then reads without answering until EOF. */
+static pid_t
+spawn_status_peer(pair_t *p, int answers)
+{
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (pid == 0) {
+        close((int)p->s.fd);
+        const char *reply = "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"session\":"
+                            "{\"state\":\"connecting\",\"last_error\":null}}}\n";
+        char c;
+        for (int n = 0;;) {
+            ssize_t r = read(p->peer, &c, 1);
+            if (r <= 0) _exit(0);
+            if (c != '\n') continue;
+            if (answers < 0 || n++ < answers)
+                (void)!send(p->peer, reply, strlen(reply), MSG_NOSIGNAL);
+        }
+    }
+    close(p->peer);
+    p->peer = -1;
+    return pid;
+}
+
+static int
+count_rounds(yyjson_val *result, void *arg)
+{
+    (void)result;
+    ++*(int *)arg;
+    return 0;
+}
+
+static void
+poll_deadline(void)
+{
+    ctl_opts_t o = {.endpoint = "test"};
+    for (int silent = 0; silent < 2; silent++) {
+        pair_t p;
+        pair_open(&p);
+        /* polls at ~0, 300, 600, 900 ms; the silent peer leaves the last unanswered */
+        pid_t pid = spawn_status_peer(&p, silent ? 3 : -1);
+        int rounds = 0;
+        long long start = ctl_sock_now_ms();
+        int rc = ctl_status_poll(&o, &p.s, 300, start + 1000, count_rounds, &rounds);
+        long long ms = ctl_sock_now_ms() - start;
+        CHECK(rc == 8);
+        CHECK(ms >= 990 && ms < 2000);
+        CHECK(silent ? rounds == 3 : rounds >= 3);
+        pair_close(&p);
+        waitpid(pid, NULL, 0);
+    }
+}
+
 int
 main(void)
 {
@@ -480,6 +534,7 @@ main(void)
     read_notification_rejects_reply();
     read_notification_timeout();
     read_notification_eof();
+    poll_deadline();
     printf("test_ctl_rpc: all passed\n");
     return 0;
 }
