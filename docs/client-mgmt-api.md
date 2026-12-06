@@ -1192,9 +1192,11 @@ the connection. The others:
   stderr.
 - `connect`, `disconnect` and `reconnect` need a client in persistent mode
   (section 6.14); another client answers `unsupported` (exit code 1).
-  `connect --config FILE` reads `FILE` as a JSON object, at most 60 KiB, and
-  sends it as `config`. A file that cannot be read, is larger, or is not a
-  JSON object is refused before anything is sent (exit code 2, code -32602
+  `connect --config FILE` reads `FILE` as a JSON object and sends it as
+  `config`. The file and `config` as sent are each at most 60 KiB; `config`
+  is written again in compact form and can be longer than the file (`1e9` is
+  sent as `1000000000.0`). A file that cannot be read, is too large, or is
+  not a JSON object is refused before anything is sent (exit code 2, code -32602
   with `--json`, message `cannot read the config file`,
   `config file is too large` or `config file is not a JSON object`). Only
   JSON is accepted, not the INI format.

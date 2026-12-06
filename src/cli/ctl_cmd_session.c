@@ -11,8 +11,11 @@
 
 #define WAIT_TOTAL_MS_DEFAULT 30000
 #define WAIT_INTERVAL_MS      200
-/* leaves room for the rest of the request in one 64 KiB request line */
-#define CONFIG_FILE_MAX (60 * 1024)
+/* The most a --config file may hold, and the most its config may take as sent:
+ * yyjson writes it again, and that can be longer than the file (1e9 is sent as
+ * 1000000000.0). Bounding what is sent leaves room for the rest of the request
+ * in one 64 KiB request line. */
+#define CONFIG_MAX (60 * 1024)
 
 typedef struct {
     const ctl_opts_t *o;
@@ -110,24 +113,32 @@ read_config(const ctl_opts_t *o, const char *path)
         ctl_emit_error(o, CMP_E_INVALID_PARAMS, "cannot read the config file", NULL);
         return NULL;
     }
-    char *buf = malloc(CONFIG_FILE_MAX + 1);
-    size_t n = buf ? fread(buf, 1, CONFIG_FILE_MAX + 1, f) : 0;
+    char *buf = malloc(CONFIG_MAX + 1);
+    size_t n = buf ? fread(buf, 1, CONFIG_MAX + 1, f) : 0;
     int err = ferror(f);
     fclose(f);
     yyjson_doc *d = NULL;
+    char *sent = NULL;
+    int ok = 0;
     if (!buf)
         ctl_emit_error(o, CMP_E_INTERNAL_ERROR, "out of memory", NULL);
     else if (err)
         ctl_emit_error(o, CMP_E_INVALID_PARAMS, "cannot read the config file", NULL);
-    else if (n > CONFIG_FILE_MAX)
+    else if (n > CONFIG_MAX)
         ctl_emit_error(o, CMP_E_INVALID_PARAMS, "config file is too large", NULL);
-    else if (!(d = yyjson_read(buf, n, 0)) || !yyjson_is_obj(yyjson_doc_get_root(d))) {
+    else if (!(d = yyjson_read(buf, n, 0)) || !yyjson_is_obj(yyjson_doc_get_root(d)))
         ctl_emit_error(o, CMP_E_INVALID_PARAMS, "config file is not a JSON object", NULL);
-        yyjson_doc_free(d);
-        d = NULL;
-    }
+    else if (!(sent = yyjson_write(d, 0, &n))) /* the config as the request carries it */
+        ctl_emit_error(o, CMP_E_INTERNAL_ERROR, "out of memory", NULL);
+    else if (n > CONFIG_MAX)
+        ctl_emit_error(o, CMP_E_INVALID_PARAMS, "config file is too large", NULL);
+    else
+        ok = 1;
+    free(sent);
     free(buf);
-    return d;
+    if (ok) return d;
+    yyjson_doc_free(d);
+    return NULL;
 }
 
 int

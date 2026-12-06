@@ -52,6 +52,9 @@
 #   C17  restart after SIGKILL with the DNS override and kill switch applied:
 #        both removed at start, before any connect
 #   C18  default mode: no session capability, session.disconnect is -32006
+#   C19  a --config file under 60 KiB whose config is over 60 KiB as sent
+#        (1e9 is sent as 1000000000.0): exit 2, code -32602, refused before
+#        sending
 #
 # Usage: sudo ./run_client_session_control_test.sh [path-to-mqvpn-binary]
 #        (mqvpnctl is looked up next to the binary)
@@ -505,7 +508,7 @@ CONNECTED='r["session"]["state"] == "connected"'
 CLOSED_CLEAN='r["session"]["state"] == "closed" and r["session"]["last_error"] is None'
 
 # =================================================================
-#  P1: C1-C6, then two SIGINTs while connected (C15)
+#  P1: C1-C6, C19, then two SIGINTs while connected (C15)
 # =================================================================
 
 echo ""
@@ -542,6 +545,11 @@ check_closed_info_since_mark "C4  the disconnect's session.closed is info"
 check_alive "C4  process alive"
 check_no_leftovers "C4  no kill switch, route or DNS override left"
 expect_ctl "C5  disconnect again exits 0" 0 - disconnect
+
+echo ""
+echo "=== C19: a config that grows past 60 KiB as sent ==="
+python3 -c 'import sys; open(sys.argv[1], "w").write("{\"pad\":[" + ",".join(["1e9"] * (59 * 1024 // 4)) + "]}")' "$WORK_DIR/big.json"
+expect_ctl "C19 config over 60 KiB as sent: exit 2, code -32602" 2 -32602 --json connect --config "$WORK_DIR/big.json"
 
 echo ""
 echo "=== C6: connect again, reconnect ==="

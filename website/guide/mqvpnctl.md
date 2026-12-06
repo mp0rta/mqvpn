@@ -184,7 +184,7 @@ State: connected
 ```
 
 - `mqvpnctl connect` connects with the settings the client started with. It waits until the connection is up and prints `State: connected`, or prints why it failed. If the client is already connected, or is trying to reconnect, it fails with `session active`: run `mqvpnctl disconnect` first.
-- `mqvpnctl connect --config FILE` connects with the settings in `FILE` instead. The file must be a JSON client configuration, as described in [Configuration](./configuration), of at most 60 KiB. The INI format is not accepted. The connection uses only the settings in this file and the defaults; the `[ClientManagement]` settings and the log level stay as the client started.
+- `mqvpnctl connect --config FILE` connects with the settings in `FILE` instead. The file must be a JSON client configuration, as described in [Configuration](./configuration), of at most 60 KiB. The same limit applies to the settings as `mqvpnctl` sends them: a number written as `1e9` is sent as `1000000000.0`, so a file with many such numbers can go over it. The INI format is not accepted. The connection uses only the settings in this file and the defaults; the `[ClientManagement]` settings and the log level stay as the client started.
 - `mqvpnctl disconnect` ends the connection, or stops the client trying to reconnect. It does not wait, and it succeeds also when the client is not connected.
 - `mqvpnctl reconnect` ends the connection and connects again with the same settings, then waits like `connect`. It fails with `not connected` when there is no connection to restart.
 
