@@ -345,7 +345,8 @@ fail=0
 # phase treats it as a hard failure.
 #
 # "part1" (Tests 1-1c, 7) and "part2" (Tests 3-6, 8) split the functional
-# phases so CI can run them in parallel jobs; neither runs Test 2.
+# phases so CI can run them in parallel jobs; part1 also runs Test 2 (its
+# sample-floor and lane checks are hard gates on the Debug build too).
 HYBRID_H2_PHASES="${HYBRID_H2_PHASES:-all}"
 case "$HYBRID_H2_PHASES" in
     all | perf | part1 | part2) ;;
@@ -1031,9 +1032,10 @@ bench_stop_vpn
 fi # ← end of functional phases, part 1 (opened before Test 1)
 
 # ─── Test 2: single-path throughput, stream lane within 20% of RAW ───────
-# Runs as diagnostics under "all" (Debug) and as the hard gate under "perf"
-# (Release). See the HYBRID_H2_PHASES block near the top.
-if [ "$HYBRID_H2_PHASES" = all ] || [ "$HYBRID_H2_PHASES" = perf ]; then
+# Runs under "all" and "part1" (Debug: the 20 % ratio is advisory, the sample
+# floor and lane checks still gate) and under "perf" (Release: the ratio gates
+# too). See the HYBRID_H2_PHASES block near the top.
+if [ "$HYBRID_H2_PHASES" != part2 ]; then
 echo ""
 echo "=== Test 2: single-path throughput (stream lane vs RAW) ==="
 IPERF_DURATION_T2=6
