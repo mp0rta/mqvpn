@@ -14,6 +14,8 @@ Files in this archive (keep them together in one directory)
   mqvpn                           client binary (Apache 2.0)
   mqvpnctl                        command-line tool for the client's management socket
   client.conf.example             sample configuration file (INI format)
+  dev.mp0rta.mqvpn.client.plist   launchd file for running the client as a background service
+  desktop.conf                    configuration for the background service
   README.txt                      this file
   LICENSE                         mqvpn license (Apache 2.0)
   NOTICE                          mqvpn and third-party attribution notices
@@ -21,6 +23,7 @@ Files in this archive (keep them together in one directory)
     xquic.txt                     xquic (Apache 2.0), statically linked
     boringssl.txt                 BoringSSL (Apache 2.0 / ISC), statically linked
     libevent.txt                  libevent (BSD-3-Clause), statically linked
+    lwip.txt                      lwIP (BSD-3-Clause), compiled in
 
 Step 1: allow the unsigned binary
 ---------------------------------
@@ -75,6 +78,58 @@ Using a config file (optional)
 
   See the bundled client.conf.example for the INI format. On macOS the
   [Multipath] Path = ... values are BSD interface names (en0, en1, ...).
+
+Running as a background service (optional)
+------------------------------------------
+  As a background service, the client starts at boot. Administrator
+  accounts can then connect, disconnect and check it with mqvpnctl,
+  without sudo. The mqvpn desktop app's installer sets the service up;
+  these are the steps to do it by hand.
+
+    1. Copy mqvpn to a fixed place, for example
+       /usr/local/libexec/mqvpn/mqvpn, and desktop.conf next to it.
+    2. In dev.mp0rta.mqvpn.client.plist, replace @MQVPN_BIN@ with the
+       path to mqvpn and @MQVPN_CONF_DIR@ with the folder that holds
+       desktop.conf. Copy the file to
+       /Library/LaunchDaemons/dev.mp0rta.mqvpn.client.plist
+       (owner root:wheel, mode 644).
+    3. Start the service:
+
+         sudo launchctl bootstrap system /Library/LaunchDaemons/dev.mp0rta.mqvpn.client.plist
+
+    4. Connect, as an administrator account, without sudo:
+
+         ./mqvpnctl connect --config <SETTINGS.json>
+         ./mqvpnctl status
+         ./mqvpnctl disconnect
+
+  To stop and remove it:
+
+    sudo launchctl bootout system/dev.mp0rta.mqvpn.client
+    sudo rm /Library/LaunchDaemons/dev.mp0rta.mqvpn.client.plist
+
+  desktop.conf contains:
+
+    [ClientManagement]
+    Enabled = true
+    Persistent = true
+    SocketGroup = admin
+
+  If the client stops with an error, launchd starts it again, about every
+  10 seconds while it keeps failing (for example, when another mqvpn
+  client is already running). Do not run another mqvpn client while the
+  service runs.
+
+  Log: /var/log/mqvpn-client.log. When it reaches 1 MiB it is renamed to
+  /var/log/mqvpn-client.log.1 (replacing the older one) and a new log
+  starts. Errors from before the log file opens go to
+  /var/log/mqvpn-client.stderr.
+
+  Server certificate: the service checks the server's certificate
+  against /etc/ssl, as mqvpn does when you start it with sudo.
+  SSL_CERT_FILE or SSL_CERT_DIR set in your own shell does not reach the
+  service. For a server whose certificate comes from a private CA, use
+  pin in the settings.
 
 Notes and limitations
 ---------------------

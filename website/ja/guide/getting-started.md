@@ -303,7 +303,7 @@ mqvpn --mode client|server [options]
   --path IFACE           マルチパスインターフェース（複数指定可）
   --auth-key KEY         PSK 認証
   --user NAME:KEY[:IP]   ユーザー個別の PSK。IP でそのユーザーの VPN アドレスを固定（複数指定可、サーバー）
-  --dns ADDR             DNS サーバー（複数指定可）
+  --dns ADDR             DNS サーバーの IP アドレス（複数指定可）
   --tls-server-name NAME TLS SNI / 証明書検証名（クライアント）
   --insecure             信頼されていない証明書を受け入れる（テスト用）
   --tun-name NAME        TUN デバイス名（デフォルト: mqvpn0）
@@ -323,6 +323,8 @@ mqvpn --mode client|server [options]
   --control-addr ADDR    Control API のバインドアドレス（デフォルト: 127.0.0.1）
   --status               サーバーの稼働状況を Control API 経由で表示して終了
   --log-level LVL        ログレベル（debug|info|warn|error）
+  --log-file PATH        ログを端末ではなく PATH に書く
+  --service              Windows のサービスとして動く（Windows、--config と併用）
   --no-reconnect         自動再接続を無効化（クライアント）
   --kill-switch          VPN 外への通信を遮断（クライアント）
   --no-manage-routes     ホストのルーティングテーブルを変更しない（クライアント）
@@ -332,6 +334,8 @@ mqvpn --mode client|server [options]
 ```
 
 `--config` を指定した場合、`--mode` は設定ファイル内容から自動判定されます。CLI 引数は設定ファイルの値を上書きします。
+
+`--log-file PATH` を指定すると、mqvpn はログをそのファイルに書きます。ファイルが 1 MiB に達すると `PATH.1` に名前を変え（古い `PATH.1` は置き換えられます）、新しいファイルに書き始めます。Linux と macOS では、新しく作るログファイルを読めるのは所有者とそのグループだけです。ファイルを開けない場合、mqvpn は起動しません。`--service` は Windows の[デスクトップ用サービス](./desktop-service)で使います。`--log-file` を指定しなければ、ログは `C:\ProgramData\mqvpn\logs\client.log` に書かれます。
 
 ## 次のステップ
 
