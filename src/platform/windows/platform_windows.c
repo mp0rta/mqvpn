@@ -1037,18 +1037,27 @@ ctrl_c_bridge_open(ctrl_c_bridge_t *b, platform_win_ctx_t *ctx)
     evutil_make_socket_nonblocking(b->pair[1]);
     b->ev_wake =
         event_new(ctx->eb, b->pair[0], EV_READ | EV_PERSIST, on_shutdown_wake, ctx);
+    if (!b->ev_wake) {
+        LOG_ERR("event_new for the Ctrl+C bridge failed");
+        evutil_closesocket(b->pair[0]);
+        evutil_closesocket(b->pair[1]);
+        return -1;
+    }
     event_add(b->ev_wake, NULL);
     g_wake_fd = b->pair[1];
     SetConsoleCtrlHandler(console_ctrl_handler, TRUE);
     return 0;
 }
 
-/* Right after the loop, as the session stop did before: a Ctrl+C during the
- * teardown gets the default handling again. */
+/* At process end, after the teardown: a Ctrl+C during it only lands in the
+ * pair, which nothing reads once the loop is gone (the exit is already
+ * requested), instead of killing the process half torn down. */
 static void
 ctrl_c_bridge_close(ctrl_c_bridge_t *b)
 {
     SetConsoleCtrlHandler(console_ctrl_handler, FALSE);
+    /* A handler already in flight may still send on pair[1]; at process end
+     * that is harmless. */
     g_wake_fd = (evutil_socket_t)-1;
     if (b->ev_wake) {
         event_del(b->ev_wake);
@@ -1125,11 +1134,10 @@ win_platform_run_client(const mqvpn_client_cfg_t *cfg,
                 LOG_ERR("exiting: path release refused by the library");
             else if (!persistent && ctx.fatal_error == PLATFORM_FATAL_CLOSED)
                 LOG_ERR("exiting: connection closed");
-            else if (rc)
+            else if (rc && !persistent)
                 LOG_ERR("exiting: tunnel setup failed");
         }
     }
-    ctrl_c_bridge_close(&ctrl_c);
     mgmt_runtime_stop(&mgmt); /* before the client goes: the provider reads it */
     ctx.obs.events = NULL;    /* freed by mgmt_runtime_stop() */
     session_ctl_shutdown(ctx.sctl);
@@ -1140,6 +1148,7 @@ win_platform_run_client(const mqvpn_client_cfg_t *cfg,
     if (session_ctl_exit_code(ctx.sctl)) rc = 1;
 
     session_ctl_free(ctx.sctl);
+    ctrl_c_bridge_close(&ctrl_c);
     event_base_free(ctx.eb);
     return rc;
 }
