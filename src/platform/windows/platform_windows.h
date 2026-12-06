@@ -24,8 +24,8 @@ int win_platform_run_client(const mqvpn_client_cfg_t *cfg,
 /*
  * Run the VPN client as the Windows service "mqvpn": connects to the service
  * control manager (StartServiceCtrlDispatcherW) and runs the client as
- * win_platform_run_client() does, reporting RUNNING once the management
- * endpoint is up. Blocks until the service stops. Returns the client's exit
+ * win_platform_run_client() does, reporting RUNNING when the event loop is
+ * about to run. Blocks until the service stops. Returns the client's exit
  * code, or 1 when not started by the service control manager.
  */
 int win_platform_run_service(const mqvpn_client_cfg_t *cfg,

@@ -624,12 +624,17 @@ on_shutdown_wake(evutil_socket_t fd, short what, void *arg)
     platform_win_ctx_t *p = (platform_win_ctx_t *)arg;
 
     char drain[16];
-    while (recv((SOCKET)fd, drain, sizeof(drain), 0) > 0) {}
+    int n, svc_stop = 0;
+    while ((n = recv((SOCKET)fd, drain, sizeof(drain), 0)) > 0)
+        if (memchr(drain, 's', (size_t)n)) svc_stop = 1;
 
     /* Repeated Ctrl+C while already exiting. Not shutting_down: a failed
      * tunnel setup sets it too, and a Ctrl+C then must still end the process. */
     if (session_ctl_exit_requested(p->sctl)) return;
-    LOG_INF("received Ctrl+C, shutting down...");
+    if (svc_stop)
+        LOG_INF("service stop requested, shutting down...");
+    else
+        LOG_INF("received Ctrl+C, shutting down...");
     /* Breaks the loop itself, with or without a client: a client already in
      * CLOSED or IDLE delivers no transition to do it. */
     session_ctl_request_exit(p->sctl);
@@ -1233,16 +1238,17 @@ svc_ctrl_handler(DWORD control, DWORD event_type, LPVOID event_data, LPVOID ctx)
     (void)ctx;
     if (control == SERVICE_CONTROL_STOP || control == SERVICE_CONTROL_SHUTDOWN) {
         evutil_socket_t fd = g_wake_fd;
-        if (fd != (evutil_socket_t)-1) (void)send((SOCKET)fd, "q", 1, 0);
+        /* 's', not the console's 'q': on_shutdown_wake logs which one it was */
+        if (fd != (evutil_socket_t)-1) (void)send((SOCKET)fd, "s", 1, 0);
         return NO_ERROR;
     }
     if (control == SERVICE_CONTROL_INTERROGATE) return NO_ERROR;
     return ERROR_CALL_NOT_IMPLEMENTED;
 }
 
-/* The service thread: START_PENDING, then RUNNING (on_ready) once the
- * management endpoint is up, STOP_PENDING when the loop has ended, STOPPED
- * with the client's exit code after the teardown. */
+/* The service thread: START_PENDING, then RUNNING (on_ready) when the event
+ * loop is about to run, STOP_PENDING when the loop has ended, STOPPED with
+ * the client's exit code after the teardown. */
 static VOID WINAPI
 svc_main(DWORD argc, LPWSTR *argv)
 {
