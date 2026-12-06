@@ -602,7 +602,10 @@ typedef struct {
 
     /* Redundant mode — appended under ABI 3 (additive struct_size growth;
      * OPTIONAL). paused = 1 when no path can carry the stream alone and
-     * copies stop; 0 when copies resume. Called on the tick thread. */
+     * copies stop; 0 when copies resume. Called on the tick thread. No call
+     * with 0 is made when a connection ends while paused; each new
+     * connection starts unpaused, so a consumer clears its own paused state
+     * when the connection ends. */
     void (*redundant_copies)(int paused, void *user_ctx);
 } mqvpn_client_callbacks_t;
 
