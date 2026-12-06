@@ -32,7 +32,8 @@ mgmt_session_connect(mgmt_call_t *c, yyjson_mut_val **result)
     int rc = ctl->connect(ctl->ctx, cfg_json, c->errbuf, sizeof(c->errbuf));
     free(cfg_json);
     c->errbuf[sizeof(c->errbuf) - 1] = '\0';
-    if (rc != 0 && c->errbuf[0]) c->err_msg = c->errbuf;
+    /* invalid UTF-8 (e.g. cut mid-character) would turn the reply into -32603 */
+    if (rc != 0 && c->errbuf[0] && mgmt_utf8_valid(c->errbuf)) c->err_msg = c->errbuf;
     return empty_result(c, rc, result);
 }
 

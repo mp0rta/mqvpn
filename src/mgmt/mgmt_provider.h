@@ -92,7 +92,7 @@ typedef struct mgmt_provider {
 
 /* Session control. Every op runs on the event loop thread and returns at
  * once: it validates and schedules. Nothing observable happens (no state
- * change, no event) before flush() runs. */
+ * change, no event) before flush() runs. All four ops are required (non-NULL). */
 typedef struct mgmt_control {
     void *ctx;
     /* cfg_json: a JSON object as NUL-terminated text, or NULL = the startup

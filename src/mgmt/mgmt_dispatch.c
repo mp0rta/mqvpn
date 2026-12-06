@@ -23,7 +23,7 @@ mgmt_dispatch_line_ex(const mgmt_method_t *table, size_t n_methods, mgmt_core_t 
     int code = 0;
     *err_code = 0;
 
-    if (core->control && core->control->flush) core->control->flush(core->control->ctx);
+    if (core->control) core->control->flush(core->control->ctx);
     if (!table) table = mgmt_core_methods(core, &n_methods);
 
     int pr = mgmt_rpc_parse(line, len, &req, &code, &eid);

@@ -7,7 +7,7 @@
 
 #include <string.h>
 
-/* The one method table. A capability is advertised iff some row names it. */
+/* The one method table. A capability is advertised iff some usable row names it. */
 static const mgmt_method_t k_table[] = {
     {.name = "system.hello",
      .capability = NULL,

@@ -575,6 +575,26 @@ test_capabilities_from_table(void)
     yyjson_mut_doc_free(doc);
 }
 
+static int
+ctl_noop(void *ctx)
+{
+    (void)ctx;
+    return 0;
+}
+
+static int
+ctl_noop_connect(void *ctx, const char *cfg_json, char *err, size_t errlen)
+{
+    (void)ctx, (void)cfg_json, (void)err, (void)errlen;
+    return 0;
+}
+
+static void
+ctl_noop_flush(void *ctx)
+{
+    (void)ctx;
+}
+
 /* A row that needs a control is usable, and advertised, only when the core has one. */
 static void
 test_usable_needs_control(void)
@@ -583,7 +603,10 @@ test_usable_needs_control(void)
     const mgmt_method_t t[] = {
         {.name = "a", .capability = "x", .fn = h_nop},
         {.name = "b", .capability = "y", .fn = h_nop, .needs_control = 1}};
-    static const mgmt_control_t ctl = {0};
+    static const mgmt_control_t ctl = {.connect = ctl_noop_connect,
+                                       .disconnect = ctl_noop,
+                                       .reconnect = ctl_noop,
+                                       .flush = ctl_noop_flush};
     mgmt_core_t with = {.endpoint_version = "t", .control = &ctl};
     CHECK(mgmt_method_usable(&g_core, &t[0]) && !mgmt_method_usable(&g_core, &t[1]));
     CHECK(mgmt_method_usable(&with, &t[0]) && mgmt_method_usable(&with, &t[1]));
@@ -595,7 +618,6 @@ test_usable_needs_control(void)
     yyjson_mut_doc_free(doc);
 
     mgmt_conn_state_t conn = {.role = MGMT_ROLE_USER, .handshake_done = 1};
-    g_handler_calls = 0;
     yyjson_doc *d =
         run_ex(t, 2, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"b\"}", &conn);
     CHECK(d && err_code(d) == CMP_E_UNSUPPORTED);

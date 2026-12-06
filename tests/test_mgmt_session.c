@@ -199,6 +199,14 @@ connect_error_passthrough(void)
     CHECK(d && err_code(d) == 1015);
     CHECK(d && err_msg(d) && strcmp(err_msg(d), "session active") == 0);
     yyjson_doc_free(d);
+
+    reset();
+    g_f.rc = CMP_E_CONFIG_INVALID;
+    g_f.err = "bad \xC3"; /* cut mid-character */
+    d = call_admin(REQ("session.connect"));
+    CHECK(d && err_code(d) == 1002);
+    CHECK(d && err_msg(d) && strcmp(err_msg(d), "config invalid") == 0);
+    yyjson_doc_free(d);
 }
 
 static void
