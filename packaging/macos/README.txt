@@ -87,7 +87,9 @@ Running as a background service (optional)
   these are the steps to do it by hand.
 
     1. Copy mqvpn to a fixed place, for example
-       /usr/local/libexec/mqvpn/mqvpn, and desktop.conf next to it.
+       /usr/local/libexec/mqvpn/mqvpn, and desktop.conf next to it. The
+       folder that holds them must be owned by root and not writable by
+       other users.
     2. In dev.mp0rta.mqvpn.client.plist, replace @MQVPN_BIN@ with the
        path to mqvpn and @MQVPN_CONF_DIR@ with the folder that holds
        desktop.conf. Copy the file to

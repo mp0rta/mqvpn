@@ -194,8 +194,8 @@ sudo mqvpn --config /etc/mqvpn/server.json
 | `Listen` | Listen address (`HOST:PORT`, server only) | `0.0.0.0:443` |
 | `Subnet` | Client IPv4 pool (server only) | `10.0.0.0/24` |
 | `Subnet6` | Client IPv6 pool (server only). Each client gets the same position in it as in `Subnet`, so it must have room for as many addresses: a prefix length of `/120` or shorter for a `/24`. | — |
-| `TunName` | TUN device name | `mqvpn0` |
-| `DNS` | DNS servers, as IPv4 or IPv6 addresses (comma-separated). A host name is refused and mqvpn does not start | — |
+| `TunName` | TUN device name. On Windows a name containing `"` is refused | `mqvpn0` |
+| `DNS` | DNS servers, as IPv4 or IPv6 addresses (comma-separated). With a host name, the client does not start | — |
 | `LogLevel` | Log level (`debug`, `info`, `warn`, `error`) | `info` |
 | `KillSwitch` | Block traffic outside the VPN tunnel (client only). Also stops applications that bind to a specific network adapter from bypassing the tunnel. On Linux the block starts before the first connection and lasts until the client exits, so it also holds while the client is connecting or reconnecting, and it covers IPv6 even when the tunnel carries only IPv4. It blocks only this computer's own outgoing traffic, not traffic it passes on for other devices, so it is not meant for a router. For as long as the client runs, the computer also stops answering connections from its own network, such as SSH from the LAN. If another program rewrites the firewall (for example a firewall reload), the block is gone until the client next connects or reconnects. With `[ClientManagement] Persistent`, the block ends with each connection and nothing is blocked while the client is not connected. The Linux client needs both `iptables` and `ip6tables` and does not start if it cannot set up the block (`ip6tables` is not needed on a system whose kernel has no IPv6 support). | `false` |
 | `Reconnect` | Enable automatic reconnection (client only) | `true` |

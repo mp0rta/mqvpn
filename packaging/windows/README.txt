@@ -88,8 +88,10 @@ Running mqvpn as a Windows service (optional)
   1. Copy the files of this archive, desktop.conf included, to a folder
      only administrators can change, for example C:\Program Files\mqvpn.
      Do not create C:\ProgramData\mqvpn yourself. mqvpn creates it with
-     the permissions it expects, and does not start if the folder has
-     other permissions.
+     the permissions it expects. If the folder already exists with other
+     permissions, the service does not start, and because the log is kept
+     in that folder, it leaves no log. Delete the folder and start the
+     service again; mqvpn creates it anew.
 
   2. Create the local group "mqvpn" and add the Windows users who may
      control the VPN (in an Administrator PowerShell):
@@ -100,9 +102,9 @@ Running mqvpn as a Windows service (optional)
      A user must sign out and sign in again after being added.
 
   3. Register and start the service. The service name must be "mqvpn".
-     sc.exe needs the space after each "=":
+     In the sc.exe lines, keep the space after each "=":
 
-       sc.exe create mqvpn binPath= "\"C:\Program Files\mqvpn\mqvpn.exe\" --service --config \"C:\Program Files\mqvpn\desktop.conf\"" start= auto
+       New-Service -Name mqvpn -BinaryPathName '"C:\Program Files\mqvpn\mqvpn.exe" --service --config "C:\Program Files\mqvpn\desktop.conf"' -StartupType Automatic
        sc.exe failure mqvpn reset= 86400 actions= restart/5000/restart/5000//
        sc.exe failureflag mqvpn 1
        sc.exe start mqvpn
@@ -116,9 +118,10 @@ Running mqvpn as a Windows service (optional)
        sc.exe query mqvpn
 
      STATE 4 RUNNING means it is ready. START_PENDING means it is still
-     starting. STOPPED with WIN32_EXIT_CODE 1066 means it stopped with an
-     error: SERVICE_EXIT_CODE is mqvpn's exit code, and the reason is in
-     the log.
+     starting. STOPPED with a WIN32_EXIT_CODE other than 0 means it
+     stopped with an error. With 1066, SERVICE_EXIT_CODE is mqvpn's exit
+     code. The reason is normally in the log; if there is no log, see the
+     note about C:\ProgramData\mqvpn in step 1.
 
   5. As a member of the mqvpn group, in a normal PowerShell:
 
@@ -134,13 +137,13 @@ Running mqvpn as a Windows service (optional)
        SocketGroup = mqvpn
 
   Without SocketGroup, only administrators can use mqvpnctl. Do not start
-  mqvpn.exe from a console while the service runs: they share the control
-  socket, and the second one fails.
+  mqvpn.exe from a console while the service runs: only one mqvpn client
+  can run at a time.
 
   The service writes its log to C:\ProgramData\mqvpn\logs\client.log.
   When it reaches 1 MiB it is renamed to client.log.1 (replacing the older
   one) and a new client.log starts. To write it elsewhere, add
-  --log-file <PATH> to binPath. Only administrators can open the log
+  --log-file <PATH> to the command line in -BinaryPathName. Only administrators can open the log
   folder.
 
   Members of the mqvpn group reach the control socket through the

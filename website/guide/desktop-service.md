@@ -48,8 +48,8 @@ sudo usermod -aG mqvpn "$USER"
 
 - After you are added to the `mqvpn` group, sign out and sign in again.
   Until then the app and `mqvpnctl` get `permission denied`.
-- Do not run `mqvpn-client@...` units while the desktop service runs. They
-  use the same tunnel name and the same socket, so one of them fails.
+- Do not run `mqvpn-client@...` units while the desktop service runs. With
+  the default settings they use the same tunnel name, so one of them fails.
 - Upgrading the `mqvpn` package does not restart the desktop service, so an
   update does not drop your VPN connection. The new version runs from the
   next restart of the service or of the computer.
