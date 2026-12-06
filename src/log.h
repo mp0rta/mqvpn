@@ -25,6 +25,11 @@ void mqvpn_log_set_level(mqvpn_log_level_t level);
  * for the static-archive consumers whose stderr goes nowhere (Android
  * JNI -> logcat, iOS extension -> os_log). */
 void mqvpn_log_set_sink(mqvpn_log_fn fn, void *user_ctx);
+/* Sets the sink like mqvpn_log_set_sink() and returns the previous callback
+ * and context in *old_fn and *old_ctx (either may be NULL), so a caller can
+ * capture lines for a while and put the previous sink back. */
+void mqvpn_log_swap_sink(mqvpn_log_fn fn, void *user_ctx, mqvpn_log_fn *old_fn,
+                         void **old_ctx);
 #ifdef _MSC_VER
 void mqvpn_log(mqvpn_log_level_t level, const char *fmt, ...);
 #else

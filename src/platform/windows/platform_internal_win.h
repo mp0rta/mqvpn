@@ -17,6 +17,7 @@
 #  include "mqvpn_bind_winsock.h"
 #  include "tun_wintun.h"
 #  include "../common/mgmt_obs.h"
+#  include "mgmt_win_charset.h"
 
 #  include <winsock2.h>
 #  include <ws2tcpip.h>
@@ -161,8 +162,6 @@ struct platform_win_ctx {
  * endpoint. */
 void mgmt_provider_win_init(struct mgmt_provider *out, platform_win_ctx_t *p,
                             const struct mqvpn_client_cfg_s *cfg);
-/* An ANSI-code-page string as UTF-8 in dst; "" when invalid or it does not fit. */
-void mgmt_win_acp_to_utf8(const char *src, char *dst, size_t dstlen);
 
 /* routing.c */
 int win_setup_routes(platform_win_ctx_t *p);

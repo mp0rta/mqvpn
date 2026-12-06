@@ -4,6 +4,7 @@
 #ifndef MQVPN_VPN_CLIENT_H
 #define MQVPN_VPN_CLIENT_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include "libmqvpn.h"          /* for MQVPN_MAX_PATHS */
@@ -63,6 +64,18 @@ typedef struct mqvpn_client_cfg_s {
     int client_mgmt_socket_mode;          /* permission bits of the socket */
     const char *client_mgmt_socket_group; /* "" = the client's own group */
 } mqvpn_client_cfg_t;
+
+/* Where a session's settings come from, given to the client platform by the
+ * CLI. from_json builds the settings of one session from a client config
+ * object (the keys of a client JSON config file); the result is complete:
+ * defaults plus the object, nothing from the command line or the startup
+ * file except the client_mgmt_* and log_level values of `startup`. 0 = ok
+ * (*out, released with release()); -1 = invalid, err says why (one line). */
+typedef struct {
+    int (*from_json)(const char *json_text, const mqvpn_client_cfg_t *startup,
+                     mqvpn_client_cfg_t **out, char *err, size_t errlen);
+    void (*release)(mqvpn_client_cfg_t *cfg);
+} mqvpn_client_cfg_source_t;
 
 /* CLI → library config bridge (src/platform/client_config_bridge.c): forwards
  * every platform-independent field of `cfg` into `lib_cfg`. Shared by the

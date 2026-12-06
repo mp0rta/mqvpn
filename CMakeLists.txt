@@ -560,6 +560,7 @@ add_executable(mqvpn
     src/platform/client_config_bridge.c
     src/platform/windows/platform_windows.c
     src/platform/windows/mgmt_provider_win.c
+    src/platform/windows/mgmt_win_charset.c
     src/platform/windows/tun_wintun.c
     src/platform/windows/routing.c
     src/platform/windows/firewall.c
@@ -655,6 +656,13 @@ if(BUILD_TESTING)
     endif()
     target_compile_options(test_mgmt_win_afunix PRIVATE /WX /utf-8)
     add_test(NAME test_mgmt_win_afunix COMMAND test_mgmt_win_afunix)
+    # Adapter names between the ANSI code page and UTF-8 (own checks, not
+    # assert(), so the Release CI build is fine).
+    add_executable(test_mgmt_win_charset tests/test_mgmt_win_charset.c
+        src/platform/windows/mgmt_win_charset.c)
+    target_include_directories(test_mgmt_win_charset PRIVATE
+        ${CMAKE_SOURCE_DIR}/src/platform/windows)
+    add_test(NAME test_mgmt_win_charset COMMAND test_mgmt_win_charset)
     # CryptoAPI half, driven with an exclusive-root chain engine. Links only
     # what it needs.
     add_executable(test_cert_verify_win tests/test_cert_verify_win.c
@@ -745,7 +753,7 @@ if(BUILD_TESTING)
     endforeach()
     if(MSVC)
         # same gate as the product build; target-scoped options are not inherited
-        foreach(t test_cert_identity test_cert_verify_win test_bind_winsock test_path_readd test_path_line test_clock_source
+        foreach(t test_cert_identity test_cert_verify_win test_bind_winsock test_path_readd test_path_line test_clock_source test_mgmt_win_charset
                   test_cmp_error test_cmp_endpoint test_mgmt_dispatch test_mgmt_session test_mgmt_status test_mgmt_paths test_mgmt_stats test_mgmt_events test_mgmt_obs test_mgmt_provider_common test_mgmt_conn mgmt_endpoint_host mgmt_raw_client)
             target_compile_options(${t} PRIVATE /WX /utf-8)
             target_compile_definitions(${t} PRIVATE _CRT_SECURE_NO_WARNINGS)

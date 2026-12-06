@@ -35,6 +35,15 @@ mqvpn_log_set_sink(mqvpn_log_fn fn, void *user_ctx)
 }
 
 void
+mqvpn_log_swap_sink(mqvpn_log_fn fn, void *user_ctx, mqvpn_log_fn *old_fn, void **old_ctx)
+{
+    if (old_fn) *old_fn = g_log_sink;
+    if (old_ctx) *old_ctx = g_log_sink_ctx;
+    g_log_sink = fn;
+    g_log_sink_ctx = user_ctx;
+}
+
+void
 mqvpn_log(mqvpn_log_level_t level, const char *fmt, ...)
 {
     if (level < g_log_level) {

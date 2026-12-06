@@ -1002,8 +1002,10 @@ client_session_stop(platform_win_ctx_t *ctx)
 }
 
 int
-win_platform_run_client(const mqvpn_client_cfg_t *cfg)
+win_platform_run_client(const mqvpn_client_cfg_t *cfg,
+                        const mqvpn_client_cfg_source_t *src)
 {
+    (void)src; /* not used yet */
     int rc = 1;
     mgmt_runtime_t mgmt = {0};
     mgmt_provider_t prov;

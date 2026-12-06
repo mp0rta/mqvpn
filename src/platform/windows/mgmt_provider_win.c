@@ -49,21 +49,6 @@ prov_reorder_stats(void *ctx, mgmt_reorder_stats_t *out)
     return mgmt_prov_reorder_stats(((platform_win_ctx_t *)ctx)->client, out);
 }
 
-/* An ANSI-code-page string (adapter names come from the configuration, command line or
- * file, and are only passed to Wintun) as UTF-8; "" when it is not valid in that code
- * page or does not fit dst. */
-void
-mgmt_win_acp_to_utf8(const char *src, char *dst, size_t dstlen)
-{
-    WCHAR w[IFNAMSIZ];
-    dst[0] = '\0';
-    if (!src[0]) return;
-    if (MultiByteToWideChar(CP_ACP, MB_ERR_INVALID_CHARS, src, -1, w, (int)IFNAMSIZ) == 0)
-        return;
-    if (WideCharToMultiByte(CP_UTF8, 0, w, -1, dst, (int)dstlen, NULL, NULL) == 0)
-        dst[0] = '\0';
-}
-
 /* "a.b.c.d:port" or "[v6]:port"; "" when the socket has no usable address. */
 static void
 fmt_local_address(SOCKET sock, char *buf, size_t len)

@@ -18,7 +18,8 @@
  * Run the VPN client using the libmqvpn API + Windows platform layer.
  * Blocks until shutdown (Ctrl+C). Returns 0 on clean exit.
  */
-int win_platform_run_client(const mqvpn_client_cfg_t *cfg);
+int win_platform_run_client(const mqvpn_client_cfg_t *cfg,
+                            const mqvpn_client_cfg_source_t *src);
 
 /*
  * Run the VPN server using the libmqvpn API + Windows platform layer.

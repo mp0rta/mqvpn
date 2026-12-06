@@ -794,8 +794,10 @@ client_session_stop(platform_ctx_t *ctx)
 }
 
 int
-darwin_platform_run_client(const mqvpn_client_cfg_t *cfg)
+darwin_platform_run_client(const mqvpn_client_cfg_t *cfg,
+                           const mqvpn_client_cfg_source_t *src)
 {
+    (void)src; /* not used yet */
     /* stdout/stderr may be a pipe (`mqvpn ... | tee log`). Ctrl-C delivers
      * SIGINT to the whole foreground process group, so the pipe reader can
      * die before our graceful shutdown finishes logging — and with SIGPIPE

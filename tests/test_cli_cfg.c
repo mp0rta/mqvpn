@@ -12,12 +12,16 @@
  * A key the cfg builders forget changes neither cfg and fails here instead of
  * being dropped silently. Both units are included so the test reaches their
  * file-local table and functions; the platform entry points are defined below.
+ *
+ * The from_json_* cases check the settings of one session built from a JSON
+ * object (client_cfg_from_json in src/main.c).
  */
 #undef NDEBUG
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "../src/config.c"
 #define main mqvpn_cli_main /* the test has its own main() */
@@ -206,8 +210,10 @@ dump(const void *cfg, const struct field *fields, size_t n)
 }
 
 int
-linux_platform_run_client(const mqvpn_client_cfg_t *cfg)
+linux_platform_run_client(const mqvpn_client_cfg_t *cfg,
+                          const mqvpn_client_cfg_source_t *src)
 {
+    assert(src == &k_cfg_source);
     g_dump = dump(cfg, client_fields, sizeof(client_fields) / sizeof(client_fields[0]));
     return 0;
 }
@@ -244,11 +250,12 @@ run_mode(const mqvpn_file_config_t *f, const char *mode)
     char *argv[] = {"mqvpn", "--mode", (char *)mode, NULL};
     struct cli_args cli;
     struct eff_settings eff;
+    char err[512];
     optind = 0; /* glibc: start a new scan */
     assert(parse_args(3, argv, &cli) < 0);
-    assert(merge_settings(&cli, f, &eff) == 0);
+    assert(merge_settings(&cli, f, &eff, err, sizeof(err)) == 0);
     assert(pick_mode(&cli, f, &eff) == 0);
-    assert(resolve_names(f, &eff) == 0);
+    assert(resolve_names(f, &eff, err, sizeof(err)) == 0);
     g_dump = NULL;
     int rc =
         strcmp(mode, "client") == 0 ? run_client(&cli, f, &eff) : run_server(f, &eff);
@@ -276,11 +283,12 @@ run_client_rc(const mqvpn_file_config_t *f, char **dumped)
     char *argv[] = {"mqvpn", "--mode", "client", NULL};
     struct cli_args cli;
     struct eff_settings eff;
+    char err[512];
     optind = 0;
     assert(parse_args(3, argv, &cli) < 0);
-    assert(merge_settings(&cli, f, &eff) == 0);
+    assert(merge_settings(&cli, f, &eff, err, sizeof(err)) == 0);
     assert(pick_mode(&cli, f, &eff) == 0);
-    assert(resolve_names(f, &eff) == 0);
+    assert(resolve_names(f, &eff, err, sizeof(err)) == 0);
     g_dump = NULL;
     int rc = run_client(&cli, f, &eff);
     *dumped = g_dump;
@@ -360,6 +368,304 @@ set_other_value(mqvpn_file_config_t *f, const cfg_key_desc_t *d, const char *key
     }
 }
 
+/* ---- one session's settings from a JSON object ---- */
+
+#define KEY "S3cr3tK3y-value"
+#define PIN "I7FvtHlDziB1xdZGyn_LS3mEDKTQoCGvgGp4_4HRzvM"
+
+static void
+fail(const char *name, const char *why)
+{
+    fprintf(stderr, "FAIL %s: %s\n", name, why);
+    g_fail++;
+}
+
+/* The startup cfg's process keys as the defaults give them. */
+static mqvpn_client_cfg_t
+default_startup(void)
+{
+    return (mqvpn_client_cfg_t){
+        .log_level = MQVPN_LOG_INFO,
+        .client_mgmt_endpoint = "",
+        .client_mgmt_socket_mode = 0660,
+        .client_mgmt_socket_group = "",
+    };
+}
+
+static char *
+dump_client(const mqvpn_client_cfg_t *cfg)
+{
+    return dump(cfg, client_fields, sizeof(client_fields) / sizeof(client_fields[0]));
+}
+
+/* from_json for json; *err is set on failure. Returns the rc. */
+static int
+from_json(const char *json, const mqvpn_client_cfg_t *startup, mqvpn_client_cfg_t **out,
+          char *err, size_t errlen)
+{
+    mqvpn_client_cfg_t def = default_startup();
+    err[0] = '\0';
+    *out = NULL;
+    return k_cfg_source.from_json(json, startup ? startup : &def, out, err, errlen);
+}
+
+static void
+test_from_json_minimal(void)
+{
+    const char *json = "{\"server_addr\":\"vpn.example.com:443\",\"auth_key\":\"k\"}";
+    char path[] = "/tmp/test_cli_cfg_XXXXXX";
+    int fd = mkstemp(path);
+    assert(fd >= 0);
+    assert(write(fd, json, strlen(json)) == (ssize_t)strlen(json));
+    close(fd);
+    mqvpn_file_config_t f;
+    mqvpn_config_defaults(&f);
+    assert(mqvpn_config_load(&f, path) == 0);
+    unlink(path);
+    char *want = run_mode(&f, "client");
+
+    mqvpn_client_cfg_t *cfg;
+    char err[256];
+    if (from_json(json, NULL, &cfg, err, sizeof(err)) != 0) {
+        fail("from_json_minimal", err);
+        free(want);
+        return;
+    }
+    char *got = dump_client(cfg);
+    if (strcmp(cfg->server_addr, "vpn.example.com") != 0 || cfg->server_port != 443)
+        fail("from_json_minimal", "server address");
+    if (cfg->scheduler != MQVPN_SCHED_WLB) fail("from_json_minimal", "scheduler");
+    if (strcmp(got, want) != 0) {
+        fprintf(stderr, "from_json:\n%s\n--config:\n%s\n", got, want);
+        fail("from_json_minimal", "differs from the cfg --config gives");
+    }
+    free(got);
+    free(want);
+    k_cfg_source.release(cfg);
+}
+
+static void
+test_from_json_non_default_names(void)
+{
+    mqvpn_client_cfg_t *cfg;
+    char err[256];
+    if (from_json("{\"server_addr\":\"h:1\",\"scheduler\":\"minrtt\",\"cc\":\"bbr\","
+                  "\"redundant\":true,\"redundant_ports\":\"4200,9000\"}",
+                  NULL, &cfg, err, sizeof(err)) != 0) {
+        fail("from_json_non_default_names", err);
+        return;
+    }
+    if (cfg->scheduler != MQVPN_SCHED_MINRTT || cfg->cc != MQVPN_CC_BBR ||
+        !cfg->redundant || cfg->n_redundant_ports != 2 ||
+        cfg->redundant_ports[0] != 4200 || cfg->redundant_ports[1] != 9000)
+        fail("from_json_non_default_names", "values");
+    k_cfg_source.release(cfg);
+}
+
+/* Each json fails; err is non-empty, holds needle (if any) and never the key. */
+static void
+expect_fail(const char *name, const char *json, const char *needle)
+{
+    mqvpn_client_cfg_t *cfg;
+    char err[256];
+    int rc = from_json(json, NULL, &cfg, err, sizeof(err));
+    if (rc != -1 || cfg) {
+        fail(name, "accepted");
+        if (cfg) k_cfg_source.release(cfg);
+        return;
+    }
+    if (!err[0]) fail(name, "empty err");
+    if (needle && !strstr(err, needle)) {
+        fprintf(stderr, "  err: %s (wanted %s)\n", err, needle);
+        fail(name, "err lacks the expected word");
+    }
+    if (strstr(err, KEY)) fail(name, "err holds the auth key");
+}
+
+static void
+test_from_json_failures(void)
+{
+    expect_fail("from_json_bad_names scheduler",
+                "{\"server_addr\":\"h:1\",\"auth_key\":\"" KEY
+                "\",\"scheduler\":\"nope\"}",
+                NULL);
+    expect_fail("from_json_bad_names cc",
+                "{\"server_addr\":\"h:1\",\"auth_key\":\"" KEY "\",\"cc\":\"nope\"}",
+                NULL);
+    expect_fail("from_json_mode_server_rejected",
+                "{\"server_addr\":\"h:1\",\"auth_key\":\"" KEY "\",\"mode\":\"server\"}",
+                NULL);
+    expect_fail("from_json_mode_server_rejected listen",
+                "{\"server_addr\":\"h:1\",\"auth_key\":\"" KEY
+                "\",\"listen\":\"0.0.0.0:443\"}",
+                NULL);
+    expect_fail("from_json_no_server", "{}", "server");
+    expect_fail("from_json_no_server key", "{\"auth_key\":\"" KEY "\"}", "server");
+    expect_fail("from_json_bad_hostport",
+                "{\"server_addr\":\"nohost\",\"auth_key\":\"" KEY "\"}", NULL);
+    expect_fail("from_json_pin_with_insecure",
+                "{\"server_addr\":\"h:1\",\"auth_key\":\"" KEY
+                "\",\"insecure\":true,\"pin\":\"" PIN "\"}",
+                "pin");
+    expect_fail("from_json_not_json", "{", "invalid JSON");
+    expect_fail("from_json_not_json key", "{\"auth_key\":\"" KEY "\"", "invalid JSON");
+    expect_fail("from_json_bad_bool",
+                "{\"server_addr\":\"h:1\",\"auth_key\":\"" KEY "\",\"insecure\":\"" KEY
+                "\"}",
+                NULL);
+    expect_fail("from_json_bad_redundant_ports",
+                "{\"server_addr\":\"h:1\",\"auth_key\":\"" KEY
+                "\",\"redundant\":true,\"redundant_ports\":\"x\"}",
+                NULL);
+}
+
+static void
+test_from_json_mode_client_ok(void)
+{
+    mqvpn_client_cfg_t *cfg;
+    char err[256];
+    if (from_json("{\"server_addr\":\"h:1\",\"mode\":\"client\"}", NULL, &cfg, err,
+                  sizeof(err)) != 0) {
+        fail("from_json_mode_client_ok", err);
+        return;
+    }
+    k_cfg_source.release(cfg);
+}
+
+static void
+test_from_json_unknown_key_ignored(void)
+{
+    mqvpn_client_cfg_t *cfg;
+    char err[256];
+    if (from_json("{\"server_addr\":\"h:1\",\"no_such_key\":1}", NULL, &cfg, err,
+                  sizeof(err)) != 0) {
+        fail("from_json_unknown_key_ignored", err);
+        return;
+    }
+    k_cfg_source.release(cfg);
+}
+
+struct sink_rec {
+    int n_wrn, n_inf;
+};
+
+static void
+rec_sink(mqvpn_log_level_t level, const char *msg, void *ctx)
+{
+    struct sink_rec *r = ctx;
+    (void)msg;
+    if (level == MQVPN_LOG_WARN) r->n_wrn++;
+    if (level == MQVPN_LOG_INFO) r->n_inf++;
+}
+
+static void
+test_from_json_does_not_touch_log_level(void)
+{
+    struct sink_rec r = {0};
+    mqvpn_log_fn old_fn;
+    void *old_ctx;
+    mqvpn_log_swap_sink(rec_sink, &r, &old_fn, &old_ctx);
+    mqvpn_log_set_level(MQVPN_LOG_WARN);
+    mqvpn_client_cfg_t *cfg;
+    char err[256];
+    int rc = from_json("{\"server_addr\":\"h:1\",\"log_level\":\"error\"}", NULL, &cfg,
+                       err, sizeof(err));
+    if (rc == 0) k_cfg_source.release(cfg);
+    rc = from_json("{\"server_addr\":\"h:1\",\"log_level\":\"debug\"}", NULL, &cfg, err,
+                   sizeof(err));
+    if (rc == 0) k_cfg_source.release(cfg);
+    LOG_WRN("probe");
+    LOG_INF("probe");
+    mqvpn_log_set_level(MQVPN_LOG_INFO);
+    mqvpn_log_swap_sink(old_fn, old_ctx, NULL, NULL);
+    if (r.n_wrn != 1 || r.n_inf != 0) fail("from_json_does_not_touch_log_level", "level");
+}
+
+static void
+test_from_json_keeps_process_keys(void)
+{
+    mqvpn_client_cfg_t st = default_startup();
+    st.client_mgmt_enabled = 1;
+    st.client_mgmt_persistent = 1;
+    st.log_level = MQVPN_LOG_DEBUG;
+    st.client_mgmt_endpoint = "/run/x.sock";
+    mqvpn_client_cfg_t *cfg;
+    char err[256];
+    if (from_json("{\"server_addr\":\"h:1\",\"client_mgmt_enabled\":false,"
+                  "\"client_mgmt_endpoint\":\"/tmp/other\",\"log_level\":\"error\"}",
+                  &st, &cfg, err, sizeof(err)) != 0) {
+        fail("from_json_keeps_process_keys", err);
+        return;
+    }
+    if (cfg->client_mgmt_enabled != 1 || cfg->client_mgmt_persistent != 1 ||
+        cfg->log_level != MQVPN_LOG_DEBUG ||
+        strcmp(cfg->client_mgmt_endpoint, "/run/x.sock") != 0)
+        fail("from_json_keeps_process_keys", "values");
+    k_cfg_source.release(cfg);
+
+    /* keys of the wrong type are ignored too, not refused */
+    if (from_json("{\"server_addr\":\"h:1\",\"client_mgmt_enabled\":0,\"log_level\":7}",
+                  &st, &cfg, err, sizeof(err)) != 0) {
+        fail("from_json_ignored_key_bad_type", err);
+        return;
+    }
+    if (cfg->client_mgmt_enabled != 1 || cfg->log_level != MQVPN_LOG_DEBUG)
+        fail("from_json_ignored_key_bad_type", "values");
+    k_cfg_source.release(cfg);
+}
+
+static void
+test_from_json_storage_is_owned(void)
+{
+    char *buf = strdup("{\"server_addr\":\"own.example:443\",\"auth_key\":\"owned-key\","
+                       "\"paths\":[\"eth9\"],\"dns\":[\"192.0.2.53\"]}");
+    size_t len = strlen(buf);
+    mqvpn_client_cfg_t *cfg;
+    char err[256];
+    int rc = from_json(buf, NULL, &cfg, err, sizeof(err));
+    memset(buf, 'X', len);
+    free(buf);
+    if (rc != 0) {
+        fail("from_json_storage_is_owned", err);
+        return;
+    }
+    if (strcmp(cfg->server_addr, "own.example") != 0 ||
+        strcmp(cfg->auth_key, "owned-key") != 0 || cfg->n_paths != 1 ||
+        strcmp(cfg->path_ifaces[0], "eth9") != 0 || cfg->n_dns != 1 ||
+        strcmp(cfg->dns_servers[0], "192.0.2.53") != 0)
+        fail("from_json_storage_is_owned", "values");
+    k_cfg_source.release(cfg);
+}
+
+static void
+noop_sink(mqvpn_log_level_t level, const char *msg, void *ctx)
+{
+    (void)level, (void)msg, (void)ctx;
+}
+
+static void
+test_from_json_restores_log_sink(void)
+{
+    int tag;
+    mqvpn_log_fn old_fn, fn;
+    void *old_ctx, *ctx;
+    mqvpn_log_swap_sink(noop_sink, &tag, &old_fn, &old_ctx);
+    mqvpn_client_cfg_t *cfg;
+    char err[256];
+    if (from_json("{\"server_addr\":\"h:1\"}", NULL, &cfg, err, sizeof(err)) == 0)
+        k_cfg_source.release(cfg);
+    else
+        fail("from_json_restores_log_sink", err);
+    mqvpn_log_swap_sink(noop_sink, &tag, &fn, &ctx);
+    if (fn != noop_sink || ctx != &tag) fail("from_json_restores_log_sink", "after ok");
+    if (from_json("{", NULL, &cfg, err, sizeof(err)) == 0) {
+        fail("from_json_restores_log_sink", "accepted");
+        k_cfg_source.release(cfg);
+    }
+    mqvpn_log_swap_sink(old_fn, old_ctx, &fn, &ctx);
+    if (fn != noop_sink || ctx != &tag) fail("from_json_restores_log_sink", "after fail");
+}
+
 int
 main(void)
 {
@@ -402,6 +708,15 @@ main(void)
     free(base_server);
     test_persistent_requires_enabled();
     test_persistent_without_server();
+    test_from_json_minimal();
+    test_from_json_non_default_names();
+    test_from_json_failures();
+    test_from_json_mode_client_ok();
+    test_from_json_unknown_key_ignored();
+    test_from_json_does_not_touch_log_level();
+    test_from_json_keeps_process_keys();
+    test_from_json_storage_is_owned();
+    test_from_json_restores_log_sink();
     printf("test_cli_cfg: %zu keys, %d failed\n", n_keys, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

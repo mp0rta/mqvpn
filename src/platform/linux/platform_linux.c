@@ -773,8 +773,10 @@ client_session_stop(platform_ctx_t *ctx)
 }
 
 int
-linux_platform_run_client(const mqvpn_client_cfg_t *cfg)
+linux_platform_run_client(const mqvpn_client_cfg_t *cfg,
+                          const mqvpn_client_cfg_source_t *src)
 {
+    (void)src; /* not used yet */
     mqvpn_ignore_sigpipe();
 
     int rc = 1;
