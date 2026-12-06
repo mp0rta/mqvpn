@@ -52,8 +52,9 @@ int ctl_session_call(const ctl_opts_t *o, ctl_sock_t *s, const char *method,
 /* Calls status.get on one connection every interval_ms until cb returns
  * non-zero (that value is returned) or deadline_ms (ctl_sock_now_ms() time)
  * passes (returns 8, printed like any timeout, the time spent in calls
- * included). deadline_ms 0 = no deadline. Other failures return their exit
- * code, the error already printed. */
+ * included). A call may wait until deadline_ms; with deadline_ms 0 (no
+ * deadline) it waits --timeout or the default step. Other failures return their
+ * exit code, the error already printed. */
 int ctl_status_poll(const ctl_opts_t *o, ctl_sock_t *s, int interval_ms,
                     long long deadline_ms,
                     int (*cb)(yyjson_val *status_result, void *arg), void *arg);

@@ -8,6 +8,7 @@
 #include "cmp_proto.h"
 
 #include <inttypes.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -128,8 +129,11 @@ ctl_status_poll(const ctl_opts_t *o, ctl_sock_t *s, int interval_ms,
                 void *arg)
 {
     for (;;) {
-        /* the deadline covers the time spent in the call as well */
-        int call_ms = until_deadline(deadline_ms, step_ms(o, CTL_TIMEOUT_DEFAULT_MS));
+        /* With a deadline, a call may take all the time left: the client answers the
+         * first status.get after session.connect only once the session start (name
+         * resolution included) has run. */
+        int call_ms = deadline_ms ? until_deadline(deadline_ms, INT_MAX)
+                                  : step_ms(o, CTL_TIMEOUT_DEFAULT_MS);
         if (!call_ms) break;
         ctl_reply_t r;
         ctl_sock_err_t se = CTL_SOCK_OK;

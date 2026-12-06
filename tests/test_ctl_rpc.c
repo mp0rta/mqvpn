@@ -459,9 +459,10 @@ rate_bps(void)
 }
 
 /* Child that answers the first `answers` status.get requests (-1 = all) with a
- * connecting session, then reads without answering until EOF. */
+ * connecting session, each delay_ms after it arrives, then reads without answering
+ * until EOF. */
 static pid_t
-spawn_status_peer(pair_t *p, int answers)
+spawn_status_peer(pair_t *p, int answers, int delay_ms)
 {
     pid_t pid = fork();
     CHECK(pid >= 0);
@@ -474,8 +475,10 @@ spawn_status_peer(pair_t *p, int answers)
             ssize_t r = read(p->peer, &c, 1);
             if (r <= 0) _exit(0);
             if (c != '\n') continue;
-            if (answers < 0 || n++ < answers)
-                (void)!send(p->peer, reply, strlen(reply), MSG_NOSIGNAL);
+            if (answers >= 0 && n++ >= answers) continue;
+            struct timespec d = {delay_ms / 1000, (delay_ms % 1000) * 1000000L};
+            nanosleep(&d, NULL);
+            (void)!send(p->peer, reply, strlen(reply), MSG_NOSIGNAL);
         }
     }
     close(p->peer);
@@ -529,7 +532,7 @@ poll_deadline(void)
         pair_t p;
         pair_open(&p);
         /* polls at ~0, 300, 600, 900 ms; the silent peer leaves the last unanswered */
-        pid_t pid = spawn_status_peer(&p, silent ? 3 : -1);
+        pid_t pid = spawn_status_peer(&p, silent ? 3 : -1, 0);
         int rounds = 0;
         long long start = ctl_sock_now_ms();
         stderr_begin();
@@ -543,6 +546,34 @@ poll_deadline(void)
         pair_close(&p);
         waitpid(pid, NULL, 0);
     }
+}
+
+static int
+stop_round(yyjson_val *result, void *arg)
+{
+    (void)result;
+    ++*(int *)arg;
+    return 7;
+}
+
+/* Without --timeout, a status.get answered after the default step but before the
+ * deadline is not a timeout (connect's first one waits for the session start). */
+static void
+poll_slow_answer(void)
+{
+    ctl_opts_t o = {.endpoint = "test"};
+    pair_t p;
+    pair_open(&p);
+    pid_t pid = spawn_status_peer(&p, -1, CTL_TIMEOUT_DEFAULT_MS + 500);
+    int rounds = 0;
+    long long start = ctl_sock_now_ms();
+    o.deadline_ms = start + CTL_TIMEOUT_DEFAULT_MS + 3000;
+    int rc = ctl_status_poll(&o, &p.s, 300, o.deadline_ms, stop_round, &rounds);
+    long long ms = ctl_sock_now_ms() - start;
+    CHECK(rc == 7 && rounds == 1);
+    CHECK(ms >= CTL_TIMEOUT_DEFAULT_MS + 490);
+    pair_close(&p);
+    waitpid(pid, NULL, 0);
 }
 
 /* o.deadline_ms caps a call that would otherwise wait the full default timeout. */
@@ -623,6 +654,7 @@ main(void)
     read_notification_timeout();
     read_notification_eof();
     poll_deadline();
+    poll_slow_answer();
     call_deadline();
     wait_verdict();
     printf("test_ctl_rpc: all passed\n");
