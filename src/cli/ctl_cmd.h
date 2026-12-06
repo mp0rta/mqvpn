@@ -27,6 +27,9 @@ int ctl_cmd_status(const ctl_opts_t *o, int argc, char **argv);
 int ctl_cmd_paths(const ctl_opts_t *o, int argc, char **argv);
 int ctl_cmd_stats(const ctl_opts_t *o, int argc, char **argv);
 int ctl_cmd_events(const ctl_opts_t *o, int argc, char **argv);
+int ctl_cmd_connect(const ctl_opts_t *o, int argc, char **argv);
+int ctl_cmd_disconnect(const ctl_opts_t *o, int argc, char **argv);
+int ctl_cmd_reconnect(const ctl_opts_t *o, int argc, char **argv);
 
 #ifdef _WIN32
 /* argv and getenv are in the ANSI code page; the endpoint code takes UTF-8.
@@ -45,12 +48,23 @@ int ctl_session_open(const ctl_opts_t *o, ctl_sock_t *s, ctl_reply_t *hello);
 int ctl_session_call(const ctl_opts_t *o, ctl_sock_t *s, const char *method,
                      yyjson_mut_doc *pdoc, yyjson_mut_val *params, ctl_reply_t *reply);
 /* Calls status.get on one connection every interval_ms until cb returns
- * non-zero (that value is returned) or deadline_ms passes (returns 8).
- * deadline_ms 0 = no deadline. Other failures return their exit code, the
- * error already printed. */
+ * non-zero (that value is returned) or deadline_ms (ctl_sock_now_ms() time)
+ * passes (returns 8, printed like any timeout, the time spent in calls
+ * included). deadline_ms 0 = no deadline. Other failures return their exit
+ * code, the error already printed. */
 int ctl_status_poll(const ctl_opts_t *o, ctl_sock_t *s, int interval_ms,
                     long long deadline_ms,
                     int (*cb)(yyjson_val *status_result, void *arg), void *arg);
+typedef enum {
+    CTL_WAIT_PENDING = 0,
+    CTL_WAIT_CONNECTED,       /* exit 0 */
+    CTL_WAIT_FAILED,          /* exit 6, print last_error */
+    CTL_WAIT_FAILED_RETRYING, /* exit 6, print last_error and "the client keeps retrying"
+                               */
+    CTL_WAIT_CANCELLED        /* exit 6, "cancelled" */
+} ctl_wait_verdict_t;
+/* From one status.get result. */
+ctl_wait_verdict_t ctl_session_wait_verdict(yyjson_val *status_result);
 /* --json: the result on one line. 0, or 1 when it cannot be built. */
 int ctl_print_result_json(yyjson_val *result);
 /* "key: value" per scalar member (prefix + key), nested objects as "a.b"; null is "-". */

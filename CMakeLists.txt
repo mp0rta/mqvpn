@@ -530,7 +530,7 @@ if(NOT ANDROID_CROSS_COMPILE)
     add_executable(mqvpnctl
         src/cli/ctl_main.c src/cli/ctl_rpc.c src/cli/ctl_session.c
         src/cli/ctl_cmd_version.c src/cli/ctl_cmd_status.c src/cli/ctl_cmd_paths.c
-        src/cli/ctl_cmd_stats.c src/cli/ctl_cmd_events.c
+        src/cli/ctl_cmd_stats.c src/cli/ctl_cmd_events.c src/cli/ctl_cmd_session.c
         ${MQVPN_CTL_SOCK_SRC}
         src/common/ipc/cmp_error.c src/common/ipc/cmp_endpoint.c
         third_party/yyjson/yyjson.c)

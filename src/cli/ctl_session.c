@@ -104,31 +104,28 @@ ctl_session_call(const ctl_opts_t *o, ctl_sock_t *s, const char *method,
     return rc;
 }
 
+/* The time left before deadline_ms, capped at cap_ms; 0 = passed. */
+static int
+until_deadline(long long deadline_ms, int cap_ms)
+{
+    if (!deadline_ms) return cap_ms;
+    long long left = deadline_ms - ctl_sock_now_ms();
+    return left <= 0 ? 0 : left < cap_ms ? (int)left : cap_ms;
+}
+
 int
 ctl_status_poll(const ctl_opts_t *o, ctl_sock_t *s, int interval_ms,
                 long long deadline_ms, int (*cb)(yyjson_val *status_result, void *arg),
                 void *arg)
 {
     int ov = o->timeout_ms_override;
-    int rpc_ms = ov ? ov : CTL_TIMEOUT_DEFAULT_MS;
     for (;;) {
         /* the deadline covers the time spent in the call as well */
-        int call_ms = rpc_ms, clipped = 0;
-        if (deadline_ms) {
-            long long left = deadline_ms - ctl_sock_now_ms();
-            if (left <= 0) return 8;
-            if (left < call_ms) {
-                call_ms = (int)left;
-                clipped = 1;
-            }
-        }
+        int call_ms = until_deadline(deadline_ms, ov ? ov : CTL_TIMEOUT_DEFAULT_MS);
+        if (!call_ms) break;
         ctl_reply_t r;
         ctl_sock_err_t se = CTL_SOCK_OK;
         int st = ctl_rpc_call(s, 2, "status.get", NULL, NULL, call_ms, &r, &se);
-        if (st == CTL_RPC_E_TIMEOUT && clipped) {
-            ctl_reply_free(&r);
-            return 8;
-        }
         if (st != CTL_RPC_OK) {
             int rc = fail(o, (ctl_rpc_status_t)st, se, &r, o->endpoint);
             ctl_reply_free(&r);
@@ -138,20 +135,13 @@ ctl_status_poll(const ctl_opts_t *o, ctl_sock_t *s, int interval_ms,
         ctl_reply_free(&r);
         if (rc != 0) return rc;
 
-        int wait_ms = interval_ms;
-        if (deadline_ms) {
-            long long left = deadline_ms - ctl_sock_now_ms();
-            if (left <= 0) return 8;
-            if (left < wait_ms) wait_ms = (int)left;
-        }
+        int wait_ms = until_deadline(deadline_ms, interval_ms);
+        if (!wait_ms) break;
         /* nothing is requested meanwhile, so a line arriving now is a protocol error */
         const char *line;
         size_t len;
         int e = ctl_sock_recv_line(s, CMP_MAX_RESPONSE_LINE, wait_ms, &line, &len);
-        if (e == CTL_SOCK_E_TIMEOUT) {
-            if (deadline_ms && ctl_sock_now_ms() >= deadline_ms) return 8;
-            continue;
-        }
+        if (e == CTL_SOCK_E_TIMEOUT) continue;
         if (e == CTL_SOCK_OK) {
             ctl_emit_error(o, CMP_E_PROTOCOL_INCOMPATIBLE, "unexpected message", NULL);
             return 9;
@@ -162,6 +152,22 @@ ctl_status_poll(const ctl_opts_t *o, ctl_sock_t *s, int interval_ms,
                        NULL);
         return 1;
     }
+    /* the same error as a call that runs out of time */
+    return fail(o, CTL_RPC_E_TIMEOUT, CTL_SOCK_E_TIMEOUT, NULL, o->endpoint);
+}
+
+ctl_wait_verdict_t
+ctl_session_wait_verdict(yyjson_val *status_result)
+{
+    yyjson_val *sess = yyjson_obj_get(status_result, "session");
+    yyjson_val *state = yyjson_obj_get(sess, "state");
+    yyjson_val *le = yyjson_obj_get(sess, "last_error");
+    if (yyjson_equals_str(state, "connected")) return CTL_WAIT_CONNECTED;
+    if (yyjson_is_obj(le))
+        return yyjson_equals_str(state, "reconnecting") ? CTL_WAIT_FAILED_RETRYING
+                                                        : CTL_WAIT_FAILED;
+    if (yyjson_equals_str(state, "closed")) return CTL_WAIT_CANCELLED;
+    return CTL_WAIT_PENDING;
 }
 
 int

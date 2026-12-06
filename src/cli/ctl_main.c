@@ -33,6 +33,9 @@ static const ctl_command_t commands[] = {
     {"paths", ctl_cmd_paths, "list paths; \"paths show HANDLE|IFACE\" shows one"},
     {"stats", ctl_cmd_stats, "show traffic counters; \"stats reorder|hybrid\" for more"},
     {"events", ctl_cmd_events, "list events; --since N, --type PATTERN, --follow"},
+    {"connect", ctl_cmd_connect, "start a session and wait; --config FILE, --no-wait"},
+    {"disconnect", ctl_cmd_disconnect, "stop the session"},
+    {"reconnect", ctl_cmd_reconnect, "restart the session and wait; --no-wait"},
 };
 
 static void
@@ -42,7 +45,7 @@ usage(FILE *f)
                "\n"
                "Commands:\n");
     for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++)
-        fprintf(f, "  %-9s %s\n", commands[i].name, commands[i].help);
+        fprintf(f, "  %-10s %s\n", commands[i].name, commands[i].help);
     fprintf(f, "\n"
                "Options:\n"
                "  --endpoint EP   management socket (default: $MQVPN_CLIENT_ENDPOINT or "

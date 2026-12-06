@@ -512,6 +512,41 @@ poll_deadline(void)
     }
 }
 
+static ctl_wait_verdict_t
+verdict_of(const char *json)
+{
+    yyjson_doc *d = yyjson_read(json, strlen(json), 0);
+    CHECK(d != NULL);
+    ctl_wait_verdict_t v = ctl_session_wait_verdict(yyjson_doc_get_root(d));
+    yyjson_doc_free(d);
+    return v;
+}
+
+#define LE "{\"code\":1004,\"message\":\"server unreachable\"}"
+
+static void
+wait_verdict(void)
+{
+    CHECK(verdict_of("{\"session\":{\"state\":\"connected\",\"last_error\":null}}") ==
+          CTL_WAIT_CONNECTED);
+    /* connected wins over a stale last_error */
+    CHECK(verdict_of("{\"session\":{\"state\":\"connected\",\"last_error\":" LE "}}") ==
+          CTL_WAIT_CONNECTED);
+    CHECK(verdict_of("{\"session\":{\"state\":\"reconnecting\",\"last_error\":" LE
+                     "}}") == CTL_WAIT_FAILED_RETRYING);
+    CHECK(verdict_of("{\"session\":{\"state\":\"closed\",\"last_error\":" LE "}}") ==
+          CTL_WAIT_FAILED);
+    CHECK(verdict_of("{\"session\":{\"state\":\"authenticating\",\"last_error\":" LE
+                     "}}") == CTL_WAIT_FAILED);
+    CHECK(verdict_of("{\"session\":{\"state\":\"closed\",\"last_error\":null}}") ==
+          CTL_WAIT_CANCELLED);
+    CHECK(verdict_of("{\"session\":{\"state\":\"connecting\",\"last_error\":null}}") ==
+          CTL_WAIT_PENDING);
+    CHECK(verdict_of("{\"session\":{\"state\":\"reconnecting\",\"last_error\":null}}") ==
+          CTL_WAIT_PENDING);
+    CHECK(verdict_of("{}") == CTL_WAIT_PENDING);
+}
+
 int
 main(void)
 {
@@ -535,6 +570,7 @@ main(void)
     read_notification_timeout();
     read_notification_eof();
     poll_deadline();
+    wait_verdict();
     printf("test_ctl_rpc: all passed\n");
     return 0;
 }
