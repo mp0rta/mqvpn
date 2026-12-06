@@ -441,6 +441,7 @@ Lets the `mqvpnctl` tool talk to a running client over a local socket. Off by de
 | Key | Description | Default |
 |---|---|---|
 | `Enabled` | Start the management socket (`client_mgmt_enabled` in JSON) | `false` |
+| `Persistent` | Keep the client running when a connection ends, and start connections with `mqvpnctl connect` (`client_mgmt_persistent`). `[Server] Address` may then be left out. Requires `Enabled`. Anyone who can connect to the socket can start a connection with settings of their own, including the server, DNS servers and routes, so choose `SocketGroup` with care | `false` |
 | `Endpoint` | Socket path (`client_mgmt_endpoint`). Empty means the system default: `/run/mqvpn/client.sock` on Linux, `/var/run/mqvpn/client.sock` on macOS, `%ProgramData%\mqvpn\client.sock` on Windows. The directory must be owned by root (or the user mqvpn runs as) and not writable by group or others; otherwise the socket is not created | empty |
 | `SocketMode` | File mode of the socket, octal (`client_mgmt_socket_mode`). Ignored on Windows | `0660` |
 | `SocketGroup` | Group that owns the socket and, with the default mode, may connect (`client_mgmt_socket_group`). Empty uses the group the client runs as: `root` under systemd, `wheel` under launchd. Ignored on Windows | empty |

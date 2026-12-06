@@ -593,6 +593,8 @@ static const cfg_key_desc_t cfg_keys[] = {
     CFG_STR(SEC_CONTROL, "Listen", "control_listen", control_listen),
     /* [ClientManagement] — client-side management IPC (off by default) */
     CFG_BOOL(SEC_CLIENT_MGMT, "Enabled", "client_mgmt_enabled", client_mgmt_enabled),
+    CFG_BOOL(SEC_CLIENT_MGMT, "Persistent", "client_mgmt_persistent",
+             client_mgmt_persistent),
     CFG_STR(SEC_CLIENT_MGMT, "Endpoint", "client_mgmt_endpoint", client_mgmt_endpoint),
     {SEC_CLIENT_MGMT, "SocketMode", "client_mgmt_socket_mode", CFGK_FILE_MODE,
      CFGK_OFF(client_mgmt_socket_mode), 0, 0, NULL, 0, 0, NULL},

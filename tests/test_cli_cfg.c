@@ -38,6 +38,7 @@ static const char *const client_only[] = {
     "request_server_scheduler",
     "recv_rate_limit",
     "client_mgmt_enabled",
+    "client_mgmt_persistent",
     "client_mgmt_endpoint",
     "client_mgmt_socket_mode",
     "client_mgmt_socket_group",
@@ -82,6 +83,7 @@ struct field {
 
 static const struct field client_fields[] = {
     CN(client_mgmt_enabled),
+    CN(client_mgmt_persistent),
     CS(client_mgmt_endpoint),
     CN(client_mgmt_socket_mode),
     CS(client_mgmt_socket_group),
@@ -254,13 +256,70 @@ run_mode(const mqvpn_file_config_t *f, const char *mode)
     return g_dump;
 }
 
-/* The defaults, plus what each mode needs to start. */
+/* The defaults, plus what each mode needs to start. [ClientManagement]
+ * Enabled is on so the row that turns Persistent on also starts. */
 static void
 base_config(mqvpn_file_config_t *f)
 {
     mqvpn_config_defaults(f);
     snprintf(f->server_addr, sizeof(f->server_addr), "192.0.2.1:443");
     snprintf(f->auth_key, sizeof(f->auth_key), "base-key");
+    f->client_mgmt_enabled = 1;
+}
+
+/* Runs `mqvpn --mode client` like run_mode() and returns run_client()'s exit
+ * code; *dumped is the cfg the platform received, or NULL if it was not
+ * reached (the caller frees it). */
+static int
+run_client_rc(const mqvpn_file_config_t *f, char **dumped)
+{
+    char *argv[] = {"mqvpn", "--mode", "client", NULL};
+    struct cli_args cli;
+    struct eff_settings eff;
+    optind = 0;
+    assert(parse_args(3, argv, &cli) < 0);
+    assert(merge_settings(&cli, f, &eff) == 0);
+    assert(pick_mode(&cli, f, &eff) == 0);
+    assert(resolve_names(f, &eff) == 0);
+    g_dump = NULL;
+    int rc = run_client(&cli, f, &eff);
+    *dumped = g_dump;
+    return rc;
+}
+
+/* Persistent needs Enabled: without it the client refuses to start. */
+static void
+test_persistent_requires_enabled(void)
+{
+    mqvpn_file_config_t f;
+    base_config(&f);
+    f.client_mgmt_enabled = 0;
+    f.client_mgmt_persistent = 1;
+    char *d;
+    if (run_client_rc(&f, &d) != 1 || d) {
+        fprintf(stderr, "FAIL persistent_requires_enabled: the client started\n");
+        g_fail++;
+    }
+    free(d);
+}
+
+/* A persistent client starts without a server: the platform gets "" and 0. */
+static void
+test_persistent_without_server(void)
+{
+    mqvpn_file_config_t f;
+    base_config(&f);
+    f.server_addr[0] = '\0';
+    f.client_mgmt_persistent = 1;
+    char *d;
+    int rc = run_client_rc(&f, &d);
+    if (rc != 0 || !d || !strstr(d, "\nserver_addr=,\n") ||
+        !strstr(d, "\nserver_port=00000000\n")) {
+        fprintf(stderr, "FAIL persistent_without_server: rc=%d cfg=\n%s\n", rc,
+                d ? d : "(not reached)");
+        g_fail++;
+    }
+    free(d);
 }
 
 /* Stores a valid value other than the current one into the field of row d. */
@@ -341,6 +400,8 @@ main(void)
     }
     free(base_client);
     free(base_server);
+    test_persistent_requires_enabled();
+    test_persistent_without_server();
     printf("test_cli_cfg: %zu keys, %d failed\n", n_keys, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

@@ -621,8 +621,9 @@ pick_mode(const struct cli_args *cli, const mqvpn_file_config_t *f,
     if (!eff->mode) {
         if (cli->config_path) {
             eff->mode = f->is_server ? "server" : "client";
-            /* Client mode needs server address */
-            if (!f->is_server && eff->server[0] == '\0') {
+            /* Client mode needs server address, unless it waits for one over
+             * the management IPC */
+            if (!f->is_server && !f->client_mgmt_persistent && eff->server[0] == '\0') {
                 fprintf(
                     stderr,
                     "error: config has no [Server] Address and no --mode specified\n");
@@ -772,6 +773,7 @@ build_client_cfg(const mqvpn_file_config_t *f, const struct eff_settings *eff,
 {
     *cfg = (mqvpn_client_cfg_t){
         .client_mgmt_enabled = f->client_mgmt_enabled,
+        .client_mgmt_persistent = f->client_mgmt_persistent,
         .client_mgmt_endpoint = f->client_mgmt_endpoint,
         .client_mgmt_socket_mode = f->client_mgmt_socket_mode,
         .client_mgmt_socket_group = f->client_mgmt_socket_group,
@@ -853,14 +855,21 @@ static int
 run_client(const struct cli_args *cli, const mqvpn_file_config_t *f,
            const struct eff_settings *eff)
 {
+    if (f->client_mgmt_persistent && !f->client_mgmt_enabled) {
+        fprintf(stderr, "error: Persistent requires [ClientManagement] Enabled\n");
+        return 1;
+    }
     char host[256] = "";
     int port = 0;
+    int have_server = eff->server && eff->server[0] != '\0';
     if (!cli->connect_str) { /* the link supplies the address itself */
-        if (!eff->server || eff->server[0] == '\0') {
+        if (!have_server && !f->client_mgmt_persistent) {
             fprintf(stderr, "error: --server is required for client mode\n");
             return 1;
         }
-        if (parse_host_port(eff->server, host, sizeof(host), &port, "server") < 0) {
+        /* A persistent client with no server is given one over the IPC. */
+        if (have_server &&
+            parse_host_port(eff->server, host, sizeof(host), &port, "server") < 0) {
             return 1;
         }
     }

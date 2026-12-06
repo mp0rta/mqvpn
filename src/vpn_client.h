@@ -58,6 +58,7 @@ typedef struct mqvpn_client_cfg_s {
     int tun_offload;              /* [Advanced] TunOffload; default 1 */
     int tun_gro;                  /* [Advanced] TunGro; default 1 */
     int client_mgmt_enabled;      /* [ClientManagement] Enabled; default 0 */
+    int client_mgmt_persistent;   /* [ClientManagement] Persistent; default 0 */
     const char *client_mgmt_endpoint;     /* "" = OS default path */
     int client_mgmt_socket_mode;          /* permission bits of the socket */
     const char *client_mgmt_socket_group; /* "" = the client's own group */
