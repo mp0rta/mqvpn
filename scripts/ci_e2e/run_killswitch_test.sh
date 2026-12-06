@@ -279,15 +279,17 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
     sleep 1
 done
 # No server on this port, and the running kill switch drops the attempt.
-ip netns exec vpn-client "$MQVPN" --mode client --server "${SERVER_ADDR}:4499" \
+# Started under another name: the running client is recognised by its pid,
+# not by what the two binaries are called.
+ln -s "$MQVPN" "${WORK_DIR}/mqvpn-other"
+ip netns exec vpn-client "${WORK_DIR}/mqvpn-other" --mode client --server "${SERVER_ADDR}:4499" \
     --auth-key "$PSK" --insecure --log-level debug > "${WORK_DIR}/client_other.log" 2>&1 &
 OTHER_PID=$!
 sleep 2
-kill "$OTHER_PID" 2>/dev/null || true
-wait "$OTHER_PID" 2>/dev/null || true
+stop_and_check_sanitizer "$OTHER_PID" "second client" "${WORK_DIR}/client_other.log"
 if [ "$(ks_rules | awk -v c=":MQVPN-KS-${CLIENT_PID}" '$1 == c' | wc -l)" -ne 2 ] ||
         ip netns exec vpn-client ping -c 1 -W 1 192.168.100.2 >/dev/null 2>&1 ||
-        ! grep -q "kill switch of another running client (pid ${CLIENT_PID})" \
+        ! grep -q "kill switch MQVPN-KS-${CLIENT_PID} is kept, pid ${CLIENT_PID} is running" \
             "${WORK_DIR}/client_other.log"; then
     echo "=== Running client: FAIL — its kill switch was touched or not reported ==="
     ks_rules
