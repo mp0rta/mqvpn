@@ -21,7 +21,6 @@
 #  include "net_mon.h"
 #  include "cert_verify.h"
 #  include "log.h"
-#  include "mgmt_events.h"
 #  include "mgmt_runtime.h"
 #  include "platform/path_line.h"
 #  include "mqvpn_internal.h" /* mqvpn_config_apply_hybrid (INI [Hybrid] bridge) */
@@ -1008,6 +1007,7 @@ win_platform_run_client(const mqvpn_client_cfg_t *cfg)
     int rc = 1;
     mgmt_runtime_t mgmt = {0};
     mgmt_provider_t prov;
+    mgmt_runtime_opts_t mgmt_opts = {.cfg = cfg, .provider = &prov};
     platform_win_ctx_t ctx = {0};
     client_ctx_reset(&ctx);
 
@@ -1022,15 +1022,11 @@ win_platform_run_client(const mqvpn_client_cfg_t *cfg)
      * loop runs, so it opens only once the loop is about to run; a failure is
      * logged and the VPN carries on without it. */
     ctx.obs.started_mono_ms = mgmt_obs_mono_ms();
-    if (cfg->client_mgmt_enabled) {
-        ctx.obs.events = mgmt_events_new(); /* NULL: events.* answer UNAVAILABLE */
-        mgmt_events_emit(ctx.obs.events, mgmt_obs_now_ms(), MGMT_SEV_INFO,
-                         "client.started", "Client started", NULL, NULL);
-    }
+    ctx.obs.events = mgmt_runtime_init(&mgmt, cfg, mgmt_obs_now_ms());
     mgmt_provider_win_init(&prov, &ctx, cfg);
 
     if (client_session_start(&ctx, cfg) == 0) {
-        mgmt_runtime_start(&mgmt, ctx.eb, cfg, &prov, ctx.obs.events);
+        mgmt_runtime_start(&mgmt, ctx.eb, &mgmt_opts);
         LOG_INF("entering event loop...");
         event_base_dispatch(ctx.eb);
         rc = ctx.fatal_error ? 1 : 0;
@@ -1042,9 +1038,7 @@ win_platform_run_client(const mqvpn_client_cfg_t *cfg)
             LOG_ERR("exiting: tunnel setup failed");
     }
     mgmt_runtime_stop(&mgmt); /* before the client goes: the provider reads it */
-    mgmt_events_free(
-        ctx.obs.events); /* after the endpoint: its connections hold streams */
-    ctx.obs.events = NULL;
+    ctx.obs.events = NULL;    /* freed by mgmt_runtime_stop() */
     if (!ctx.client) {
         client_ctx_reset(&ctx);
     } else if (client_session_stop(&ctx) < 0) {
