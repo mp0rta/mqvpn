@@ -570,6 +570,7 @@ add_executable(mqvpn
     src/platform/windows/cert_identity.c
     src/platform/windows/cert_verify.c
     src/platform/windows/mgmt_listen.c
+    src/platform/windows/mgmt_group.c
     src/platform/common/mgmt_conn.c
     src/platform/common/mgmt_runtime.c
     src/platform/common/mgmt_obs.c
@@ -665,6 +666,10 @@ if(BUILD_TESTING)
     target_include_directories(test_mgmt_win_charset PRIVATE
         ${CMAKE_SOURCE_DIR}/src/platform/windows)
     add_test(NAME test_mgmt_win_charset COMMAND test_mgmt_win_charset)
+    # SocketGroup verdict (portable C; the same test runs on Linux and macOS)
+    add_executable(test_mgmt_group tests/test_mgmt_group.c src/platform/windows/mgmt_group.c)
+    target_include_directories(test_mgmt_group PRIVATE ${CMAKE_SOURCE_DIR}/src/platform/windows)
+    add_test(NAME test_mgmt_group COMMAND test_mgmt_group)
     # CryptoAPI half, driven with an exclusive-root chain engine. Links only
     # what it needs.
     add_executable(test_cert_verify_win tests/test_cert_verify_win.c
@@ -729,7 +734,7 @@ if(BUILD_TESTING)
         src/mqvpn_util.c src/log.c third_party/yyjson/yyjson.c)
     add_executable(mgmt_endpoint_host tests/mgmt_endpoint_host.c
         src/platform/common/mgmt_conn.c src/platform/windows/mgmt_listen.c
-        src/log.c third_party/yyjson/yyjson.c)
+        src/platform/windows/mgmt_group.c src/log.c third_party/yyjson/yyjson.c)
     add_executable(mgmt_raw_client tests/mgmt_raw_client.c src/cli/ctl_sock_win.c)
     target_link_libraries(mgmt_raw_client ws2_32)
     foreach(t test_mgmt_conn test_session_ctl mgmt_endpoint_host)
@@ -758,7 +763,7 @@ if(BUILD_TESTING)
     endforeach()
     if(MSVC)
         # same gate as the product build; target-scoped options are not inherited
-        foreach(t test_cert_identity test_cert_verify_win test_bind_winsock test_path_readd test_path_line test_clock_source test_mgmt_win_charset
+        foreach(t test_cert_identity test_cert_verify_win test_bind_winsock test_path_readd test_path_line test_clock_source test_mgmt_win_charset test_mgmt_group
                   test_cmp_error test_cmp_endpoint test_mgmt_dispatch test_mgmt_session test_mgmt_status test_mgmt_paths test_mgmt_stats test_mgmt_events test_mgmt_obs test_mgmt_provider_common test_mgmt_conn test_session_ctl mgmt_endpoint_host mgmt_raw_client)
             target_compile_options(${t} PRIVATE /WX /utf-8)
             target_compile_definitions(${t} PRIVATE _CRT_SECURE_NO_WARNINGS)
@@ -1837,6 +1842,11 @@ if(NOT WIN32 AND BUILD_TESTING)
         src/mqvpn_util.c src/log.c third_party/yyjson/yyjson.c)
     target_link_libraries(test_session_ctl mqvpn_mgmt ${EVENT_LIB})
     add_executable(test_mgmt_listen tests/test_mgmt_listen.c tests/test_mgmt_listen_real.c src/log.c)
+    # Windows SocketGroup verdict (portable C)
+    add_executable(test_mgmt_group tests/test_mgmt_group.c src/platform/windows/mgmt_group.c)
+    target_include_directories(test_mgmt_group PRIVATE ${CMAKE_SOURCE_DIR}/src/platform/windows)
+    set_target_properties(test_mgmt_group PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/tests)
+    add_test(NAME test_mgmt_group COMMAND test_mgmt_group)
     add_executable(mgmt_endpoint_host tests/mgmt_endpoint_host.c
         src/platform/common/mgmt_conn.c src/platform/posix/mgmt_listen.c
         src/log.c third_party/yyjson/yyjson.c)
