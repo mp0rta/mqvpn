@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  LaunchDaemon template for the resident desktop client. The installer
+  replaces @MQVPN_BIN@ and @MQVPN_CONF_DIR@ with the installed paths and
+  copies the result to /Library/LaunchDaemons/dev.mp0rta.mqvpn.client.plist.
+  The label is fixed: the desktop app looks the service up by it.
+  mqvpn rotates its own log at 1 MiB to mqvpn-client.log.1 (newsyslog cannot:
+  mqvpn keeps writing to the renamed file). The stderr file only catches
+  failures from before the log file opens.
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>dev.mp0rta.mqvpn.client</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>@MQVPN_BIN@</string>
+		<string>--config</string>
+		<string>@MQVPN_CONF_DIR@/desktop.conf</string>
+		<string>--log-file</string>
+		<string>/var/log/mqvpn-client.log</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<key>StandardErrorPath</key>
+	<string>/var/log/mqvpn-client.stderr</string>
+</dict>
+</plist>

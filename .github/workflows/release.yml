@@ -326,6 +326,8 @@ jobs:
           cp build/mqvpn                 "$STAGING/"
           cp build/mqvpnctl              "$STAGING/"
           cp packaging/macos/README.txt  "$STAGING/"
+          cp packaging/macos/dev.mp0rta.mqvpn.client.plist "$STAGING/"
+          cp packaging/desktop/desktop-macos.conf "$STAGING/desktop.conf"
           cp systemd/client.conf.example "$STAGING/"
           cp LICENSE "$STAGING/"
           cp NOTICE  "$STAGING/"
@@ -344,6 +346,14 @@ jobs:
             echo "::error::macOS tarball is missing mqvpnctl"
             exit 1
           fi
+          listing=$(tar tzf "mqvpn_${VERSION}_darwin_${{ matrix.arch }}.tar.gz")
+          for f in ./dev.mp0rta.mqvpn.client.plist ./desktop.conf; do
+            if ! grep -qxF "$f" <<< "$listing"; then
+              echo "::error::macOS tarball is missing $f"
+              printf '%s\n' "$listing"
+              exit 1
+            fi
+          done
 
       - name: Verify license files in tarball (macOS)
         if: matrix.os == 'darwin'

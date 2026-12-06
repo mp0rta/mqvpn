@@ -1064,6 +1064,9 @@ jobs:
                      test_mgmt_provider_common test_mgmt_conn test_mgmt_listen test_mgmt_group test_log_file test_ctl_rpc test_session_ctl \
             -j "$(sysctl -n hw.ncpu)"
 
+      - name: Lint the LaunchDaemon template
+        run: plutil -lint packaging/macos/dev.mp0rta.mqvpn.client.plist
+
       - name: Verify artifacts
         run: |
           ls -l build-darwin/libmqvpn.a build-darwin/*.dylib build-darwin/mqvpn
