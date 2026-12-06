@@ -446,7 +446,7 @@ Lets the `mqvpnctl` tool talk to a running client over a local socket. Off by de
 | `SocketMode` | File mode of the socket, octal (`client_mgmt_socket_mode`). Ignored on Windows | `0660` |
 | `SocketGroup` | Group that owns the socket and, with the default mode, may connect (`client_mgmt_socket_group`). Empty uses the group the client runs as: `root` under systemd, `wheel` under launchd. Ignored on Windows | empty |
 
-If the socket cannot be created, the client logs the reason and keeps running without it.
+If the socket cannot be created, the client logs the reason and keeps running without it. With `Persistent = true` it logs `persistent mode needs the management endpoint` and exits instead, because it could not be told to connect.
 
 ## MTU Guidelines
 

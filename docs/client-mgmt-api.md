@@ -817,7 +817,8 @@ from the events (section 8):
 - `session.state` reads anything other than `connected` and
   `session.last_error` is not `null`: this attempt failed. With reconnection
   enabled the state is `reconnecting` and the client keeps trying; otherwise
-  it is `closed`.
+  it is `closed`. A failure the client does not retry (1003, 1005, 1014,
+  described below) reads `closed` even with reconnection enabled.
 - `session.state` reads `closed` and `session.last_error` is `null`: the
   session was stopped on request (for example by another program's
   `session.disconnect`) before it connected.
@@ -869,13 +870,12 @@ The whole request line, `config` included, is at most 64 KiB (section 1).
 |------|------|
 | -32602 `invalid params` | `config` is present and is not an object. `error.data.details.param` is `"config"`. |
 | 1002 `CONFIG_INVALID` | The settings are not valid. The message is the first line of the reason, as the client prints it at startup. It uses the startup wording, which names command-line options (for example `--server is required for client mode` when `config` has no `server_addr`), and it can contain values the caller sent; it never contains `auth_key`. Without `config`, a startup configuration with no server address gives `no server address in the startup configuration`. |
-| 1015 `SESSION_ACTIVE` | A session exists (in any state, `reconnecting` included) or a start is already scheduled. Call `session.disconnect` first. |
+| 1015 `SESSION_ACTIVE` | A session exists, in any state, `reconnecting` included. Call `session.disconnect` first. |
 
 #### `session.disconnect`
 
-No parameters. The result is `{}`. Stops the session, whatever its state. A
-start that was scheduled and has not run yet is dropped. With no session it
-does nothing and still succeeds.
+No parameters. The result is `{}`. Stops the session, whatever its state.
+With no session it does nothing and still succeeds.
 
 #### `session.reconnect`
 
@@ -909,7 +909,13 @@ A start can fail before the client reports any state change. The client then
 records `session.closed` with `previous_state` `closed` and the reason in
 `last_error`: 1005 when the server address cannot be resolved, 1014 when the
 session cannot be set up (for example an interface in `paths` that does not
-exist), 1003 when the tunnel setup fails.
+exist).
+
+The tunnel setup on this machine (the virtual interface, routes, kill switch)
+can also fail after the connection to the server is made. The session then
+closes from the state it was in, its `session.closed` carries that
+`previous_state`, and `last_error` is 1003. The client does not retry this
+failure, even with reconnection enabled.
 
 #### Limits
 
@@ -1189,7 +1195,8 @@ the connection. The others:
   `session.state` is `connected`. The whole wait, connecting to the
   endpoint included, is limited to 30 seconds, or to `--timeout` seconds;
   past it they exit 8 with `timed out waiting for the client` (code -32005
-  with `--json`). A failed attempt exits 6 with the message of
+  with `--json`), or with `timed out connecting to <endpoint>` when the time
+  runs out while still connecting to the endpoint. A failed attempt exits 6 with the message of
   `session.last_error`; without `--json`, when the state is `reconnecting`,
   `; the client keeps retrying` is added to it. With `--json` the error object
   carries the code and message of `session.last_error` and does not tell a

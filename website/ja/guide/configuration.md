@@ -425,7 +425,7 @@ JSON では `"advanced"` オブジェクトに snake_case キーで指定しま�
 | `SocketMode` | ソケットファイルのアクセス権を 8 進数で指定します（`client_mgmt_socket_mode`）。Windows では無視されます | `0660` |
 | `SocketGroup` | ソケットの所有グループで、既定のアクセス権では接続を許可するグループになります（`client_mgmt_socket_group`）。空の場合はクライアントを実行しているグループ（systemd なら `root`、launchd なら `wheel`）になります。Windows では無視されます | 空 |
 
-ソケットを作れなかった場合、クライアントは理由をログに書き、管理用ソケットなしで動作を続けます。
+ソケットを作れなかった場合、クライアントは理由をログに書き、管理用ソケットなしで動作を続けます。`Persistent = true` の場合は、接続の指示を受け取れないため、`persistent mode needs the management endpoint` とログに書いて終了します。
 
 ## MTU ガイドライン
 
