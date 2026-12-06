@@ -778,7 +778,7 @@ resolve_names(const mqvpn_file_config_t *f, struct eff_settings *eff, char *err,
     int reinj_lookup = mqvpn_reinj_from_name(f->reinjection);
     eff->reinjection = MQVPN_REINJ_OFF;
     if (reinj_lookup < 0) {
-        LOG_WRN("warning: [Multipath] Reinjection '%s' not recognized "
+        LOG_WRN("[Multipath] Reinjection '%s' not recognized "
                 "(expected 'off', 'deadline', or 'idle'); using 'off'",
                 f->reinjection);
     } else {
@@ -875,11 +875,11 @@ build_client_cfg(const mqvpn_file_config_t *f, const struct eff_settings *eff,
     for (int i = 0; i < eff->n_paths; i++)
         n_backup += eff->path_backup[i];
     if (n_backup && !sched_backup)
-        LOG_WRN("warning: backup paths have no effect with --scheduler %s; "
+        LOG_WRN("backup paths have no effect with --scheduler %s; "
                 "they are used like any other path",
                 mqvpn_sched_to_name((mqvpn_scheduler_t)eff->scheduler));
     if (n_backup && n_backup == eff->n_paths)
-        LOG_WRN("warning: every path is a backup path; they are used "
+        LOG_WRN("every path is a backup path; they are used "
                 "together");
     for (int i = 0; i < eff->n_paths; i++) {
         cfg->path_ifaces[i] = eff->path_ifaces[i];
