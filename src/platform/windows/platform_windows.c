@@ -1048,8 +1048,7 @@ win_platform_run_client(const mqvpn_client_cfg_t *cfg)
     if (!ctx.client) {
         client_ctx_reset(&ctx);
     } else if (client_session_stop(&ctx) < 0) {
-        LOG_ERR("exiting: cleanup failed, the host is not as it was before the "
-                "client started");
+        LOG_ERR("exiting: cleanup failed, see the errors above");
         rc = 1;
     }
 

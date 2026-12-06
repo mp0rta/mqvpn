@@ -198,6 +198,14 @@ test_restore_failure_is_recorded(void)
     mqvpn_dns_restore(&dns);
     ASSERT_EQ_INT(dns.restore_failed, 0, "cleared by a restore that worked");
 
+    /* A write that fails only when the file is closed (a full disk). */
+    write_file(resolv_path, "nameserver 192.168.1.1\n");
+    ASSERT_EQ_INT(mqvpn_dns_apply(&dns), 0, "third apply ok");
+    dns.resolv_path = "/dev/full";
+    mqvpn_dns_restore(&dns);
+    ASSERT_EQ_INT(dns.restore_failed, 1, "failed write recorded");
+    ASSERT_EQ_INT(access(backup_path, F_OK), 0, "backup kept after a failed write");
+
     unlink(resolv_path);
     unlink(backup_path);
 }

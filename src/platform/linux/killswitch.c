@@ -197,16 +197,20 @@ killswitch_allow_tun(platform_ctx_t *p)
     return 0;
 }
 
-/* Whether one family's chain survived its removal. */
+/* Whether one family's chain survived its removal. Only iptables saying
+ * that there is no such chain (status 1) counts as gone: a listing that
+ * could not run says nothing about the rules. */
 static int
 ks_family_left(const platform_ctx_t *p, const char *ipt)
 {
     const char *list[] = {ipt, "-S", p->ks_chain, NULL};
-    if (helper_run(list, (helper_opts_t){.stdout_fd = -1, .discard_output = 1}) != 0)
-        return 0;
-    LOG_ERR("kill switch rules could not be removed and still block traffic; "
-            "remove them with: %s -D OUTPUT -j %s -m comment --comment %s; "
-            "%s -F %s; %s -X %s",
+    pid_t pid = helper_spawn(list, (helper_opts_t){.stdout_fd = -1, .discard_output = 1});
+    int status = pid < 0 ? -1 : helper_wait_status(pid);
+    if (status == 1) return 0;
+    LOG_ERR("kill switch rules %s; remove them with: %s -D OUTPUT -j %s -m comment "
+            "--comment %s; %s -F %s; %s -X %s",
+            status == 0 ? "could not be removed and still block traffic"
+                        : "could not be checked and may still block traffic",
             ipt, p->ks_chain, p->ks_comment, ipt, p->ks_chain, ipt, p->ks_chain);
     return 1;
 }

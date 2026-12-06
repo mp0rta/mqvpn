@@ -114,8 +114,8 @@ copy_file(const char *src, const char *dst)
         }
     }
     fclose(in);
-    fclose(out);
-    return 0;
+    /* A file this small is written out only here. */
+    return fclose(out) == 0 ? 0 : -1;
 }
 
 /* First line of the resolv.conf mqvpn writes. It is how a later run tells a
