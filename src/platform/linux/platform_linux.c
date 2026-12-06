@@ -838,8 +838,9 @@ linux_platform_run_client(const mqvpn_client_cfg_t *cfg,
 
     /* Management endpoint (off unless [ClientManagement] Enabled). The session
      * start can block (name resolution) and nothing serves requests until the
-     * loop runs, so it opens only once the loop is about to run; a failure is
-     * logged and the VPN carries on without it. */
+     * loop runs, so it opens only once the loop is about to run. A failure is
+     * logged; the default mode carries on without it, the persistent mode
+     * (nothing to run without it) exits 1. */
     ctx.obs.started_mono_ms = mgmt_obs_mono_ms();
     ctx.obs.events = mgmt_runtime_init(&mgmt, cfg, mgmt_obs_now_ms());
     mgmt_provider_posix_init(&prov, &ctx, cfg);
