@@ -151,8 +151,9 @@ resolv_is_leftover(const mqvpn_dns_t *dns)
 /* Take the lock that marks a running instance as the owner of resolv.conf.
  * The kernel drops it when the process dies, so holding it proves no other
  * instance is alive. It is held on the backup file, the one place every
- * instance must be able to write: a lock file elsewhere (/run is read-only
- * under the systemd unit) would let some instances run without the proof.
+ * instance must be able to write: a lock file elsewhere may not be writable
+ * in every sandbox an instance runs in, which would let some instances run
+ * without the proof.
  * Returns 0 with dns->lock_fd set, -1 if another instance holds it, and 0
  * with lock_fd == -1 when the backup cannot be opened (`create` says whether
  * to create it). */
