@@ -31,8 +31,12 @@
 #   C9   unresolvable host: exit 6, last_error 1005
 #   C10  unknown interface in paths: exit 6, last_error, next connect works
 #   C11  server gone, no reconnect: closed with last_error, connect again works
-#   C12  disconnect on one connection, connect right after on another: the
-#        connect succeeds and the session reaches connected
+#   C12  disconnect and connect written back to back on one connection: the
+#        connect succeeds and the session reaches connected (the scheduled stop
+#        is flushed before the next line is dispatched)
+#   C12b the same on two connections: either outcome the read order allows is
+#        consistent (connect ok -> connected; connect 1015 -> closed, then a
+#        fresh connect works); the branch taken is printed
 #   C13  subscribed connection: the reply to session.disconnect and to
 #        session.reconnect arrives before the session.closed notification
 #   C14  the auth key appears in no client log (one at LogLevel = debug) and
@@ -401,7 +405,7 @@ bounce_server() {
     ip netns exec "$NS_CLIENT" ping -c 5 -i 0.2 -W 1 "$TUN_PEER" >/dev/null 2>&1 || true
 }
 
-# rawc.py <socket> window <config json file> | order <method>
+# rawc.py <socket> pipeline|window <config json file> | <method for the order check>
 cat >"${WORK_DIR}/rawc.py" <<'PY'
 import json, socket, sys
 
@@ -422,7 +426,16 @@ def send(s, i, method, params=None):
     s.sendall((json.dumps(m) + "\n").encode())
 
 path, mode = sys.argv[1], sys.argv[2]
-if mode == "window":
+if mode == "pipeline":
+    cfg = json.load(open(sys.argv[3]))
+    s, f = conn(path)
+    # one write: both lines are in the endpoint's buffer before either is dispatched
+    s.sendall((json.dumps({"jsonrpc": "2.0", "id": 2, "method": "session.disconnect"}) + "\n" +
+               json.dumps({"jsonrpc": "2.0", "id": 3, "method": "session.connect",
+                           "params": {"config": cfg}}) + "\n").encode())
+    print(json.dumps({"disconnect": json.loads(f.readline()),
+                      "connect": json.loads(f.readline())}))
+elif mode == "window":
     cfg = json.load(open(sys.argv[3]))
     s1, f1 = conn(path)
     s2, f2 = conn(path)
@@ -613,14 +626,45 @@ expect_ctl "C11 connect again exits 0" 0 - connect --config "$WORK_DIR/good.json
 check "C11 connected again" 5 "$CONNECTED"
 
 echo ""
-echo "=== C12: disconnect, then connect on another connection ==="
-out=$(python3 "$WORK_DIR/rawc.py" "$SOCK" window "$WORK_DIR/good.json" 2>&1)
-if [ "$(python3 -c 'import json,sys; r=json.loads(sys.argv[1]); print("result" in r["disconnect"] and "result" in r["connect"])' "$out" 2>&1)" = "True" ]; then
+echo "=== C12: disconnect and connect back to back on one connection ==="
+# outcome <rawc output>: ok (both succeed), active (disconnect ok, connect 1015), else other
+outcome() {
+    python3 -c '
+import json, sys
+r = json.loads(sys.argv[1])
+d, c = r["disconnect"], r["connect"]
+if "result" in d and "result" in c: print("ok")
+elif "result" in d and c.get("error", {}).get("code") == 1015: print("active")
+else: print("other")
+' "$1" 2>&1
+}
+out=$(python3 "$WORK_DIR/rawc.py" "$SOCK" pipeline "$WORK_DIR/good.json" 2>&1)
+if [ "$(outcome "$out")" = "ok" ]; then
     pass "C12 both replies succeed"
 else
     fail "C12 both replies succeed" "$out"
 fi
 check "C12 connected after the connect" 10 "$CONNECTED"
+
+echo ""
+echo "=== C12b: disconnect, then connect on another connection ==="
+out=$(python3 "$WORK_DIR/rawc.py" "$SOCK" window "$WORK_DIR/good.json" 2>&1)
+branch=$(outcome "$out")
+echo "C12b branch: $branch"
+case $branch in
+    ok)
+        pass "C12b connect read after the disconnect: both replies succeed"
+        check "C12b connected after the connect" 10 "$CONNECTED"
+        ;;
+    active)
+        pass "C12b connect read before the disconnect: connect 1015, disconnect ok"
+        check "C12b closed, no last_error" 10 "$CLOSED_CLEAN"
+        check_alive "C12b process alive"
+        expect_ctl "C12b fresh connect exits 0" 0 - connect --config "$WORK_DIR/good.json"
+        check "C12b connected after the fresh connect" 5 "$CONNECTED"
+        ;;
+    *) fail "C12b replies match a legal read order" "$out" ;;
+esac
 
 echo ""
 echo "=== C13: reply before the session.closed notification ==="
