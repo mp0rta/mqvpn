@@ -143,8 +143,8 @@ Running mqvpn as a Windows service (optional)
   The service writes its log to C:\ProgramData\mqvpn\logs\client.log.
   When it reaches 1 MiB it is renamed to client.log.1 (replacing the older
   one) and a new client.log starts. To write it elsewhere, add
-  --log-file <PATH> to the command line in -BinaryPathName. Only administrators can open the log
-  folder.
+  --log-file <PATH> to the command line in -BinaryPathName. Only
+  administrators can open the log folder.
 
   Members of the mqvpn group reach the control socket through the
   "Bypass traverse checking" user right, which every user has by default.
