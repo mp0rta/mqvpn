@@ -864,13 +864,9 @@ mqvpn_dns_apply(mqvpn_dns_t *dns)
         if (write_backup(dns, tmp_path, svcs, n) < 0) {
             /* Hard precondition: never mutate a single service's DNS
              * without a valid, durable, authoritative backup on disk.
-             * Unlike Linux dns.c's mqvpn_dns_apply (which warns and
-             * continues when the resolv.conf backup fails — there's
-             * always a live resolv.conf to eventually restore, worst
-             * case by hand),
              * Darwin's backup is the ONLY record of N independent
-             * services' original settings; losing it isn't recoverable
-             * the same way, so we abort before touching anything. */
+             * services' original settings, so we abort before touching
+             * anything. */
             release_lock_if_inactive(dns);
             return -1;
         }

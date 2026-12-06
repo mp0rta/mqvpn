@@ -465,6 +465,52 @@ test_apply_fopen_fail_releases_lock(void)
     unlink(backup_path);
 }
 
+/* Without a backup of the original, apply() must leave resolv.conf alone: a
+ * stop could not put the user's file back. */
+static void
+test_apply_needs_backup(void)
+{
+    /* The backup cannot be created; /dev/full can be opened but not written. */
+    const char *bad_backup[] = {"/no/such/directory/backup", "/dev/full"};
+    for (size_t i = 0; i < sizeof(bad_backup) / sizeof(bad_backup[0]); i++) {
+        char resolv_path[] = "/tmp/test_dns_resolv_XXXXXX";
+        close(mkstemp(resolv_path));
+        write_file(resolv_path, ORIGINAL_RESOLV);
+
+        mqvpn_dns_t dns;
+        mqvpn_dns_init(&dns);
+        dns.resolv_path = resolv_path;
+        dns.backup_path = bad_backup[i];
+        mqvpn_dns_add_server(&dns, "1.1.1.1");
+
+        ASSERT_TRUE(mqvpn_dns_apply(&dns) != 0, "apply fails without a backup");
+        ASSERT_EQ_INT(dns.active, 0, "not active without a backup");
+        ASSERT_EQ_INT(dns.lock_fd, -1, "lock released without a backup");
+        char buf[512];
+        read_file(resolv_path, buf, sizeof(buf));
+        ASSERT_EQ_STR(buf, ORIGINAL_RESOLV, "resolv.conf untouched without a backup");
+        unlink(resolv_path);
+    }
+}
+
+/* A host with no resolv.conf has nothing to save, so apply() still works. */
+static void
+test_apply_without_resolv_conf(void)
+{
+    dns_paths_t p;
+    dns_paths_make(&p, "");
+    unlink(p.resolv);
+
+    mqvpn_dns_t dns;
+    dns_on_paths(&dns, &p, "1.1.1.1");
+    ASSERT_EQ_INT(mqvpn_dns_apply(&dns), 0, "apply ok with no resolv.conf");
+    char buf[512];
+    read_file(p.resolv, buf, sizeof(buf));
+    ASSERT_TRUE(strstr(buf, "nameserver 1.1.1.1") != NULL, "resolv.conf written");
+    mqvpn_dns_restore(&dns);
+    dns_paths_remove(&p);
+}
+
 static void
 test_restore_fail_releases_lock(void)
 {
@@ -825,6 +871,8 @@ main(void)
     test_restore_stale_ignores_foreign_backup();
     test_lock_contention();
     test_apply_fopen_fail_releases_lock();
+    test_apply_needs_backup();
+    test_apply_without_resolv_conf();
     test_restore_fail_releases_lock();
     test_double_apply();
     test_long_server_address();
