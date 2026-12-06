@@ -124,7 +124,8 @@ Running as a background service (optional)
 
   Log: /var/log/mqvpn-client.log. When it reaches 1 MiB it is renamed to
   /var/log/mqvpn-client.log.1 (replacing the older one) and a new log
-  starts. Errors from before the log file opens go to
+  starts. Errors from before the log file opens, and messages from the
+  system tools mqvpn runs (for example route and pfctl), go to
   /var/log/mqvpn-client.stderr.
 
   Server certificate: the service checks the server's certificate

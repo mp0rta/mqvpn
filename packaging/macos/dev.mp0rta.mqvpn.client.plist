@@ -6,8 +6,9 @@
   copies the result to /Library/LaunchDaemons/dev.mp0rta.mqvpn.client.plist.
   The label is fixed: the desktop app looks the service up by it.
   mqvpn rotates its own log at 1 MiB to mqvpn-client.log.1 (newsyslog cannot:
-  mqvpn keeps writing to the renamed file). The stderr file only catches
-  failures from before the log file opens. Umask 23 is octal 027: files
+  mqvpn keeps writing to the renamed file). The stderr file catches
+  failures from before the log file opens and the output of the system
+  tools mqvpn runs. Umask 23 is octal 027: files
   launchd creates for the job, such as the stderr file, are not readable
   by other users.
 -->
