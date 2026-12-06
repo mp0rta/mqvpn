@@ -91,6 +91,31 @@ test_fill_session_copies_error(void)
     CHECK(strcmp(s.last_error, "could not resolve the server address") == 0);
 }
 
+/* not redundant mode: null (UNAVAILABLE), not an omitted key; redundant: obs value */
+static void
+test_fill_session_redundant_paused(void)
+{
+    mgmt_obs_t o;
+    mqvpn_client_cfg_t cfg;
+    mgmt_snapshot_t s;
+    memset(&o, 0, sizeof(o));
+    memset(&cfg, 0, sizeof(cfg));
+    memset(&s, 0, sizeof(s));
+    cfg.server_addr = "h";
+    o.s.redundant_paused = 1;
+    cfg.redundant = 0;
+    mgmt_prov_fill_session(&s, &o, &cfg, MONO, WALL);
+    CHECK(s.redundant_paused.state == MGMT_FIELD_UNAVAILABLE);
+
+    cfg.redundant = 1;
+    memset(&s, 0, sizeof(s));
+    mgmt_prov_fill_session(&s, &o, &cfg, MONO, WALL);
+    CHECK(s.redundant_paused.state == MGMT_FIELD_SET && s.redundant_paused.value == 1);
+    o.s.redundant_paused = 0;
+    mgmt_prov_fill_session(&s, &o, &cfg, MONO, WALL);
+    CHECK(s.redundant_paused.state == MGMT_FIELD_SET && s.redundant_paused.value == 0);
+}
+
 static void
 test_set_flag(void)
 {
@@ -124,6 +149,7 @@ main(void)
 {
     test_fill_session_from_obs();
     test_fill_session_copies_error();
+    test_fill_session_redundant_paused();
     test_set_flag();
     test_ops_without_client();
     if (g_failed) {

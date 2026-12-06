@@ -248,7 +248,8 @@ mgmt_status_get(mgmt_call_t *c, yyjson_mut_val **result)
     OK_OR_OOM(mgmt_add_str(d, o, "congestion_control", sn.congestion_control) &&
               yyjson_mut_obj_add_sint(d, o, "configured_path_count", cnt.configured) &&
               yyjson_mut_obj_add_sint(d, o, "active_path_count", cnt.active) &&
-              yyjson_mut_obj_add_sint(d, o, "standby_path_count", cnt.standby));
+              yyjson_mut_obj_add_sint(d, o, "standby_path_count", cnt.standby) &&
+              add_bool_field(d, o, "redundant_paused", sn.redundant_paused));
 
     OK_OR_OOM(yyjson_mut_obj_add_val(d, r, "paths", paths));
     *result = r;

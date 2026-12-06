@@ -294,6 +294,12 @@ session_ctl_on_reconnect_scheduled(session_ctl_t *sc, int delay_sec)
 }
 
 void
+session_ctl_on_redundant(session_ctl_t *sc, int paused)
+{
+    mgmt_obs_on_redundant(sc->obs, paused, mgmt_obs_now_ms());
+}
+
+void
 session_ctl_request_exit(session_ctl_t *sc)
 {
     mark_exit(sc);

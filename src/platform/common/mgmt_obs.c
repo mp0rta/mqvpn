@@ -79,6 +79,11 @@ mgmt_obs_on_state(mgmt_obs_t *o, mqvpn_client_state_t old_s, mqvpn_client_state_
         s->has_server_scheduler = 0;
     if (new_s != MQVPN_STATE_RECONNECTING)
         s->next_retry_mono_ms = s->next_retry_wall_ms = 0;
+    /* each connection starts copying; a report left from the last one, or from
+     * setting this one up, must not carry over (no event: nothing resumed) */
+    if (old_s != new_s &&
+        (old_s == MQVPN_STATE_ESTABLISHED || new_s == MQVPN_STATE_ESTABLISHED))
+        s->redundant_paused = 0;
     emit_state(o, old_s, new_s, wall_ms);
 }
 
@@ -169,6 +174,21 @@ mgmt_obs_on_path_event(mgmt_obs_t *o, mqvpn_path_handle_t handle,
                   ? MGMT_SEV_WARNING
                   : MGMT_SEV_INFO,
               type, msg, d, data);
+}
+
+void
+mgmt_obs_on_redundant(mgmt_obs_t *o, int paused, uint64_t wall_ms)
+{
+    paused = paused != 0;
+    if (o->s.redundant_paused == paused) return;
+    o->s.redundant_paused = paused;
+    if (paused)
+        mgmt_events_emit(
+            o->events, wall_ms, MGMT_SEV_WARNING, "multipath.redundant_paused",
+            "Redundant copies paused: no path can carry the traffic alone", NULL, NULL);
+    else
+        mgmt_events_emit(o->events, wall_ms, MGMT_SEV_INFO, "multipath.redundant_resumed",
+                         "Redundant copies resumed on every path", NULL, NULL);
 }
 
 void

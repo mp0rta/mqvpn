@@ -478,6 +478,70 @@ test_no_ring(void)
     CHECK(o.s.next_retry_wall_ms == 0);
 }
 
+static void
+test_redundant_events(void)
+{
+    mgmt_events_t *ev = mgmt_events_new();
+    mgmt_obs_t o;
+    memset(&o, 0, sizeof(o));
+    o.events = ev;
+    mgmt_obs_on_redundant(&o, 1, 1000);
+    CHECK(o.s.redundant_paused == 1);
+    mgmt_obs_on_redundant(&o, 1, 1000); /* same value: no event */
+    mgmt_obs_on_redundant(&o, 0, 2000);
+    CHECK(o.s.redundant_paused == 0);
+    mgmt_obs_on_redundant(&o, 0, 2000);
+    yyjson_val *evs;
+    yyjson_doc *d = read_events(ev, &evs);
+    CHECK(d && yyjson_arr_size(evs) == 2);
+    if (d && yyjson_arr_size(evs) == 2) {
+        yyjson_val *e0 = yyjson_arr_get(evs, 0), *e1 = yyjson_arr_get(evs, 1);
+        CHECK(strcmp(str_of(e0, "type"), "multipath.redundant_paused") == 0);
+        CHECK(strcmp(str_of(e0, "severity"), "warning") == 0);
+        CHECK(yyjson_obj_size(yyjson_obj_get(e0, "data")) == 0);
+        CHECK(strcmp(str_of(e1, "type"), "multipath.redundant_resumed") == 0);
+        CHECK(strcmp(str_of(e1, "severity"), "info") == 0);
+        CHECK(yyjson_obj_size(yyjson_obj_get(e1, "data")) == 0);
+    }
+    yyjson_doc_free(d);
+    mgmt_events_free(ev);
+}
+
+/* leaving and entering ESTABLISHED clear the pause without an event: the next
+ * connection starts copying and must not inherit the old value */
+static void
+test_redundant_reset_on_state(void)
+{
+    mgmt_events_t *ev = mgmt_events_new();
+    mgmt_obs_t o;
+    memset(&o, 0, sizeof(o));
+    o.events = ev;
+    to_established(&o, MQVPN_STATE_TUNNEL_READY, 1);
+    mgmt_obs_on_redundant(&o, 1, 1000);
+    mgmt_obs_on_state(&o, MQVPN_STATE_ESTABLISHED, MQVPN_STATE_RECONNECTING, 2, 1000);
+    CHECK(o.s.redundant_paused == 0);
+    /* a stale report while the next connection is set up */
+    mgmt_obs_on_redundant(&o, 1, 1000);
+    to_established(&o, MQVPN_STATE_TUNNEL_READY, 3);
+    CHECK(o.s.redundant_paused == 0);
+    /* a transition that does not touch ESTABLISHED keeps it */
+    mgmt_obs_on_redundant(&o, 1, 1000);
+    mgmt_obs_on_state(&o, MQVPN_STATE_ESTABLISHED, MQVPN_STATE_ESTABLISHED, 4, 1000);
+    CHECK(o.s.redundant_paused == 1);
+    yyjson_val *evs;
+    yyjson_doc *d = read_events(ev, &evs);
+    size_t n_red = 0;
+    for (size_t i = 0; d && i < yyjson_arr_size(evs); i++)
+        if (strncmp(str_of(yyjson_arr_get(evs, i), "type"), "multipath.", 10) == 0)
+            n_red++;
+    CHECK(n_red == 3); /* the three reports; the resets add none */
+    yyjson_doc_free(d);
+    mgmt_events_free(ev);
+
+    mgmt_obs_session_reset(&o);
+    CHECK(o.s.redundant_paused == 0);
+}
+
 int
 main(void)
 {
@@ -500,6 +564,8 @@ main(void)
     test_clear_error_makes_closed_info();
     test_start_failed_sets_error_and_event();
     test_start_failed_keeps_first_error();
+    test_redundant_events();
+    test_redundant_reset_on_state();
     if (g_failed) {
         fprintf(stderr, "%d check(s) failed\n", g_failed);
         return 1;

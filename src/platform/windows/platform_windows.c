@@ -488,6 +488,13 @@ cb_reconnect_scheduled(int delay_sec, void *user_ctx)
     LOG_INF("reconnect scheduled in %d seconds", delay_sec);
 }
 
+static void
+cb_redundant_copies(int paused, void *user_ctx)
+{
+    platform_win_ctx_t *p = (platform_win_ctx_t *)user_ctx;
+    session_ctl_on_redundant(p->sctl, paused);
+}
+
 /* ================================================================
  *  Event handlers
  * ================================================================ */
@@ -782,6 +789,7 @@ client_session_start(platform_win_ctx_t *ctx, const mqvpn_client_cfg_t *cfg)
     cbs.mtu_updated = cb_mtu_updated;
     cbs.log = cb_log;
     cbs.reconnect_scheduled = cb_reconnect_scheduled;
+    cbs.redundant_copies = cb_redundant_copies;
 
     /* Platform certificate verifier: the Windows stores decide trust and the
      * shared rule decides identity. Not installed when the operator supplied
