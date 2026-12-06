@@ -25,6 +25,7 @@ transport-smoke.log
 !benchmarks/*.py
 *.o
 *.d
+!/packaging/sysusers.d/
 CMakeCache.txt
 CMakeFiles/
 cmake_install.cmake

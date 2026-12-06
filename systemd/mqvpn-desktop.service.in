@@ -1,0 +1,39 @@
+[Unit]
+Description=mqvpn VPN Client (desktop)
+After=network-online.target
+Wants=network-online.target
+Documentation=https://github.com/mp0rta/mqvpn
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=simple
+# The DNS backup must exist before ExecStart= for ReadWritePaths= to make it
+# writable; "+" lets this step write /etc, and "-" on that ReadWritePaths=
+# entry lets this step's own sandbox start while the file is still missing.
+# No "-" on the command: without the backup, a stop could not restore
+# resolv.conf, so the unit must not start.
+ExecStartPre=+/usr/bin/touch /etc/resolv.conf.mqvpn.bak
+ExecStart=@CMAKE_INSTALL_PREFIX@/bin/mqvpn --config @CMAKE_INSTALL_PREFIX@/share/mqvpn/desktop.conf
+Restart=on-failure
+RestartSec=5
+
+# Security hardening
+ProtectHome=true
+ProtectSystem=strict
+PrivateTmp=true
+NoNewPrivileges=yes
+# Note: ProtectKernelTunables=yes is NOT set because the client writes to
+# /proc/sys/net/ipv6/conf/*/disable_ipv6 for IPv6 tunnel setup.
+ProtectKernelModules=yes
+# Without it /run is read-only and legacy iptables cannot create its lock.
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+ReadWritePaths=/dev/net/tun /etc/resolv.conf -/etc/resolv.conf.mqvpn.bak
+# /run/mqvpn for the [ClientManagement] socket. mqvpn-client@ instances share
+# it, so this unit stopping must not remove it.
+RuntimeDirectory=mqvpn
+RuntimeDirectoryPreserve=yes
+
+[Install]
+WantedBy=multi-user.target

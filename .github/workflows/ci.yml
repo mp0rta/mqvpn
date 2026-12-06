@@ -886,7 +886,7 @@ jobs:
           # The Azure mirror is often throttled and stalls apt for 10+ minutes.
           sudo sed -i '/azure.archive.ubuntu.com/d' /etc/apt/apt-mirrors.txt
           sudo apt-get update
-          sudo apt-get install -y cmake libevent-dev iptables
+          sudo apt-get install -y cmake libevent-dev iptables jq
 
       - name: Download build artifacts
         uses: actions/download-artifact@v8
@@ -907,6 +907,9 @@ jobs:
 
       - name: Systemd service integration test
         run: sudo scripts/ci_e2e/run_systemd_test.sh
+
+      - name: Desktop service integration test
+        run: sudo scripts/ci_e2e/run_desktop_service_test.sh
 
   # Installs, upgrades and purges the debs on the runner itself; it binds UDP
   # 10443 and changes iptables and sysctls, so keep it in its own job.

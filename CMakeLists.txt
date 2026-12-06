@@ -1663,6 +1663,15 @@ install(FILES ${CMAKE_BINARY_DIR}/systemd/mqvpn-client@.service
     DESTINATION lib/systemd/system COMPONENT runtime)
 install(FILES ${CMAKE_BINARY_DIR}/systemd/mqvpn-server.service
     DESTINATION lib/systemd/system COMPONENT server)
+# Resident client for a desktop GUI; not enabled by the package.
+configure_file(systemd/mqvpn-desktop.service.in
+    ${CMAKE_BINARY_DIR}/systemd/mqvpn-desktop.service @ONLY)
+install(FILES ${CMAKE_BINARY_DIR}/systemd/mqvpn-desktop.service
+    DESTINATION lib/systemd/system COMPONENT runtime)
+install(FILES packaging/desktop/desktop-linux.conf
+    DESTINATION share/mqvpn RENAME desktop.conf COMPONENT runtime)
+install(FILES packaging/sysusers.d/mqvpn.conf
+    DESTINATION lib/sysusers.d COMPONENT runtime)
 install(FILES systemd/client.conf.example systemd/client.json.example
     DESTINATION /etc/mqvpn COMPONENT runtime)
 install(FILES systemd/server.conf.example systemd/server.json.example
