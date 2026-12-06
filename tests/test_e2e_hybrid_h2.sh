@@ -323,9 +323,9 @@ fail=0
 
 # ─── Phase filter ─────────────────────────────────────────────────────────
 # "all" (default) runs everything; "perf" runs ONLY Test 2's throughput
-# comparison. CI uses both: a DEBUG build for the functional phases (asserts
-# must stay live — see the NDEBUG note in AGENTS.md) and a RELEASE build for
-# the throughput gate.
+# comparison. CI runs "part1" and "part2" (below) on a DEBUG build for the
+# functional phases (asserts must stay live — see the NDEBUG note in
+# AGENTS.md) and "perf" on a RELEASE build for the throughput gate.
 #
 # The split is not cosmetic. Test 2 gates the RATIO of two code paths, and RAW
 # barely touches this project's own code (classifier + datagram, then the

@@ -1636,8 +1636,9 @@ jobs:
         run: bash scripts/lint/check_line_refs.sh
 
   hybrid-e2e:
-    # H2 hybrid TCP-lane end-to-end suite (7 scenarios, incl. iperf3
-    # throughput ratios + a netem multipath-aggregation test). Runs in a
+    # Hybrid TCP-lane end-to-end suites (H1, H2, backpressure, own-address
+    # ACL; H2 incl. iperf3 throughput ratios + a netem multipath-aggregation
+    # test). Runs in a
     # dedicated NON-sanitized job on purpose: the throughput assertions are
     # unreliable under ASan on shared runners (same reason the control-API
     # e2e skips its data-plane phases in the sanitizer-e2e-control job). Reuses
@@ -1651,6 +1652,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
+      # Test steps select their shard by name; a shard no step names would
+      # pass without running a test.
+      - name: Guard - shard has test steps
+        if: matrix.shard != 'singlepath' && matrix.shard != 'multipath'
+        run: |
+          echo "shard '${{ matrix.shard }}' has no test steps" >&2
+          exit 1
+
       - uses: actions/checkout@v7
         with:
           submodules: recursive
