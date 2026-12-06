@@ -950,7 +950,7 @@ failure, even with reconnection enabled.
 | 1007 `AUTH_FAILED` | The client received the server's 401 or 403 answer to the tunnel request. |
 | 1012 `CONNECTION_CLOSED` | The connection closed with no tunnel request failing first: the server is gone or unreachable, or the handshake never completed. |
 | 1013 `PROTOCOL_UNSUPPORTED` | The tunnel request failed with another answer from the server, or the connection closed before the client read the answer. A pre-shared key the server rejects usually ends here: the server closes the connection before the client reads its 401 or 403 answer. |
-| 1014 `ENGINE_FAILED` | Any other failure. For example, the server assigns an IPv6 address and the inner MTU is below 1280 (message `invalid argument`); every library error outside the cases above also reads 1014. A session start that fails after the client was created reads 1014 with the message `session setup failed`. |
+| 1014 `ENGINE_FAILED` | Any other failure. For example, the server assigns an IPv6 address and the inner MTU is below 1280 (message `invalid argument`); every library error outside the cases above also reads 1014. A session start that fails for any reason other than an unresolvable server address, before or after the client is created, reads 1014 with the message `session setup failed`: for example the library refuses a configuration value, memory runs out, an interface in `paths` does not exist, or (Windows) no path is configured. |
 
 - 1003, 1005 and the `session setup failed` case of 1014 are readable in
   persistent mode (section 6.14). In the default mode such a failure ends the

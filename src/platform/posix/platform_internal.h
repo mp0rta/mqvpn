@@ -141,9 +141,10 @@ struct platform_ctx {
     /* Shutdown */
     int shutting_down;
     /* Why the event loop was stopped on purpose, if it was (PLATFORM_FATAL_*
-     * below; 0 = normal). Read once after the loop returns, to exit non-zero
-     * and name the cause. Same name and meaning as platform_win_ctx_t's
-     * fatal_error. */
+     * below; 0 = normal). Per session: cleared with the rest of the session
+     * state. cb_tunnel_closed reads it to record a tunnel setup failure; after
+     * the loop returns it sets the exit code and names the cause.
+     * platform_win_ctx_t's fatal_error uses the same causes plus CLEANUP. */
     int fatal_error;
 
     /* Path recovery event source (per-OS: netlink on Linux, PF_ROUTE on Darwin) */
