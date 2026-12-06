@@ -351,7 +351,9 @@ signal_exit() {
     while kill -0 "$CLIENT_PID" 2>/dev/null && [ "$SECONDS" -lt "$end" ]; do sleep 0.2; done
     if kill -0 "$CLIENT_PID" 2>/dev/null; then
         fail "$name" "still running 30 s after the signal"
-        status_get && dump_status
+        status_get && dump_status # the endpoint may already be closed
+        echo "      --- client log (tail) ---"
+        tail -n 25 "$CLIENT_LOG" 2>/dev/null | sed 's/^/      /'
         kill -KILL "$CLIENT_PID" 2>/dev/null
         wait "$CLIENT_PID" 2>/dev/null
         CLIENT_PID=""
