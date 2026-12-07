@@ -10,12 +10,13 @@
 #
 # Cases:
 #   D1  start with no /etc/mqvpn and no DNS backup: active, the socket is
-#       root:mqvpn 0660
-#   D2  a member of mqvpn: status is closed, role user, connect, ping through
-#       the tunnel, disconnect
+#       root:mqvpn 0660, session.generation 0, instance_id 32 hex digits
+#   D2  a member of mqvpn: status is closed, role user, connect (generation
+#       1), ping through the tunnel, disconnect
 #   D3  a user outside mqvpn: permission denied on the socket
-#   D4  connect with the kill switch on: connected, then disconnect; /run is
-#       writable in the unit's sandbox (legacy iptables locks there)
+#   D4  connect with the kill switch on: connected (generation 2), then
+#       disconnect; /run is writable in the unit's sandbox (legacy iptables
+#       locks there); after systemctl restart: a new instance_id, generation 0
 #   D5  a client whose config names no SocketGroup (mqvpn-client@test1 with
 #       [ClientManagement] Enabled): even a member of mqvpn is denied
 #   D6  mqvpn-desktop while test1 holds the endpoint: the unit fails with an
@@ -154,6 +155,22 @@ session_state() {
         return
     fi
     jq -r '.session.state' <<<"$CTL_OUT" 2>&1 || true
+}
+
+# status_jq <user> <jq filter>: prints the filter over status --json, or the error.
+status_jq() {
+    ctl "$1" --json status
+    if [ "$CTL_RC" -ne 0 ]; then
+        echo "status exit $CTL_RC: $CTL_OUT"
+        return
+    fi
+    jq -r "$2" <<<"$CTL_OUT" 2>&1 || true
+}
+
+expect_generation() { # <name> <user> <want>
+    local got
+    got=$(status_jq "$2" '.session.generation')
+    if [ "$got" = "$3" ]; then pass "$1"; else fail "$1" "session.generation: want $3, got $got"; fi
 }
 
 state_is() { [ "$(session_state "$1")" = "$2" ]; } # <user> <want>
@@ -326,6 +343,9 @@ state=$(systemctl is-active "$DESKTOP" 2>&1) || true
 if [ "$state" = active ]; then pass "D1  active"; else fail "D1  active" "is-active: $state"; fi
 got=$(sock_owner_mode)
 if [ "$got" = "root:mqvpn 660" ]; then pass "D1  socket root:mqvpn 0660"; else fail "D1  socket root:mqvpn 0660" "got: $got"; fi
+expect_generation "D1  session.generation 0" root 0
+IID=$(status_jq root '.client_process.instance_id')
+if [[ "$IID" =~ ^[0-9a-f]{32}$ ]]; then pass "D1  instance_id is 32 lowercase hex digits"; else fail "D1  instance_id is 32 lowercase hex digits" "got: $IID"; fi
 
 # ── D2: a member of mqvpn drives the session ─────────────────────────────────
 
@@ -342,6 +362,7 @@ fi
 ctl "$USER_IN" --timeout 20 connect --config "$WORK/good.json"
 [ "$CTL_RC" -eq 0 ] || fail "D2  connect" "exit $CTL_RC: $CTL_OUT"
 expect_state "D2  connected" "$USER_IN" connected
+expect_generation "D2  session.generation 1" "$USER_IN" 1
 if ip netns exec "$NS_C" ping -c 3 -W 2 "$TUN_PEER" >/dev/null 2>&1; then
     pass "D2  ping through the tunnel"
 else
@@ -365,6 +386,7 @@ echo "=== D4: connect with the kill switch ==="
 ctl "$USER_IN" --timeout 20 connect --config "$WORK/good_ks.json"
 [ "$CTL_RC" -eq 0 ] || fail "D4  connect with the kill switch" "exit $CTL_RC: $CTL_OUT"
 expect_state "D4  connected with the kill switch" "$USER_IN" connected
+expect_generation "D4  session.generation 2" "$USER_IN" 2
 ctl "$USER_IN" disconnect
 [ "$CTL_RC" -eq 0 ] || fail "D4  disconnect" "exit $CTL_RC: $CTL_OUT"
 wait_for 5 state_is "$USER_IN" closed || true
@@ -374,6 +396,17 @@ expect_state "D4  closed after disconnect" "$USER_IN" closed
 pid=$(systemctl show -p MainPID --value "$DESKTOP")
 opts=$(findmnt -N "$pid" -no OPTIONS /run 2>&1) || true
 if [[ "$opts" == rw,* ]]; then pass "D4  /run writable in the sandbox"; else fail "D4  /run writable in the sandbox" "pid $pid, /run options: $opts"; fi
+
+# One restart only: StartLimitBurst=3 counts D1's start, this one and D6's.
+systemctl restart "$DESKTOP"
+wait_for 10 endpoint_up || fail "D4  socket after restart" "$SOCK did not answer; unit is $(systemctl is-active "$DESKTOP" 2>&1)"
+got=$(status_jq root '.client_process.instance_id')
+if [[ "$got" =~ ^[0-9a-f]{32}$ ]] && [ "$got" != "$IID" ]; then
+    pass "D4  a new instance_id after restart"
+else
+    fail "D4  a new instance_id after restart" "before $IID, after $got"
+fi
+expect_generation "D4  session.generation 0 after restart" root 0
 
 systemctl stop "$DESKTOP"
 wait_for 10 test ! -e "$SOCK" || fail "desktop socket left after stop" "$(ls -l "$SOCK" 2>&1)"

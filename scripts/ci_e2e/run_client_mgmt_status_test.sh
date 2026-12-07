@@ -13,15 +13,18 @@
 #     veth-b0 ─────────────────── veth-b1       Path B (10.200.0.0/24)
 #
 # Cases:
-#   S1   connected: session state, server scheduler, two active paths
+#   S1   connected: session state, server scheduler, two active paths,
+#        session.generation 1 (the start-up start)
 #   S1b  the same with ManageRoutes = false (resolved address still reported)
 #   S2   path interface removed: the path stays listed as closed
 #   S3   server stopped: reconnecting, last_error, next_retry_at
-#   S4   server back: connected, reconnect_count 1, last_error null
+#   S4   server back: connected, reconnect_count 1, last_error null,
+#        session.generation still 1 (automatic retries start nothing new)
 #   S5   server unreachable: status.get answers before the first connection
 #
 # Event log (mqvpnctl --json events, and events --follow --json for S2-S4):
-#   S1e  client.started, session.connecting, session.connected in order; two path.active
+#   S1e  client.started, session.connecting, session.connected in order; two path.active;
+#        client.started carries session_generation 0, every other record 1
 #   S2e  the removed interface's path.closed
 #   S3e  session.reconnecting with last_error 1012, then session.reconnect_scheduled
 #   S4e  a second session.connected; sequences are 1.. without gaps
@@ -328,6 +331,11 @@ fi
 # the first path goes active before the session is connected, the second after it
 check_events "S1e client.started, connecting, connected in order, two path.active" '
 ok = subseq(["client.started", "session.connecting", "session.connected"]) and types.count("path.active") == 2'
+check_events "S1e client.started carries session_generation 0, every other record 1" '
+started = [e["session_generation"] for e in ev if e["type"] == "client.started"]
+others = {e["session_generation"] for e in ev if e["type"] != "client.started"}
+ok = started == [0] and others == {1}'
+check "S1  session.generation 1" 5 "r['session']['generation']==1"
 # The pre-shared key must not appear anywhere in a reply (substring on purpose).
 # A case pattern, not a pipe into grep -q, and the failure never prints the key.
 if status_get; then
@@ -409,6 +417,7 @@ ok = bool(r) and r[0]["data"]["last_error"]["code"] == 1012 and subseq(["session
     start_server
     check "S4  server back: connected, reconnect_count 1, last_error null" 60 \
         "r['session']['state']=='connected' and r['session']['reconnect_count']==1 and r['session']['last_error'] is None and r['session']['next_retry_at'] is None"
+    check "S4  session.generation still 1 after the automatic retries" 5 "r['session']['generation']==1"
 
     check_events "S4e second session.connected, sequences 1.. without gaps" '
 ok = types.count("session.connected") == 2 and [e["sequence"] for e in ev] == list(range(1, len(ev) + 1))'
