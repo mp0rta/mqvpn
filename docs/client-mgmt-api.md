@@ -1288,8 +1288,8 @@ the connection. The others:
   message `cancelled` (code 1001). On success, the text output is
   `State: connected` and the `--json` output is the `status.get` result.
 - `--no-wait` returns after the reply: exit 0, no text output, and with
-  `--json` the result of the reply, `{"session_generation":<n>}`. `disconnect` never waits and exits 0 also when there is no
-  session.
+  `--json` the result of the reply, `{"session_generation":<n>}`.
+  `disconnect` never waits and exits 0 also when there is no session.
 
 | Option | Description |
 |--------|-------------|

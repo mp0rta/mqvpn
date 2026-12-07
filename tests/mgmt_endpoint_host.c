@@ -254,6 +254,7 @@ main(int argc, char **argv)
             return 1;
         }
         core.events = g_ring;
+        if (fake) mgmt_events_set_generation(g_ring, fk.snap.session_generation);
         for (long i = 0; i < n_events; i++)
             emit_tick();
     }
