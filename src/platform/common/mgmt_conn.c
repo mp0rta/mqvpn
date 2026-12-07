@@ -466,6 +466,8 @@ resume_cb(evutil_socket_t fd, short what, void *arg)
 {
     mgmt_endpoint_t *ep = arg;
     mgmt_listener_t *l;
+    const mgmt_control_t *ctl = ep->core->control;
+    int yielded = 0;
     (void)fd;
     (void)what;
 
@@ -479,11 +481,20 @@ resume_cb(evutil_socket_t fd, short what, void *arg)
         wq_remove(c);
         ep->requests_used++;
         dispatch_one(c);
+        /* Yield so the reply just queued gets a loop turn to be written before the
+         * scheduled work blocks the loop (not a guarantee). Checked after, never
+         * before, a dispatch: a control with no timer stays pending until the next
+         * dispatch flushes it. */
+        if (ctl && ctl->pending(ctl->ctx)) {
+            yielded = 1;
+            break;
+        }
     }
     if (ep->wq_len) {
         lnode_t *n;
-        for (n = ep->wq.next; n != &ep->wq; n = n->next)
-            CONTAINER_OF(n, mgmt_conn_t, wq)->l->cnt.budget_deferrals++;
+        if (!yielded)
+            for (n = ep->wq.next; n != &ep->wq; n = n->next)
+                CONTAINER_OF(n, mgmt_conn_t, wq)->l->cnt.budget_deferrals++;
         arm_resume(ep);
     }
 }
