@@ -89,9 +89,10 @@ Running mqvpn as a Windows service (optional)
      only administrators can change, for example C:\Program Files\mqvpn.
      Do not create C:\ProgramData\mqvpn yourself. mqvpn creates it with
      the permissions it expects. If the folder already exists with other
-     permissions, the service does not start, and because the log is kept
-     in that folder, it leaves no log. Delete the folder and start the
-     service again; mqvpn creates it anew.
+     permissions, the service does not start (sc.exe start fails with
+     error 1053), and because the log is kept in that folder, it leaves
+     no log. Delete the folder and start the service again; mqvpn creates
+     it anew.
 
   2. Create the local group "mqvpn" and add the Windows users who may
      control the VPN (in an Administrator PowerShell):
