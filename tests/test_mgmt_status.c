@@ -97,6 +97,7 @@ test_status_connected(void)
     fake_init(&f);
     f.snap.connected_at_ms = f.snap.now_ms - 6138000;
     f.snap.session_uptime_ms = 6138000;
+    f.snap.session_generation = 4;
     mgmt_core_t core = {.endpoint_version = "9.9.9-test",
                         .provider = mgmt_fake_provider(&f)};
     yyjson_doc *d = status_req(&core);
@@ -109,6 +110,9 @@ test_status_connected(void)
           0);
     CHECK(yyjson_get_sint(path(r, "client_process", "pid")) == 1234);
     CHECK(yyjson_get_uint(path(r, "client_process", "uptime_seconds")) == 8200);
+    CHECK(yyjson_get_uint(path(r, "session", "generation")) == 4);
+    yyjson_obj_iter it = yyjson_obj_iter_with(path(r, "session", NULL));
+    CHECK(yyjson_equals_str(yyjson_obj_iter_next(&it), "generation")); /* first member */
     CHECK(strcmp(yyjson_get_str(path(r, "session", "state")), "connected") == 0);
     CHECK(strcmp(yyjson_get_str(path(r, "session", "health")), "healthy") == 0);
     CHECK(yyjson_get_uint(path(r, "session", "uptime_seconds")) == 6138);
@@ -420,6 +424,8 @@ test_status_sparse_snapshot(void)
     yyjson_val *r = result_of(d);
     CHECK(r != NULL);
     if (r) {
+        CHECK(yyjson_is_uint(path(r, "session", "generation")));
+        CHECK(yyjson_get_uint(path(r, "session", "generation")) == 0);
         CHECK(yyjson_is_null(path(r, "server", "resolved_address")));
         CHECK(yyjson_is_null(path(r, "tunnel", "ipv4")));
         CHECK(strcmp(yyjson_get_str(path(r, "tunnel", "name")), "") == 0);

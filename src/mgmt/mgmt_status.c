@@ -180,6 +180,7 @@ mgmt_status_get(mgmt_call_t *c, yyjson_mut_val **result)
     o = sub_obj(d, r, "session");
     OK_OR_OOM(o);
     OK_OR_OOM(
+        yyjson_mut_obj_add_uint(d, o, "generation", sn.session_generation) &&
         yyjson_mut_obj_add_str(d, o, "state", state) &&
         yyjson_mut_obj_add_str(d, o, "health", connected ? "healthy" : "unknown") &&
         add_time_or_null(d, o, "connected_at", sn.connected_at_ms) &&

@@ -79,6 +79,7 @@ mgmt_prov_fill_session(mgmt_snapshot_t *out, mgmt_obs_t *obs,
     out->session_uptime_ms = times.session_uptime_ms;
     out->connected_at_ms = times.connected_at_ms;
     out->reconnect_count = obs->s.reconnect_count;
+    out->session_generation = obs->generation;
     out->last_error_code = obs->s.last_error_code;
     snprintf(out->last_error, sizeof(out->last_error), "%s", obs->s.last_error_msg);
     out->next_retry_at_ms = times.next_retry_at_ms;

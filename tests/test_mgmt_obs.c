@@ -542,6 +542,34 @@ test_redundant_reset_on_state(void)
     CHECK(o.s.redundant_paused == 0);
 }
 
+/* the generation belongs to the process: a session reset keeps it, and it
+ * stamps the events the obs records */
+static void
+test_generation_survives_reset_and_stamps_events(void)
+{
+    mgmt_events_t *ev = mgmt_events_new();
+    mgmt_obs_t o;
+    memset(&o, 0, sizeof(o));
+    o.events = ev;
+    mgmt_obs_set_generation(&o, 2);
+    mgmt_obs_session_reset(&o);
+    CHECK(o.generation == 2);
+    mgmt_obs_on_state(&o, MQVPN_STATE_IDLE, MQVPN_STATE_CONNECTING, 1, 1000);
+    yyjson_val *evs;
+    yyjson_doc *d = read_events(ev, &evs);
+    CHECK(d && yyjson_arr_size(evs) == 1);
+    if (d && yyjson_arr_size(evs) == 1)
+        CHECK(yyjson_get_uint(
+                  yyjson_obj_get(yyjson_arr_get(evs, 0), "session_generation")) == 2);
+    yyjson_doc_free(d);
+    mgmt_events_free(ev);
+
+    mgmt_obs_t n;
+    memset(&n, 0, sizeof(n));
+    mgmt_obs_set_generation(&n, 3); /* no event log: only the value changes */
+    CHECK(n.generation == 3);
+}
+
 int
 main(void)
 {
@@ -566,6 +594,7 @@ main(void)
     test_start_failed_keeps_first_error();
     test_redundant_events();
     test_redundant_reset_on_state();
+    test_generation_survives_reset_and_stamps_events();
     if (g_failed) {
         fprintf(stderr, "%d check(s) failed\n", g_failed);
         return 1;

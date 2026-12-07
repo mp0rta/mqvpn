@@ -36,6 +36,7 @@ test_fill_session_from_obs(void)
     o.s.next_retry_mono_ms = MONO + 5000;
     o.s.next_retry_wall_ms = WALL + 5000;
     o.s.reconnect_count = 3;
+    o.generation = 7;
     o.s.last_error_code = 1004;
     strcpy(o.s.last_error_msg, "connection timeout");
     o.s.has_server_scheduler = 1;
@@ -53,6 +54,7 @@ test_fill_session_from_obs(void)
     CHECK(s.connected_at_ms == WALL - 10000);
     CHECK(s.next_retry_at_ms == WALL + 5000);
     CHECK(s.reconnect_count == 3);
+    CHECK(s.session_generation == 7);
     CHECK(s.last_error_code == 1004);
     CHECK(strcmp(s.last_error, "connection timeout") == 0);
     CHECK(strcmp(s.scheduler_requested, "minrtt") == 0);

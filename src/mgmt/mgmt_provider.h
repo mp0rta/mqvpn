@@ -48,6 +48,7 @@ typedef struct {
     uint64_t process_uptime_ms, session_uptime_ms;
     uint64_t connected_at_ms;
     uint32_t reconnect_count;
+    uint64_t session_generation;
     int32_t last_error_code;   /* CMP error code, 0 = none */
     char last_error[128];      /* display message, "" = none */
     uint64_t next_retry_at_ms; /* 0 = none scheduled */
