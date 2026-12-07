@@ -85,7 +85,8 @@ create the `mqvpn` group and register the service.
 
 ::: warning Do not create `C:\ProgramData\mqvpn` yourself
 mqvpn creates this folder with the permissions it expects. If the folder
-already exists with other permissions, the service does not start. Because
+already exists with other permissions, the service does not start
+(`sc.exe start` fails with error 1053). Because
 the log is kept in that folder, it then leaves no log. Delete the folder and
 start the service again; mqvpn creates it anew. (A folder is also accepted if
 its owner is SYSTEM or Administrators and its only permission entries give
