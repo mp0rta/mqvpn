@@ -615,6 +615,8 @@ on_socket_read(evutil_socket_t fd, short what, void *arg)
 
 /* ── Ctrl+C handler ── */
 
+static void svc_report(DWORD state, int exit_code);
+
 /* Runs on the LOOP thread (ev_wake fired). This is where the shutdown work
  * actually happens; console_ctrl_handler below must not touch the client. */
 static void
@@ -631,9 +633,11 @@ on_shutdown_wake(evutil_socket_t fd, short what, void *arg)
     /* Repeated Ctrl+C while already exiting. Not shutting_down: a failed
      * tunnel setup sets it too, and a Ctrl+C then must still end the process. */
     if (session_ctl_exit_requested(p->sctl)) return;
-    if (svc_stop)
+    if (svc_stop) {
         LOG_INF("service stop requested, shutting down...");
-    else
+        /* now, not when the loop ends: closing the tunnel takes seconds */
+        svc_report(SERVICE_STOP_PENDING, 0);
+    } else
         LOG_INF("received Ctrl+C, shutting down...");
     /* Breaks the loop itself, with or without a client: a client already in
      * CLOSED or IDLE delivers no transition to do it. */
@@ -1087,8 +1091,6 @@ ctrl_c_bridge_close(ctrl_c_bridge_t *b, int console)
     evutil_closesocket(b->pair[1]);
 }
 
-static void svc_report(DWORD state, int exit_code);
-
 static int
 win_run_client(const mqvpn_client_cfg_t *cfg, const mqvpn_client_cfg_source_t *src,
                const win_run_hooks_t *hooks)
@@ -1247,8 +1249,8 @@ svc_ctrl_handler(DWORD control, DWORD event_type, LPVOID event_data, LPVOID ctx)
 }
 
 /* The service thread: START_PENDING, then RUNNING (on_ready) when the event
- * loop is about to run, STOP_PENDING when the loop has ended, STOPPED with
- * the client's exit code after the teardown. */
+ * loop is about to run, STOP_PENDING on a stop request or when the loop has
+ * ended, STOPPED with the client's exit code after the teardown. */
 static VOID WINAPI
 svc_main(DWORD argc, LPWSTR *argv)
 {
