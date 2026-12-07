@@ -39,6 +39,7 @@ struct session_ctl {
     int fresh; /* persistent: the next transition is the session's first */
     int exit_requested;
     int cleanup_failed;
+    uint64_t generation; /* last number reserved; never decremented */
 };
 
 static void
@@ -112,6 +113,8 @@ begin(session_ctl_t *sc, const mqvpn_client_cfg_t *cfg)
         if (cfg != sc->cfg) release_cfg(sc, cfg);
         return;
     }
+    /* published here, not at accept: the old session's teardown keeps its number */
+    mgmt_obs_set_generation(sc->obs, sc->generation);
     if (cfg != sc->cfg) { /* swap first: the provider reads sc->cfg */
         const mqvpn_client_cfg_t *old = sc->cfg;
         sc->cfg = cfg;
@@ -162,7 +165,7 @@ session_ctl_flush(session_ctl_t *sc)
 }
 
 static int
-c_connect(void *ctx, const char *cfg_json, char *err, size_t errlen)
+c_connect(void *ctx, const char *cfg_json, uint64_t *generation, char *err, size_t errlen)
 {
     session_ctl_t *sc = ctx;
     if (sc->ops->has_session(sc->pctx) || sc->pending == SC_START ||
@@ -183,6 +186,7 @@ c_connect(void *ctx, const char *cfg_json, char *err, size_t errlen)
     LOG_INF("session control: %s requested", "connect");
     sc->start_cfg = cfg;
     schedule(sc, SC_START);
+    *generation = ++sc->generation;
     return 0;
 }
 
@@ -199,12 +203,13 @@ c_disconnect(void *ctx)
 }
 
 static int
-c_reconnect(void *ctx)
+c_reconnect(void *ctx, uint64_t *generation)
 {
     session_ctl_t *sc = ctx;
     if (!sc->ops->has_session(sc->pctx)) return CMP_E_NOT_CONNECTED;
     LOG_INF("session control: %s requested", "reconnect");
     schedule(sc, SC_RESTART);
+    *generation = ++sc->generation;
     return 0;
 }
 
@@ -212,6 +217,12 @@ static void
 c_flush(void *ctx)
 {
     session_ctl_flush(ctx);
+}
+
+static int
+c_pending(void *ctx)
+{
+    return ((session_ctl_t *)ctx)->pending != SC_NONE;
 }
 
 session_ctl_t *
@@ -233,7 +244,8 @@ session_ctl_new(struct event_base *eb, const session_ctl_ops_t *ops, void *pctx,
     sc->src = src;
     sc->persistent = persistent;
     sc->cfg = startup;
-    sc->control = (mgmt_control_t){sc, c_connect, c_disconnect, c_reconnect, c_flush};
+    sc->control =
+        (mgmt_control_t){sc, c_connect, c_disconnect, c_reconnect, c_flush, c_pending};
     return sc;
 }
 
@@ -258,6 +270,7 @@ session_ctl_connect_startup(session_ctl_t *sc)
 {
     sc->start_cfg = sc->startup;
     schedule(sc, SC_START);
+    ++sc->generation;
 }
 
 void

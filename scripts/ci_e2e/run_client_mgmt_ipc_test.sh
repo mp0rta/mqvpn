@@ -845,6 +845,17 @@ if start_host h24 "$FS" --fake-provider; then
     json_check "T29 hello capabilities are status, paths, stats, events" "$out" \
         'd["endpoint"]["capabilities"] == ["status", "paths", "stats", "events"]'
 
+    # T29b: mqvpnctl version --json does not print instance_id: ask with raw lines
+    out=$("$RAW" "$FS" --lines 2 --payload "$HELLO"$'\n''{"jsonrpc":"2.0","id":2,"method":"system.version"}'$'\n' 2>"$TMPD/err")
+    rc=$?
+    if [ "$rc" -eq 0 ]; then
+        json_check "T29b hello and version: the same instance_id, 32 lowercase hex digits" \
+            "[$(printf '%s\n' "$out" | paste -sd, -)]" \
+            'len(d) == 2 and d[0]["result"]["instance_id"] == d[1]["result"]["instance_id"] and __import__("re").fullmatch("[0-9a-f]{32}", d[0]["result"]["instance_id"])'
+    else
+        fail "T29b raw hello and version" "exit=$rc" "stdout: $out" "stderr: $(cat "$TMPD/err")"
+    fi
+
     # T30: two processes, 20 status calls each; each loop reports through its own file.
     for k in 1 2; do
         (

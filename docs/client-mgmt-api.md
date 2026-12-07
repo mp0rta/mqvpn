@@ -161,6 +161,7 @@ one line.
   "endpoint_name": "mqvpn-client",
   "endpoint_version": "0.21.0",
   "cmp_version": "1.0",
+  "instance_id": "2e45eda62ea08b0d474623ed2d8bee05",
   "role": "user",
   "capabilities": ["status", "paths", "stats", "events"]
 }
@@ -172,6 +173,10 @@ A client in persistent mode (section 6.14) also lists `session`.
   The endpoint replies with a version it speaks that is in the caller's list.
   If there is none, it returns `protocol incompatible`.
 - `endpoint_version` is the mqvpn version of the client.
+- `instance_id` identifies this run of the client process. The client
+  chooses it at random when the process starts, so a restarted client has a
+  new one. It is an opaque, non-empty ASCII string of at most 64 characters.
+  Compare it for equality only; do not parse it.
 - `role` is the role of this connection (`user`, see section 2).
 - `capabilities` lists the method groups the endpoint offers. Discover
   features through `capabilities`, not through version numbers. A method
@@ -295,10 +300,11 @@ example `invalid params` for a `params` that is not an object, or
 ### 6.1 `system.version`
 
 ```json
-{"endpoint_name":"mqvpn-client","endpoint_version":"0.21.0","cmp_version":"1.0"}
+{"endpoint_name":"mqvpn-client","endpoint_version":"0.21.0","cmp_version":"1.0","instance_id":"2e45eda62ea08b0d474623ed2d8bee05"}
 ```
 
-`cmp_version` is the version this endpoint implements.
+`cmp_version` is the version this endpoint implements. `instance_id` is the
+same value as in `system.hello` (section 4).
 
 ### 6.2 `system.capabilities`
 
@@ -325,10 +331,12 @@ No parameters. The result, taken from a client with two active paths:
   "client_process": {
     "version": "0.21.0",
     "pid": 4242,
+    "instance_id": "2e45eda62ea08b0d474623ed2d8bee05",
     "uptime_seconds": 3,
     "state": "running"
   },
   "session": {
+    "generation": 1,
     "state": "connected",
     "health": "healthy",
     "connected_at": "2026-12-04T15:39:55.500Z",
@@ -428,7 +436,8 @@ Members:
 |--------|-------------|
 | `schema_version` | Version of this result's layout (`"1.0"`). |
 | `timestamp` | Time of the reply, UTC, millisecond resolution. `session.connected_at` and `session.next_retry_at` are instants expressed on this same clock. Every `uptime_seconds` is a duration measured on a clock that wall-clock changes (NTP, a manual change) do not move. |
-| `client_process` | `version`, `pid`, `uptime_seconds` (seconds since the client process started; in persistent mode it keeps counting across sessions) of the client process, and `state` (`"running"`). |
+| `client_process` | `version`, `pid`, `instance_id` (section 4), `uptime_seconds` (seconds since the client process started; in persistent mode it keeps counting across sessions) of the client process, and `state` (`"running"`). |
+| `session.generation` | The number of the latest session start (section 6.14). 0 until the first start. It takes the start's number before the start is attempted and before the start's first event, and a close does not change it. An automatic retry (`reconnecting`) is not a new start and keeps the number; `reconnect_count` counts the retries. |
 | `session.state` | One of `starting` (reserved for a client that has no session object yet; the current client answers only after it has started connecting, so it does not report it), `connecting`, `authenticating`, `tunnel_ready`, `connected`, `reconnecting`, `closed`. A client in persistent mode reads `closed` before its first session and between sessions. |
 | `session.health` | `healthy` while `state` is `connected`, otherwise `unknown`. |
 | `session.connected_at` | The instant the session was established, or `null` when not connected. It stays the same value for the life of the session. A change of the system clock larger than about two seconds moves it with the clock; a smaller change is not followed, so it can differ from `timestamp` minus `uptime_seconds` by up to about two seconds. |
@@ -462,6 +471,7 @@ fixed fake state; the values are made up):
 
 ```json
 {
+  "generation": 1,
   "state": "reconnecting",
   "health": "unknown",
   "connected_at": null,
@@ -694,6 +704,7 @@ Reads events from the event log (section 8), oldest first.
   "events": [
     {
       "sequence": 6,
+      "session_generation": 1,
       "timestamp": "2026-12-04T15:39:55.312Z",
       "severity": "info",
       "type": "session.authenticating",
@@ -702,6 +713,7 @@ Reads events from the event log (section 8), oldest first.
     },
     {
       "sequence": 7,
+      "session_generation": 1,
       "timestamp": "2026-12-04T15:39:55.468Z",
       "severity": "info",
       "type": "path.active",
@@ -768,7 +780,7 @@ Asks the endpoint to send each new event on this connection as an
 A notification for one event:
 
 ```json
-{"jsonrpc":"2.0","method":"events.notify","params":{"stream_id":1,"event":{"sequence":12,"timestamp":"2026-12-04T15:39:56.031Z","severity":"info","type":"path.active","message":"Path state changed to active","data":{"handle":2,"interface":"wlan0","state":"active"}}}}
+{"jsonrpc":"2.0","method":"events.notify","params":{"stream_id":1,"event":{"sequence":12,"session_generation":1,"timestamp":"2026-12-04T15:39:56.031Z","severity":"info","type":"path.active","message":"Path state changed to active","data":{"handle":2,"interface":"wlan0","state":"active"}}}}
 ```
 
 `event` is an event record (section 8.1). For `stream.overflow`, see
@@ -824,10 +836,16 @@ not list the capability `session` and answers each of these methods with
 `unsupported` (-32006).
 
 **Each method answers at once.** It checks the request and schedules the work;
-the result is never in the reply. The client starts or stops the session after
-the reply has been sent, and before it handles the next request on any
-connection. A program reads the outcome from `status.get` (section 6.4) or
-from the events (section 8):
+the outcome is never in the reply. `session.connect` and `session.reconnect`
+return the number of the start they scheduled, `session_generation` (see
+"Session generation" below). The reply is queued on the caller's connection
+before the scheduled work runs, and on that connection it comes before every
+event the request causes. The client starts or stops the session before it
+handles the next request on any connection. The reply is not guaranteed to
+arrive before the session starts, and nothing orders it against the replies
+and events of another connection: use `session_generation` to tell which start
+a status or an event belongs to. A program reads the outcome from `status.get`
+(section 6.4) or from the events (section 8):
 
 - `session.state` reads `connected`: the session is up.
 - `session.state` reads anything other than `connected` and
@@ -840,7 +858,8 @@ from the events (section 8):
   `session.disconnect`) before it connected.
 
 Because `session.last_error` is cleared when a new session starts, a value
-read after `session.connect` belongs to the new attempt.
+read after `session.connect` belongs to the new attempt while
+`session.generation` equals the `session_generation` of the reply.
 
 #### `session.connect`
 
@@ -857,7 +876,7 @@ read after `session.connect` belongs to the new attempt.
 **Result**
 
 ```json
-{}
+{"session_generation":1}
 ```
 
 `config` is a client configuration object with the keys of a JSON client
@@ -899,13 +918,32 @@ With no session it does nothing and still succeeds.
 
 #### `session.reconnect`
 
-No parameters. The result is `{}`. Stops the session and starts a new one with
+No parameters. The result is `{"session_generation":<n>}`, as for
+`session.connect`. Stops the session and starts a new one with
 the same settings, as one step: no other request is handled between the stop
 and the start.
 
 | Code | When |
 |------|------|
 | 1001 `NOT_CONNECTED` | There is no session. |
+
+#### Session generation
+
+Each session start has a number, its generation. `session.generation` in
+`status.get` (section 6.4) and `session_generation` in each event record
+(section 8.1) tell which start a value belongs to.
+
+- A generation means something only together with `instance_id` (section 4).
+  The numbers of two runs of the client process are not related.
+- Within one process, generations strictly increase. They do not always grow
+  by 1.
+- The start a request scheduled has exactly the `session_generation` of its
+  reply. A start with a smaller number began before the request; a start with
+  a larger number is a later start, for example one another program asked
+  for.
+- Before the reply to the next request on any connection, `status.get`
+  reports the returned number in `session.generation`, unless the client
+  process is exiting. Every event of that start carries the number.
 
 #### A new session
 
@@ -929,7 +967,11 @@ A start can fail before the client reports any state change. The client then
 records `session.closed` with `previous_state` `closed` and the reason in
 `last_error`: 1005 when the server address cannot be resolved, 1014 when the
 session cannot be set up (for example an interface in `paths` that does not
-exist).
+exist). This `session.closed` and `session.generation` already carry the
+number of the new start.
+
+During `session.reconnect`, the events of the old session's close keep the old
+number; the events of the new start carry the new one.
 
 The tunnel setup on this machine (the virtual interface, routes, kill switch)
 can also fail after the connection to the server is made. The session then
@@ -951,9 +993,6 @@ failure, even with reconnection enabled.
   its parent reaps it.
 - Between sessions there is no tunnel and no kill switch: traffic goes out
   directly.
-- A program that waits for its own `session.connect` or `session.reconnect`
-  cannot tell its session from one another program started meanwhile. There
-  is no session identifier.
 
 ---
 
@@ -997,17 +1036,18 @@ receives new events with `events.subscribe`.
 - Recording starts when the client process starts, before the endpoint opens,
   so the first events of a session are in the log when a program connects.
 - The log lives in the client process. When the client restarts, the log is
-  empty and `sequence` starts again at 1.
+  empty, `sequence` starts again at 1 and `instance_id` (section 4) changes.
 
 ### 8.1 Event record
 
 ```json
-{"sequence":9,"timestamp":"2026-12-04T15:39:55.500Z","severity":"info","type":"session.connected","message":"Session state changed to connected","data":{"state":"connected","previous_state":"tunnel_ready"}}
+{"sequence":9,"session_generation":1,"timestamp":"2026-12-04T15:39:55.500Z","severity":"info","type":"session.connected","message":"Session state changed to connected","data":{"state":"connected","previous_state":"tunnel_ready"}}
 ```
 
 | Member | Description |
 |--------|-------------|
 | `sequence` | Number of the event: 1 for the first event after the client starts, then one more for each event, whatever its type. |
+| `session_generation` | The value of `session.generation` (section 6.4) when the event was recorded. `client.started` carries 0. |
 | `timestamp` | Time the event was recorded, UTC, millisecond resolution, in the format of `status.get`'s `timestamp`. It follows the system clock, so a clock change can make it go backwards. Use `sequence` for the order. |
 | `severity` | `info`, `warning` or `error`. |
 | `type` | What happened (section 8.2). |
@@ -1142,6 +1182,12 @@ no event is missed and none is received twice. Use the same `types` in every
 call. `mqvpnctl events --follow` does steps 1 and 2 only: on an overflow it
 reports the dropped count and carries on, without reading the missing events.
 
+A stored `sequence` is valid only while `instance_id` (section 4) is
+unchanged. A program that keeps it across connections compares the
+`instance_id` of `system.hello` with the one it stored. When they differ, it
+starts again with `since` set to 0 and drops the session generation it
+remembers.
+
 ---
 
 ## 9. Compatibility
@@ -1154,9 +1200,12 @@ Within one CMP major version (`1.x`):
   compatible changes. A client must ignore members it does not know. It must
   treat a `session.last_error` code it does not know like 1014.
 - A new method is announced in `capabilities`.
-- Adding event types and adding members to an event's `data` are compatible
-  changes. A client must ignore event types and `data` members it does not
-  know, and must not treat the list of types in section 8.2 as complete.
+- Adding event types, adding members to an event's `data` and adding
+  top-level members to an event record are compatible changes. A client must
+  ignore event types and members it does not know, and must not treat the
+  list of types in section 8.2 as complete.
+- A member added after 1.0 is detected by its presence. Added members do not
+  change `schema_version`.
 
 A change that breaks these rules uses a new major version. A client uses it
 only when it offers that version in `cmp_versions` (section 4); a client that
@@ -1238,9 +1287,9 @@ the connection. The others:
   that. A session stopped on request before it connected exits 6 with the
   message `cancelled` (code 1001). On success, the text output is
   `State: connected` and the `--json` output is the `status.get` result.
-- `--no-wait` returns after the reply: exit 0, no text output, `{}` with
-  `--json`. `disconnect` never waits and exits 0 also when there is no
-  session.
+- `--no-wait` returns after the reply: exit 0, no text output, and with
+  `--json` the result of the reply, `{"session_generation":<n>}`.
+  `disconnect` never waits and exits 0 also when there is no session.
 
 | Option | Description |
 |--------|-------------|

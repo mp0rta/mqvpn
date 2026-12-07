@@ -8,6 +8,7 @@
 #include "mgmt_dispatch.h"
 #include "mgmt_events.h"
 
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -172,12 +173,27 @@ fx_free(fx_t *x)
 }
 
 static int
-do_connect(fx_t *x, const char *json, char *err)
+do_connect(fx_t *x, const char *json, uint64_t *g, char *err)
 {
     char buf[256];
+    uint64_t g_buf;
     if (!err) err = buf;
+    if (!g) g = &g_buf;
     err[0] = '\0';
-    return x->ctl->connect(x->ctl->ctx, json, err, 256);
+    return x->ctl->connect(x->ctl->ctx, json, g, err, 256);
+}
+
+static int
+do_reconnect(fx_t *x, uint64_t *g)
+{
+    uint64_t g_buf;
+    return x->ctl->reconnect(x->ctl->ctx, g ? g : &g_buf);
+}
+
+static int
+pending(fx_t *x)
+{
+    return x->ctl->pending(x->ctl->ctx);
 }
 
 static void
@@ -229,6 +245,31 @@ last_event_str(fx_t *x, int in_data, const char *key, char *out, size_t outlen)
     yyjson_doc_free(d);
 }
 
+/* session_generation of the newest record of type (any type when NULL);
+ * UINT64_MAX when there is none. */
+static uint64_t
+last_event_gen_of(fx_t *x, const char *type)
+{
+    yyjson_val *evs;
+    yyjson_doc *d = read_events(x->obs.events, &evs);
+    uint64_t g = UINT64_MAX;
+    for (size_t i = yyjson_arr_size(evs); i-- > 0;) {
+        yyjson_val *e = yyjson_arr_get(evs, i);
+        if (type && !yyjson_equals_str(yyjson_obj_get(e, "type"), type)) continue;
+        yyjson_val *v = yyjson_obj_get(e, "session_generation");
+        if (yyjson_is_uint(v)) g = yyjson_get_uint(v);
+        break;
+    }
+    yyjson_doc_free(d);
+    return g;
+}
+
+static uint64_t
+last_event_gen(fx_t *x)
+{
+    return last_event_gen_of(x, NULL);
+}
+
 #define JSON_A "{\"server\":\"a.example\"}"
 #define JSON_B "{\"server\":\"b.example\"}"
 
@@ -239,7 +280,7 @@ connect_then_flush_starts(void)
 {
     fx_t x;
     fx_init(&x, 1);
-    CHECK(do_connect(&x, JSON_A, NULL) == 0);
+    CHECK(do_connect(&x, JSON_A, NULL, NULL) == 0);
     CHECK(x.f.n == 0);
     flush(&x);
     CHECK(count(&x.f, 'S') == 1);
@@ -252,11 +293,11 @@ connect_twice_is_active(void)
 {
     fx_t x;
     fx_init(&x, 1);
-    CHECK(do_connect(&x, JSON_A, NULL) == 0);
-    CHECK(do_connect(&x, JSON_B, NULL) == CMP_E_SESSION_ACTIVE);
+    CHECK(do_connect(&x, JSON_A, NULL, NULL) == 0);
+    CHECK(do_connect(&x, JSON_B, NULL, NULL) == CMP_E_SESSION_ACTIVE);
     flush(&x);
-    CHECK(do_connect(&x, JSON_B, NULL) == CMP_E_SESSION_ACTIVE);
-    CHECK(do_connect(&x, NULL, NULL) == CMP_E_SESSION_ACTIVE);
+    CHECK(do_connect(&x, JSON_B, NULL, NULL) == CMP_E_SESSION_ACTIVE);
+    CHECK(do_connect(&x, NULL, NULL, NULL) == CMP_E_SESSION_ACTIVE);
     CHECK(count(&x.f, 'S') == 1);
     fx_free(&x);
 }
@@ -268,10 +309,10 @@ connect_startup_without_server(void)
     char err[256];
     fx_init(&x, 1);
     x.startup.server_addr = "";
-    CHECK(do_connect(&x, NULL, err) == CMP_E_CONFIG_INVALID);
+    CHECK(do_connect(&x, NULL, NULL, err) == CMP_E_CONFIG_INVALID);
     CHECK(strcmp(err, "no server address in the startup configuration") == 0);
     x.startup.server_addr = NULL;
-    CHECK(do_connect(&x, NULL, err) == CMP_E_CONFIG_INVALID);
+    CHECK(do_connect(&x, NULL, NULL, err) == CMP_E_CONFIG_INVALID);
     flush(&x);
     CHECK(x.f.n == 0);
     fx_free(&x);
@@ -283,12 +324,12 @@ connect_invalid_json(void)
     fx_t x;
     char err[256];
     fx_init(&x, 1);
-    CHECK(do_connect(&x, "{}", err) == CMP_E_CONFIG_INVALID);
+    CHECK(do_connect(&x, "{}", NULL, err) == CMP_E_CONFIG_INVALID);
     CHECK(strcmp(err, "bad config") == 0);
     flush(&x);
     CHECK(x.f.n == 0 && x.f.session == 0);
     /* nothing was scheduled: a valid connect is still accepted */
-    CHECK(do_connect(&x, JSON_A, NULL) == 0);
+    CHECK(do_connect(&x, JSON_A, NULL, NULL) == 0);
     fx_free(&x);
 }
 
@@ -300,7 +341,7 @@ ops_do_nothing_before_flush(void)
     x.f.session = 1;
     size_t before = n_events(&x);
     CHECK(x.ctl->disconnect(x.ctl->ctx) == 0);
-    CHECK(x.ctl->reconnect(x.ctl->ctx) == 0);
+    CHECK(do_reconnect(&x, NULL) == 0);
     CHECK(x.f.n == 0);
     CHECK(n_events(&x) == before);
     fx_free(&x);
@@ -336,12 +377,12 @@ disconnect_cancels_pending_start(void)
 {
     fx_t x;
     fx_init(&x, 1);
-    CHECK(do_connect(&x, JSON_A, NULL) == 0);
+    CHECK(do_connect(&x, JSON_A, NULL, NULL) == 0);
     CHECK(x.ctl->disconnect(x.ctl->ctx) == 0);
     flush(&x);
     CHECK(count(&x.f, 'S') == 0);
     CHECK(g_released == 1); /* the cancelled start's cfg */
-    CHECK(do_connect(&x, JSON_B, NULL) == 0);
+    CHECK(do_connect(&x, JSON_B, NULL, NULL) == 0);
     fx_free(&x);
 }
 
@@ -350,10 +391,10 @@ reconnect_is_one_flush(void)
 {
     fx_t x;
     fx_init(&x, 1);
-    CHECK(do_connect(&x, JSON_A, NULL) == 0);
+    CHECK(do_connect(&x, JSON_A, NULL, NULL) == 0);
     flush(&x);
-    CHECK(x.ctl->reconnect(x.ctl->ctx) == 0);
-    CHECK(do_connect(&x, JSON_B, NULL) == CMP_E_SESSION_ACTIVE);
+    CHECK(do_reconnect(&x, NULL) == 0);
+    CHECK(do_connect(&x, JSON_B, NULL, NULL) == CMP_E_SESSION_ACTIVE);
     flush(&x);
     CHECK(strcmp(x.f.calls, "SCTS") == 0);
     CHECK(x.f.n_start == 2);
@@ -369,7 +410,7 @@ reconnect_idle(void)
 {
     fx_t x;
     fx_init(&x, 1);
-    CHECK(x.ctl->reconnect(x.ctl->ctx) == CMP_E_NOT_CONNECTED);
+    CHECK(do_reconnect(&x, NULL) == CMP_E_NOT_CONNECTED);
     flush(&x);
     CHECK(x.f.n == 0);
     fx_free(&x);
@@ -402,7 +443,7 @@ stop_failure_exits(void)
     flush(&x);
     CHECK(session_ctl_exit_code(x.sc) == 1);
     CHECK(session_ctl_exit_requested(x.sc) == 1);
-    do_connect(&x, JSON_A, NULL);
+    do_connect(&x, JSON_A, NULL, NULL);
     flush(&x);
     CHECK(count(&x.f, 'S') == 0);
     CHECK(x.f.session == 1);
@@ -441,7 +482,7 @@ start_failure_case(session_start_result_t r, int code, int stop_result)
     fx_init(&x, 1);
     x.f.start_result = r;
     x.f.stop_result = stop_result;
-    CHECK(do_connect(&x, JSON_A, NULL) == 0);
+    CHECK(do_connect(&x, JSON_A, NULL, NULL) == 0);
     flush(&x);
     CHECK(strcmp(x.f.calls, "ST") == 0);
     CHECK(x.obs.s.last_error_code == code);
@@ -505,7 +546,7 @@ start_resets_session_values(void)
     fx_init(&x, 1);
     x.obs.s.reconnect_count = 3;
     x.obs.s.last_error_code = 1012;
-    CHECK(do_connect(&x, JSON_A, NULL) == 0);
+    CHECK(do_connect(&x, JSON_A, NULL, NULL) == 0);
     CHECK(x.obs.s.last_error_code == 1012); /* nothing before flush */
     flush(&x);
     CHECK(x.obs.s.reconnect_count == 0);
@@ -532,7 +573,7 @@ requested_close_records_nothing(void)
     fx_free(&x);
 
     fx_init(&x, 1);
-    CHECK(do_connect(&x, JSON_A, NULL) == 0);
+    CHECK(do_connect(&x, JSON_A, NULL, NULL) == 0);
     flush(&x);
     session_ctl_on_tunnel_closed(x.sc, MQVPN_ERR_CLOSED, 0);
     CHECK(x.obs.s.last_error_code == 1012);
@@ -551,7 +592,7 @@ disconnect_while_reconnecting_clears_error(void)
     fx_t x;
     char sev[16], state[32];
     fx_init(&x, 1);
-    CHECK(do_connect(&x, JSON_A, NULL) == 0);
+    CHECK(do_connect(&x, JSON_A, NULL, NULL) == 0);
     flush(&x);
     session_ctl_on_state(x.sc, MQVPN_STATE_IDLE, MQVPN_STATE_CONNECTING);
     session_ctl_on_tunnel_closed(x.sc, MQVPN_ERR_AUTH, 0);
@@ -597,7 +638,7 @@ setup_failure_is_1003(void)
     /* the platform order: recorded, then the disconnect reaches CLOSED, then
      * the destroy repeats it */
     fx_init(&x, 1);
-    CHECK(do_connect(&x, JSON_A, NULL) == 0);
+    CHECK(do_connect(&x, JSON_A, NULL, NULL) == 0);
     flush(&x);
     session_ctl_on_state(x.sc, MQVPN_STATE_IDLE, MQVPN_STATE_CONNECTING);
     session_ctl_on_tunnel_closed(x.sc, MQVPN_ERR_CLOSED, 1);
@@ -653,15 +694,15 @@ first_transition_is_from_closed(void)
 {
     fx_t x;
     fx_init(&x, 1);
-    CHECK(do_connect(&x, JSON_A, NULL) == 0);
+    CHECK(do_connect(&x, JSON_A, NULL, NULL) == 0);
     flush(&x);
     check_prev(&x, "closed");
     CHECK(x.ctl->disconnect(x.ctl->ctx) == 0);
     flush(&x);
-    CHECK(do_connect(&x, JSON_B, NULL) == 0);
+    CHECK(do_connect(&x, JSON_B, NULL, NULL) == 0);
     flush(&x);
     check_prev(&x, "closed");
-    CHECK(x.ctl->reconnect(x.ctl->ctx) == 0);
+    CHECK(do_reconnect(&x, NULL) == 0);
     flush(&x);
     check_prev(&x, "closed");
     fx_free(&x);
@@ -678,7 +719,7 @@ exit_drops_pending_start(void)
 {
     fx_t x;
     fx_init(&x, 1);
-    CHECK(do_connect(&x, JSON_A, NULL) == 0);
+    CHECK(do_connect(&x, JSON_A, NULL, NULL) == 0);
     session_ctl_request_exit(x.sc);
     CHECK(session_ctl_exit_requested(x.sc) == 1);
     flush(&x);
@@ -717,10 +758,10 @@ exit_while_stop_runs(void)
 {
     fx_t x;
     fx_init(&x, 1);
-    CHECK(do_connect(&x, JSON_A, NULL) == 0);
+    CHECK(do_connect(&x, JSON_A, NULL, NULL) == 0);
     flush(&x);
     x.f.on_stop = stop_hook_exit;
-    CHECK(x.ctl->reconnect(x.ctl->ctx) == 0);
+    CHECK(do_reconnect(&x, NULL) == 0);
     flush(&x);
     CHECK(count(&x.f, 'S') == 1);
     CHECK(session_ctl_exit_requested(x.sc) == 1);
@@ -734,14 +775,14 @@ cfg_lifetime(void)
     fx_t x;
     fx_init(&x, 1);
     CHECK(session_ctl_cfg(x.sc) == &x.startup);
-    CHECK(do_connect(&x, JSON_A, NULL) == 0);
+    CHECK(do_connect(&x, JSON_A, NULL, NULL) == 0);
     flush(&x);
     const mqvpn_client_cfg_t *a = x.f.started_cfg[0];
     CHECK(x.ctl->disconnect(x.ctl->ctx) == 0);
     flush(&x);
     CHECK(session_ctl_cfg(x.sc) == a);
     CHECK(strcmp(session_ctl_cfg(x.sc)->server_addr, "a.example") == 0);
-    CHECK(do_connect(&x, JSON_B, NULL) == 0);
+    CHECK(do_connect(&x, JSON_B, NULL, NULL) == 0);
     CHECK(strcmp(session_ctl_cfg(x.sc)->server_addr, "a.example") == 0);
     flush(&x);
     CHECK(strcmp(session_ctl_cfg(x.sc)->server_addr, "b.example") == 0);
@@ -749,12 +790,159 @@ cfg_lifetime(void)
     /* back to the startup config: the JSON one is released, startup never */
     CHECK(x.ctl->disconnect(x.ctl->ctx) == 0);
     flush(&x);
-    CHECK(do_connect(&x, NULL, NULL) == 0);
+    CHECK(do_connect(&x, NULL, NULL, NULL) == 0);
     flush(&x);
     CHECK(session_ctl_cfg(x.sc) == &x.startup);
     CHECK(g_released == 2);
     fx_free(&x);
     CHECK(g_released == 2);
+}
+
+static void
+generation_counts_each_start(void)
+{
+    fx_t x;
+    uint64_t g = 0;
+    fx_init(&x, 1);
+    CHECK(do_connect(&x, JSON_A, &g, NULL) == 0 && g == 1);
+    CHECK(x.obs.generation == 0); /* reserved, not yet published */
+    flush(&x);
+    CHECK(x.obs.generation == 1);
+    CHECK(x.ctl->disconnect(x.ctl->ctx) == 0);
+    flush(&x);
+    CHECK(x.obs.generation == 1);
+    CHECK(do_connect(&x, JSON_B, &g, NULL) == 0 && g == 2);
+    flush(&x);
+    CHECK(x.obs.generation == 2);
+    CHECK(do_reconnect(&x, &g) == 0 && g == 3);
+    flush(&x);
+    CHECK(x.obs.generation == 3);
+    /* a rejected request leaves the out value alone and uses no number */
+    g = 99;
+    CHECK(do_connect(&x, JSON_A, &g, NULL) == CMP_E_SESSION_ACTIVE && g == 99);
+    CHECK(x.ctl->disconnect(x.ctl->ctx) == 0);
+    flush(&x);
+    CHECK(do_connect(&x, "{}", &g, NULL) == CMP_E_CONFIG_INVALID && g == 99);
+    CHECK(do_reconnect(&x, &g) == CMP_E_NOT_CONNECTED && g == 99);
+    CHECK(do_connect(&x, JSON_A, &g, NULL) == 0 && g == 4);
+    flush(&x);
+    CHECK(x.obs.generation == 4);
+    fx_free(&x);
+}
+
+static void
+startup_start_counts(void)
+{
+    fx_t x;
+    fx_init(&x, 0);
+    session_ctl_connect_startup(x.sc);
+    session_ctl_flush(x.sc);
+    CHECK(x.obs.generation == 1);
+    session_ctl_on_state(x.sc, MQVPN_STATE_IDLE, MQVPN_STATE_CONNECTING);
+    CHECK(last_event_gen(&x) == 1);
+    fx_free(&x);
+
+    /* management off: no event log */
+    fx_init(&x, 0);
+    mgmt_events_free(x.obs.events);
+    x.obs.events = NULL;
+    session_ctl_connect_startup(x.sc);
+    session_ctl_flush(x.sc);
+    CHECK(x.obs.generation == 1);
+    fx_free(&x);
+}
+
+static void
+cancelled_start_number_not_reused(void)
+{
+    fx_t x;
+    uint64_t g = 0;
+    fx_init(&x, 1);
+    CHECK(do_connect(&x, JSON_A, &g, NULL) == 0 && g == 1);
+    CHECK(x.ctl->disconnect(x.ctl->ctx) == 0);
+    flush(&x);
+    CHECK(x.obs.generation == 0);
+    CHECK(count(&x.f, 'S') == 0);
+    CHECK(do_connect(&x, JSON_B, &g, NULL) == 0 && g == 2);
+    flush(&x);
+    CHECK(x.obs.generation == 2);
+    fx_free(&x);
+}
+
+static void
+restart_teardown_keeps_old_number(void)
+{
+    fx_t x;
+    uint64_t g = 0;
+    fx_init(&x, 1);
+    CHECK(do_connect(&x, JSON_A, &g, NULL) == 0 && g == 1);
+    flush(&x);
+    x.f.on_close = close_hook_closed;
+    CHECK(do_reconnect(&x, &g) == 0 && g == 2);
+    flush(&x);
+    CHECK(strcmp(x.f.calls, "SCTS") == 0);
+    CHECK(last_event_gen_of(&x, "session.closed") == 1);
+    CHECK(x.obs.generation == 2);
+    session_ctl_on_state(x.sc, MQVPN_STATE_IDLE, MQVPN_STATE_CONNECTING);
+    CHECK(last_event_gen(&x) == 2);
+    fx_free(&x);
+}
+
+static void
+failed_start_carries_new_number(void)
+{
+    fx_t x;
+    uint64_t g = 0;
+    fx_init(&x, 1);
+    x.f.start_result = SESSION_START_E_RESOLVE;
+    CHECK(do_connect(&x, JSON_A, &g, NULL) == 0 && g == 1);
+    flush(&x);
+    CHECK(last_event_gen_of(&x, "session.closed") == 1);
+    CHECK(x.obs.generation == 1);
+    fx_free(&x);
+}
+
+static void
+exit_keeps_reserved_number_unpublished(void)
+{
+    fx_t x;
+    uint64_t g = 0;
+    fx_init(&x, 1);
+    CHECK(do_connect(&x, JSON_A, &g, NULL) == 0 && g == 1);
+    session_ctl_request_exit(x.sc);
+    flush(&x);
+    CHECK(x.obs.generation == 0);
+    fx_free(&x);
+}
+
+static void
+pending_reports_scheduled_work(void)
+{
+    fx_t x;
+    fx_init(&x, 1);
+    CHECK(pending(&x) == 0);
+    CHECK(do_connect(&x, JSON_A, NULL, NULL) == 0);
+    CHECK(pending(&x) == 1);
+    flush(&x);
+    CHECK(pending(&x) == 0);
+    CHECK(do_reconnect(&x, NULL) == 0);
+    CHECK(pending(&x) == 1);
+    flush(&x);
+    CHECK(pending(&x) == 0);
+    CHECK(x.ctl->disconnect(x.ctl->ctx) == 0);
+    CHECK(pending(&x) == 1);
+    flush(&x);
+    CHECK(pending(&x) == 0 && x.f.session == 0);
+    CHECK(do_connect(&x, JSON_A, NULL, NULL) == 0);
+    flush(&x);
+    session_ctl_on_state(x.sc, MQVPN_STATE_ESTABLISHED, MQVPN_STATE_CLOSED);
+    CHECK(pending(&x) == 1);
+    flush(&x);
+    CHECK(pending(&x) == 0);
+    CHECK(do_connect(&x, JSON_A, NULL, NULL) == 0);
+    CHECK(x.ctl->disconnect(x.ctl->ctx) == 0);
+    CHECK(pending(&x) == 0); /* the start was cancelled */
+    fx_free(&x);
 }
 
 int
@@ -786,6 +974,13 @@ main(void)
     exit_during_pending_stop();
     exit_while_stop_runs();
     cfg_lifetime();
+    generation_counts_each_start();
+    startup_start_counts();
+    cancelled_start_number_not_reused();
+    restart_teardown_keeps_old_number();
+    failed_start_carries_new_number();
+    exit_keeps_reserved_number_unpublished();
+    pending_reports_scheduled_work();
     if (g_failed) {
         fprintf(stderr, "%d check(s) failed\n", g_failed);
         return 1;

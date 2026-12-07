@@ -22,7 +22,8 @@ typedef struct mgmt_core {
     struct mgmt_events *events;           /* NULL = events.list UNAVAILABLE */
     const struct mgmt_control *control;   /* NULL = no session methods */
     const mgmt_method_t *methods;
-    size_t n_methods; /* methods NULL = the built-in table */
+    size_t n_methods;     /* methods NULL = the built-in table */
+    char instance_id[33]; /* 32 hex digits, "" = not set: the member is omitted */
 } mgmt_core_t;
 
 typedef struct mgmt_stream mgmt_stream_t;
@@ -125,8 +126,11 @@ void mgmt_fmt_utc_ms(uint64_t ms, char *buf, size_t len);
 /* Handle one request line (no LF). 0 = *out holds one reply line (malloc'd,
  * LF-terminated); 1 = notification, no reply (*out untouched); -1 = even the
  * INTERNAL_ERROR line could not be allocated. *err_code = the reply's error code (0 for a
- * result). Never crashes. Runs core->control's flush first, whatever the line holds.
- * The _ex table, when not NULL, is used instead of the core's. */
+ * result). Never crashes. Runs core->control's flush first, whatever the line holds, so
+ * a reply is queued on the caller's connection before the work its request scheduled
+ * runs: on one connection it precedes every event the request causes, but it is not
+ * guaranteed to arrive before the start. The _ex table, when not NULL, is used instead of
+ * the core's. */
 int mgmt_dispatch_line(mgmt_core_t *core, mgmt_conn_state_t *conn, const char *line,
                        size_t len, mgmt_line_t *out, int *err_code);
 int mgmt_dispatch_line_ex(const mgmt_method_t *table, size_t n_methods, mgmt_core_t *core,

@@ -498,10 +498,15 @@ With `[ClientManagement] Persistent`, the client process outlives its
 sessions and the management endpoint starts and stops them
 (`session.connect`, `session.disconnect`, `session.reconnect`). Each of these
 methods validates the request, schedules the work and answers at once; the
-reply never carries the outcome. The scheduled stop or start runs after the
-reply has been sent and before the next request on any connection is
-dispatched (`session_ctl_flush()`), so a reply always leaves before the events
-it causes and a request never observes half of an operation. A program learns
+reply never carries the outcome. The scheduled stop or start runs before the
+next request on any connection is dispatched (`session_ctl_flush()`), so a
+request never observes half of an operation. The reply is queued on the
+caller's connection before the work runs, and on that connection it precedes
+every event the request causes, because a notification is written only when
+the connection's output is empty. Nothing more is promised: the reply can
+reach the caller after the start, and nothing orders it against another
+connection. A program that needs to know which start a status or an event is
+about reads the session generation instead (below). A program learns
 the result the same way it learns every other change: `status.get` reads
 `connected`, or a state other than `connected` with a `last_error`, and the
 `session.*` events tell the same story. A deferred reply would need a
@@ -529,6 +534,40 @@ plus the object, nothing from the startup file or the command line except the
 that are reset per session (last error, reconnect count, connection times,
 the applied scheduler) live in one per-session block that each start
 clears; the process uptime and the event log continue across sessions.
+
+Each run of the client process has an `instance_id`, and each session start
+has a number, the session generation; together they name a session.
+`session.connect` and `session.reconnect` return the number, `status.get`
+reports it, and every event record carries it. Only the client knows when a
+session starts, so the client numbers the starts; inferring them from event
+names would leave every program to repeat the same guesswork. The controller
+reserves the number when it accepts the request, because the reply is built
+before the start runs, and publishes it in `begin()`, just before the start:
+a reconnect emits the old session's teardown events before `begin()`, and
+publishing at accept would stamp them with the new number. The number is
+never decremented, so a reserved number that is never published leaves a
+gap; programs may rely on numbers that strictly increase, not on steps of 1.
+The members are plain CMP 1.0 members with no capability: a capability names
+a group of methods, and these members are part of 1.0, so there is nothing to
+announce.
+
+An event record is stored as JSON text, which `events.list` and
+`events.notify` both reuse, so the event log stamps the generation into the
+record in `mgmt_events_emit()`, from the value `mgmt_events_set_generation()`
+holds; no emit call site knows about it. `instance_id` is 16 bytes from
+libevent's secure random generator, written as hex digits. It is made in
+`mgmt_runtime_start()`, which already carries the failure policy of the
+endpoint (persistent mode exits, the default mode carries on without the
+endpoint); `mgmt_runtime_init()` cannot fail and its callers do not check it.
+
+The dispatch batch ends after a request that left work scheduled
+(`mgmt_control_t.pending`), and the next loop turn runs I/O before the timer
+that runs the work, so the reply is normally written before a blocking start
+(name resolution, helper processes) holds the loop. This is not promised:
+under load, or when the peer's buffer is full, the start can go first, which
+is why programs correlate by generation and not by arrival order. Holding the
+work until the reply drains would need a second mechanism, with a fallback
+for a stalled peer, for a guarantee no program needs.
 
 ## §19 One management socket, role `user` (2026-12)
 

@@ -5,8 +5,10 @@
  * session_ctl.h — the one owner of the client session's lifetime on the
  * desktop platforms: the scheduled stop/start, the exit request, the session
  * config and the management side of the client callbacks. The session
- * methods only schedule; session_ctl_flush() does the work, so a reply always
- * leaves before the events it causes. Event loop thread only.
+ * methods only schedule; session_ctl_flush() does the work. A request's reply
+ * is queued on the caller's connection before that work runs, so on one
+ * connection it precedes every event the request causes; it is not guaranteed
+ * to arrive before the start. Event loop thread only.
  */
 #ifndef MQVPN_SESSION_CTL_H
 #define MQVPN_SESSION_CTL_H

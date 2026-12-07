@@ -20,6 +20,7 @@
 #include "mgmt_listen.h"
 
 #include <event2/event.h>
+#include <event2/util.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -109,6 +110,7 @@ fake_fill(mgmt_fake_t *f, int noclient)
     memset(f, 0, sizeof(*f));
     f->snap.now_ms = 1761219245000ULL;
     f->snap.process_uptime_ms = 60000;
+    f->snap.session_generation = 1; /* reconnected twice: a start has happened */
     f->snap.reconnect_count = 2;
     f->snap.last_error_code = CMP_E_AUTH_FAILED;
     snprintf(f->snap.last_error, sizeof(f->snap.last_error), "authentication failed");
@@ -229,7 +231,17 @@ main(int argc, char **argv)
     }
 
     mgmt_core_t core = {.endpoint_version = version}; /* outlives the endpoint */
-    mgmt_fake_t fk;                                   /* the core borrows its provider */
+    /* same as mgmt_runtime_start, which this host does not link */
+    if (evutil_secure_rng_init() != 0) {
+        fprintf(stderr, "mgmt_endpoint_host: no secure random source\n");
+        mgmt_listen_close(l);
+        return 1;
+    }
+    unsigned char id[16];
+    evutil_secure_rng_get_bytes(id, sizeof(id));
+    for (size_t i = 0; i < sizeof(id); i++)
+        snprintf(core.instance_id + 2 * i, 3, "%02x", id[i]);
+    mgmt_fake_t fk; /* the core borrows its provider */
     if (fake) {
         fake_fill(&fk, fake_noclient);
         core.provider = mgmt_fake_provider(&fk);
@@ -242,6 +254,7 @@ main(int argc, char **argv)
             return 1;
         }
         core.events = g_ring;
+        if (fake) mgmt_events_set_generation(g_ring, fk.snap.session_generation);
         for (long i = 0; i < n_events; i++)
             emit_tick();
     }

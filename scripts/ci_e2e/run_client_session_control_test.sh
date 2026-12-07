@@ -16,21 +16,29 @@
 #     veth-sc0 ─────────────────── veth-sc1      10.100.0.0/24
 #
 # Cases:
-#   C1   persistent, no server: closed, no last_error, no paths, capability session
-#   C2   connect: exit 0, connected, reconnect_count 0, ping through the tunnel
+#   C1   persistent, no server: closed, no last_error, no paths, capability session,
+#        session.generation 0, client_process.instance_id 32 lowercase hex digits
+#   C2   connect: exit 0, connected, reconnect_count 0, ping through the tunnel,
+#        session.generation G1 >= 1 and every event of the start carries G1
 #   C3   connect again: exit 6, error 1015
 #   C4   disconnect: exit 0, closed, no last_error, session.closed is info,
 #        process alive, no kill switch, route or DNS override left
 #   C5   disconnect again: exit 0
 #   C5b  a config whose dns is a host name: exit 6, error 1002 naming the DNS
 #        server, still closed
-#   C6   connect, then reconnect: connected, reconnect_count 0 both times
+#   C6   connect, then reconnect: connected, reconnect_count 0 both times, the
+#        generation above G1; reconnect --no-wait --json prints only
+#        session_generation N, a larger number; the session reaches N connected
+#        and the newest session.connected carries N; instance_id unchanged
 #   C7   wrong key, no reconnect, --json: exit 6, one JSON error line, empty
-#        stderr, last_error set, process alive; disconnect, then connect works
+#        stderr, last_error set, process alive; disconnect, then connect works;
+#        a new process: instance_id differs from C1's
 #   C8   wrong key with reconnect: exit 6, last_error; disconnect clears it.
 #        C8b: disconnect while reconnecting (timer armed): closed, no
 #        last_error, session.closed info, still alive past the timer
-#   C9   unresolvable host: exit 6, last_error 1005
+#   C9   unresolvable host: exit 6, last_error 1005; again with --no-wait --json:
+#        prints generation N, status.get reaches N closed, and the one
+#        session.closed of that start carries N
 #   C10  unknown interface in paths: exit 6, last_error, next connect works
 #   C10b tunnel setup fails (TUN named "lo"): exit 6, last_error 1003, the
 #        session.closed it records is error with last_error 1003; next
@@ -268,6 +276,18 @@ mark_events() {
     if events_get; then
         EV_MARK=$(py_file "$WORK_DIR/events.json" "max([e['sequence'] for e in r], default=0)")
     fi
+}
+
+# check_events <name> <python expression over r = the event records> <want>:
+# PASS when the expression prints want.
+check_events() {
+    local v
+    if ! events_get; then
+        fail "$1" "mqvpnctl events did not answer"
+        return
+    fi
+    v=$(py_file "$WORK_DIR/events.json" "$2")
+    if [ "$v" = "$3" ]; then pass "$1"; else fail "$1" "want $3, got $v"; fi
 }
 
 # check_closed_info_since_mark <name>: exactly one session.closed newer than
@@ -529,11 +549,20 @@ if [ "$CTL_RC" -eq 0 ] && [ "$(py_file "$WORK_DIR/ctl.out" "r['endpoint']['role'
 else
     fail "C1  endpoint role user" "$(ctl_report)"
 fi
+check "C1  session.generation 0" 5 "r['session']['generation'] == 0"
+check "C1  client_process.instance_id is 32 lowercase hex digits" 5 \
+    "__import__('re').fullmatch('[0-9a-f]{32}', r['client_process']['instance_id'])"
+IID=$(jq_status "r['client_process']['instance_id']")
 
 echo ""
 echo "=== C2: connect ==="
+mark_events
 expect_ctl "C2  connect exits 0" 0 - connect --config "$WORK_DIR/good.json"
 check "C2  connected, reconnect_count 0" 5 "$CONNECTED and r['session']['reconnect_count'] == 0"
+check "C2  session.generation >= 1" 5 "r['session']['generation'] >= 1"
+G1=$(jq_status "r['session']['generation']")
+check_events "C2  every event of the start carries session_generation G1" \
+    "sorted(set(e['session_generation'] for e in r if e['sequence'] > ${EV_MARK}))" "[$G1]"
 if ip netns exec "$NS_CLIENT" ping -c 3 -W 2 "$TUN_PEER" >/dev/null 2>&1; then
     pass "C2  ping through the tunnel"
 else
@@ -573,8 +602,21 @@ echo ""
 echo "=== C6: connect again, reconnect ==="
 expect_ctl "C6  connect exits 0" 0 - connect --config "$WORK_DIR/good.json"
 check "C6  connected, reconnect_count 0" 5 "$CONNECTED and r['session']['reconnect_count'] == 0"
+check "C6  session.generation above G1" 5 "r['session']['generation'] > $G1"
 expect_ctl "C6  reconnect exits 0" 0 - reconnect
 check "C6  connected after reconnect, reconnect_count 0" 5 "$CONNECTED and r['session']['reconnect_count'] == 0"
+G_PREV=$(jq_status "r['session']['generation']")
+ctl --json reconnect --no-wait
+if [ "$CTL_RC" -eq 0 ] && [ "$(py_file "$WORK_DIR/ctl.out" "list(r) == ['session_generation'] and type(r['session_generation']) is int and r['session_generation'] > $G_PREV")" = "True" ]; then
+    pass "C6  reconnect --no-wait --json prints only session_generation, above $G_PREV"
+else
+    fail "C6  reconnect --no-wait --json prints only session_generation, above $G_PREV" "$(ctl_report)"
+fi
+N=$(py_file "$WORK_DIR/ctl.out" "r['session_generation']")
+check "C6  session.generation N, connected" 10 "r['session']['generation'] == $N and $CONNECTED"
+check_events "C6  the newest session.connected carries N" \
+    "[e['session_generation'] for e in r if e['type'] == 'session.connected'][-1:]" "[$N]"
+check "C6  instance_id unchanged since C1" 5 "r['client_process']['instance_id'] == '$IID'"
 
 echo ""
 echo "=== C15a: two SIGINTs 20 ms apart while connected (after a reconnect) ==="
@@ -587,6 +629,7 @@ signal_exit "C15 SIGINT x2 after a reconnect: exit 0, nothing left" INT INT
 echo ""
 echo "=== C7: wrong key, no reconnect ==="
 start_persistent || exit 1
+check "C7  a new process: instance_id differs from C1's" 5 "r['client_process']['instance_id'] != '$IID'"
 ctl --json connect --config "$WORK_DIR/badkey_noreconnect.json"
 lines=$(wc -l <"$WORK_DIR/ctl.out")
 if [ "$CTL_RC" -eq 6 ] && [ "$lines" -eq 1 ] && [ ! -s "$WORK_DIR/ctl.err" ] &&
@@ -632,6 +675,19 @@ echo ""
 echo "=== C9: unresolvable host ==="
 expect_ctl "C9  connect exits 6" 6 - connect --config "$WORK_DIR/unresolvable.json"
 check "C9  last_error 1005" 5 "r['session']['last_error'] is not None and r['session']['last_error']['code'] == 1005"
+mark_events
+ctl --json connect --no-wait --config "$WORK_DIR/unresolvable.json"
+if [ "$CTL_RC" -eq 0 ] && [ "$(py_file "$WORK_DIR/ctl.out" "list(r) == ['session_generation'] and type(r['session_generation']) is int")" = "True" ]; then
+    pass "C9  connect --no-wait --json prints session_generation"
+else
+    fail "C9  connect --no-wait --json prints session_generation" "$(ctl_report)"
+fi
+N=$(py_file "$WORK_DIR/ctl.out" "r['session_generation']")
+# last_error is 1005 from the start above too: only the generation tells the two apart
+check "C9  --no-wait start: session.generation N" 5 "r['session']['generation'] == $N"
+check "C9  --no-wait start: closed" 5 "r['session']['state'] == 'closed'"
+check_events "C9  the one session.closed of the failed start carries N" \
+    "[e['session_generation'] for e in r if e['type'] == 'session.closed' and e['sequence'] > ${EV_MARK}]" "[$N]"
 signal_exit "C15 SIGTERM after a failed start: exit 0, nothing left" TERM
 
 # =================================================================

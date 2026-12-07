@@ -921,6 +921,161 @@ conn_budget_defers_and_resumes(void)
     fixture_stop();
 }
 
+/* Fake session control: t.sched leaves work pending; flush() clears it unless sticky. */
+static int g_ctl_pending, g_ctl_sticky;
+
+static int
+ctl_connect(void *ctx, const char *cfg_json, uint64_t *generation, char *err,
+            size_t errlen)
+{
+    (void)ctx;
+    (void)cfg_json;
+    (void)generation;
+    (void)err;
+    (void)errlen;
+    return 0;
+}
+
+static int
+ctl_disconnect(void *ctx)
+{
+    (void)ctx;
+    return 0;
+}
+
+static int
+ctl_reconnect(void *ctx, uint64_t *generation)
+{
+    (void)ctx;
+    (void)generation;
+    return 0;
+}
+
+static void
+ctl_flush(void *ctx)
+{
+    (void)ctx;
+    if (!g_ctl_sticky) g_ctl_pending = 0;
+}
+
+static int
+ctl_pending(void *ctx)
+{
+    (void)ctx;
+    return g_ctl_pending;
+}
+
+static const mgmt_control_t k_ctl = {NULL,          ctl_connect, ctl_disconnect,
+                                     ctl_reconnect, ctl_flush,   ctl_pending};
+
+static int
+h_sched(mgmt_call_t *call, yyjson_mut_val **result)
+{
+    g_ctl_pending = 1;
+    *result = yyjson_mut_obj(call->doc);
+    return 0;
+}
+
+static int
+h_nop(mgmt_call_t *call, yyjson_mut_val **result)
+{
+    *result = yyjson_mut_obj(call->doc);
+    return 0;
+}
+
+static const mgmt_method_t k_sched_tbl[] = {
+    {"t.sched", NULL, 0, MGMT_ROLE_USER, h_sched, 0, 0},
+    {"t.nop", NULL, 0, MGMT_ROLE_USER, h_nop, 0, 0},
+};
+
+static void
+ctl_install(void)
+{
+    k_core.control = &k_ctl;
+    k_core.methods = k_sched_tbl;
+    k_core.n_methods = sizeof(k_sched_tbl) / sizeof(k_sched_tbl[0]);
+}
+
+static void
+ctl_uninstall(void)
+{
+    k_core.control = NULL;
+    k_core.methods = NULL;
+    k_core.n_methods = 0;
+    g_ctl_pending = 0;
+    g_ctl_sticky = 0;
+}
+
+/* Send line on every client before the loop runs, then expect one dispatch per turn,
+ * every reply a result, and no budget deferral counted. */
+static void
+sched_run(cl_t **c, int n, const char *line)
+{
+    char buf[1024];
+    int i, iters = 0, total = 0;
+    uint64_t d0;
+    for (i = 0; i < n; i++)
+        CHECK(sock_send(c[i]->fd, line, strlen(line)) == (int)strlen(line));
+    d0 = counters().budget_deferrals;
+    checks_on(1, 1);
+    while (total < n && iters < 200) {
+        loop_once();
+        iters++;
+        for (i = 0; i < n; i++)
+            while (cl_try_line(c[i], buf, sizeof(buf))) {
+                CHECK(resp_err(buf) == 0);
+                total++;
+            }
+    }
+    CHECK(total == n);
+    CHECK(counters().budget_deferrals == d0);
+    checks_off();
+}
+
+static void
+conn_yields_after_scheduled_work(void)
+{
+    mgmt_conn_limits_t lim;
+    cl_t *c[2];
+    int i;
+    puts("conn_yields_after_scheduled_work");
+    small_limits(&lim); /* budget 4 */
+    ctl_install();
+    fixture_start(&lim);
+    for (i = 0; i < 2; i++)
+        c[i] = cl_new();
+    run_for_ms(20); /* accept */
+    /* both send t.sched: the dispatch order of the two is not fixed across backends */
+    sched_run(c, 2, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"t.sched\"}\n");
+    for (i = 0; i < 2; i++)
+        cl_free(c[i]);
+    fixture_stop();
+    ctl_uninstall();
+}
+
+static void
+conn_sticky_pending_still_progresses(void)
+{
+    enum { N = 6 };
+    mgmt_conn_limits_t lim;
+    cl_t *c[N];
+    int i;
+    puts("conn_sticky_pending_still_progresses");
+    small_limits(&lim);
+    ctl_install();
+    g_ctl_sticky = 1;
+    g_ctl_pending = 1;
+    fixture_start(&lim);
+    for (i = 0; i < N; i++)
+        c[i] = cl_new();
+    run_for_ms(20); /* accept */
+    sched_run(c, N, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"t.nop\"}\n");
+    for (i = 0; i < N; i++)
+        cl_free(c[i]);
+    fixture_stop();
+    ctl_uninstall();
+}
+
 static void
 conn_32_connections_hammer_keeps_loop_alive(void)
 {
@@ -1588,6 +1743,8 @@ main(void)
     conn_handshake_deadline();
     conn_connection_limit_busy();
     conn_budget_defers_and_resumes();
+    conn_yields_after_scheduled_work();
+    conn_sticky_pending_still_progresses();
     conn_32_connections_hammer_keeps_loop_alive();
     conn_accept_flood_is_budgeted();
     conn_accept_error_backs_off();

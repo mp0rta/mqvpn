@@ -121,6 +121,13 @@ mgmt_obs_session_reset(mgmt_obs_t *o)
 }
 
 void
+mgmt_obs_set_generation(mgmt_obs_t *o, uint64_t g)
+{
+    o->generation = g;
+    mgmt_events_set_generation(o->events, g);
+}
+
+void
 mgmt_obs_clear_error(mgmt_obs_t *o)
 {
     o->s.last_error_code = 0;

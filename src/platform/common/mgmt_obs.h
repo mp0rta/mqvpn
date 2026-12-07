@@ -33,13 +33,17 @@ typedef struct { /* everything that belongs to one session */
 } mgmt_obs_session_t;
 
 typedef struct {
-    uint64_t started_mono_ms;   /* process */
+    uint64_t started_mono_ms; /* process */
+    /* process; the session start the values in s belong to, 0 = none yet */
+    uint64_t generation;
     struct mgmt_events *events; /* process; NULL = events are not recorded */
     mgmt_obs_session_t s;
 } mgmt_obs_t;
 
 /* A new session starts: o->s = (mgmt_obs_session_t){0}. */
 void mgmt_obs_session_reset(mgmt_obs_t *o);
+/* Sets o->generation and stamps the events recorded from now on with it. */
+void mgmt_obs_set_generation(mgmt_obs_t *o, uint64_t g);
 /* Forget the last error (a requested close is not a failure). */
 void mgmt_obs_clear_error(mgmt_obs_t *o);
 /* The start of a session failed before the library could report it, or the
