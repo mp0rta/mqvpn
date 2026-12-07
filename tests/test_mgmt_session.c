@@ -27,6 +27,7 @@ typedef struct {
     int got_null_cfg;
     char cfg[256];
     int rc;          /* returned by connect / reconnect */
+    uint64_t gen;    /* written by connect / reconnect when rc == 0 */
     const char *err; /* written by connect when rc != 0 */
 } fake_ctl_t;
 
@@ -40,13 +41,14 @@ rec(char op)
 }
 
 static int
-f_connect(void *ctx, const char *cfg_json, char *err, size_t errlen)
+f_connect(void *ctx, const char *cfg_json, uint64_t *generation, char *err, size_t errlen)
 {
     (void)ctx;
     rec('c');
     g_f.got_null_cfg = cfg_json == NULL;
     if (cfg_json) snprintf(g_f.cfg, sizeof(g_f.cfg), "%s", cfg_json);
     if (g_f.rc && g_f.err) snprintf(err, errlen, "%s", g_f.err);
+    if (g_f.rc == 0) *generation = g_f.gen;
     return g_f.rc;
 }
 
@@ -59,10 +61,11 @@ f_disconnect(void *ctx)
 }
 
 static int
-f_reconnect(void *ctx)
+f_reconnect(void *ctx, uint64_t *generation)
 {
     (void)ctx;
     rec('r');
+    if (g_f.rc == 0) *generation = g_f.gen;
     return g_f.rc;
 }
 
@@ -73,12 +76,20 @@ f_flush(void *ctx)
     rec('f');
 }
 
+static int
+f_pending(void *ctx)
+{
+    (void)ctx;
+    return 0;
+}
+
 static const mgmt_control_t k_ctl = {
     .ctx = &g_f,
     .connect = f_connect,
     .disconnect = f_disconnect,
     .reconnect = f_reconnect,
     .flush = f_flush,
+    .pending = f_pending,
 };
 
 static mgmt_core_t g_core = {.endpoint_version = "t", .control = &k_ctl};
@@ -133,6 +144,16 @@ is_empty_result(yyjson_doc *d)
     return yyjson_is_obj(r) && yyjson_obj_size(r) == 0;
 }
 
+/* result is {"session_generation": g} and nothing else */
+static int
+result_gen_is(yyjson_doc *d, uint64_t g)
+{
+    yyjson_val *r = root(d, "result");
+    yyjson_val *v = yyjson_obj_get(r, "session_generation");
+    return yyjson_is_obj(r) && yyjson_obj_size(r) == 1 && yyjson_is_uint(v) &&
+           yyjson_get_uint(v) == g;
+}
+
 #define REQ(m)     "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"" m "\"}"
 #define REQP(m, p) "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"" m "\",\"params\":" p "}"
 
@@ -141,8 +162,9 @@ connect_without_config(void)
 {
     puts("connect_without_config");
     reset();
+    g_f.gen = 7;
     yyjson_doc *d = call_admin(REQ("session.connect"));
-    CHECK(d && is_empty_result(d));
+    CHECK(d && result_gen_is(d, 7));
     CHECK(strcmp(g_f.calls, "fc") == 0);
     CHECK(g_f.got_null_cfg);
     yyjson_doc_free(d);
@@ -153,10 +175,11 @@ connect_with_config(void)
 {
     puts("connect_with_config");
     reset();
+    g_f.gen = 7;
     yyjson_doc *d =
         call_admin(REQP("session.connect",
                         "{\"config\":{\"server_addr\":\"a:443\",\"auth_key\":\"k\"}}"));
-    CHECK(d && is_empty_result(d));
+    CHECK(d && result_gen_is(d, 7));
     CHECK(strcmp(g_f.calls, "fc") == 0 && !g_f.got_null_cfg);
     yyjson_doc *c = yyjson_read(g_f.cfg, strlen(g_f.cfg), YYJSON_READ_NOFLAG);
     yyjson_val *o = yyjson_doc_get_root(c);
@@ -190,6 +213,7 @@ connect_error_passthrough(void)
     yyjson_doc *d = call_admin(REQ("session.connect"));
     CHECK(d && err_code(d) == 1002);
     CHECK(d && err_msg(d) && strcmp(err_msg(d), "server address is required") == 0);
+    CHECK(d && root(d, "result") == NULL);
     yyjson_doc_free(d);
 
     reset();
@@ -225,8 +249,9 @@ reconnect_not_connected(void)
 {
     puts("reconnect_not_connected");
     reset();
+    g_f.gen = 7;
     yyjson_doc *d = call_admin(REQ("session.reconnect"));
-    CHECK(d && is_empty_result(d));
+    CHECK(d && result_gen_is(d, 7));
     CHECK(strcmp(g_f.calls, "fr") == 0);
     yyjson_doc_free(d);
 
@@ -235,6 +260,7 @@ reconnect_not_connected(void)
     d = call_admin(REQ("session.reconnect"));
     CHECK(d && err_code(d) == 1001);
     CHECK(d && err_msg(d) && strcmp(err_msg(d), "not connected") == 0);
+    CHECK(d && root(d, "result") == NULL);
     yyjson_doc_free(d);
 }
 

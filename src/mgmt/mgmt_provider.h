@@ -94,16 +94,20 @@ typedef struct mgmt_provider {
 
 /* Session control. Every op runs on the event loop thread and returns at
  * once: it validates and schedules. Nothing observable happens (no state
- * change, no event) before flush() runs. All four ops are required (non-NULL). */
+ * change, no event) before flush() runs. connect and reconnect return the
+ * number of the start they scheduled in *generation, written only when the op
+ * returns 0. All five ops are required (non-NULL). */
 typedef struct mgmt_control {
     void *ctx;
     /* cfg_json: a JSON object as NUL-terminated text, or NULL = the startup
      * config. 0 = accepted, else a CMP_E_* code with err filled (may be ""). */
-    int (*connect)(void *ctx, const char *cfg_json, char *err, size_t errlen);
+    int (*connect)(void *ctx, const char *cfg_json, uint64_t *generation, char *err,
+                   size_t errlen);
     int (*disconnect)(void *ctx); /* 0 always: no session is not an error */
-    int (*reconnect)(void *ctx);  /* 0, or CMP_E_NOT_CONNECTED */
+    int (*reconnect)(void *ctx, uint64_t *generation); /* 0, or CMP_E_NOT_CONNECTED */
     /* Runs the scheduled work now; a no-op when none is scheduled. */
     void (*flush)(void *ctx);
+    int (*pending)(void *ctx); /* 1 while scheduled work waits for flush(), else 0 */
 } mgmt_control_t;
 
 #endif /* MGMT_PROVIDER_H */

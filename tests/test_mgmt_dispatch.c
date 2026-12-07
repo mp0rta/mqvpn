@@ -583,9 +583,16 @@ ctl_noop(void *ctx)
 }
 
 static int
-ctl_noop_connect(void *ctx, const char *cfg_json, char *err, size_t errlen)
+ctl_noop_connect(void *ctx, const char *cfg_json, uint64_t *g, char *err, size_t errlen)
 {
-    (void)ctx, (void)cfg_json, (void)err, (void)errlen;
+    (void)ctx, (void)cfg_json, (void)g, (void)err, (void)errlen;
+    return 0;
+}
+
+static int
+ctl_noop_reconnect(void *ctx, uint64_t *g)
+{
+    (void)ctx, (void)g;
     return 0;
 }
 
@@ -605,8 +612,9 @@ test_usable_needs_control(void)
         {.name = "b", .capability = "y", .fn = h_nop, .needs_control = 1}};
     static const mgmt_control_t ctl = {.connect = ctl_noop_connect,
                                        .disconnect = ctl_noop,
-                                       .reconnect = ctl_noop,
-                                       .flush = ctl_noop_flush};
+                                       .reconnect = ctl_noop_reconnect,
+                                       .flush = ctl_noop_flush,
+                                       .pending = ctl_noop};
     mgmt_core_t with = {.endpoint_version = "t", .control = &ctl};
     CHECK(mgmt_method_usable(&g_core, &t[0]) && !mgmt_method_usable(&g_core, &t[1]));
     CHECK(mgmt_method_usable(&with, &t[0]) && mgmt_method_usable(&with, &t[1]));
