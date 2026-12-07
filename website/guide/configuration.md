@@ -194,8 +194,8 @@ sudo mqvpn --config /etc/mqvpn/server.json
 | `Listen` | Listen address (`HOST:PORT`, server only) | `0.0.0.0:443` |
 | `Subnet` | Client IPv4 pool (server only) | `10.0.0.0/24` |
 | `Subnet6` | Client IPv6 pool (server only). Each client gets the same position in it as in `Subnet`, so it must have room for as many addresses: a prefix length of `/120` or shorter for a `/24`. | — |
-| `TunName` | TUN device name | `mqvpn0` |
-| `DNS` | DNS servers (comma-separated) | — |
+| `TunName` | TUN device name. On Windows a name containing `"` is refused | `mqvpn0` |
+| `DNS` | DNS servers, as IPv4 or IPv6 addresses (comma-separated). With a host name, the client does not start | — |
 | `LogLevel` | Log level (`debug`, `info`, `warn`, `error`) | `info` |
 | `KillSwitch` | Block traffic outside the VPN tunnel (client only). Also stops applications that bind to a specific network adapter from bypassing the tunnel. On Linux the block starts before the first connection and lasts until the client exits, so it also holds while the client is connecting or reconnecting, and it covers IPv6 even when the tunnel carries only IPv4. It blocks only this computer's own outgoing traffic, not traffic it passes on for other devices, so it is not meant for a router. For as long as the client runs, the computer also stops answering connections from its own network, such as SSH from the LAN. If another program rewrites the firewall (for example a firewall reload), the block is gone until the client next connects or reconnects. With `[ClientManagement] Persistent`, the block ends with each connection and nothing is blocked while the client is not connected. The Linux client needs both `iptables` and `ip6tables` and does not start if it cannot set up the block (`ip6tables` is not needed on a system whose kernel has no IPv6 support). | `false` |
 | `Reconnect` | Enable automatic reconnection (client only) | `true` |
@@ -436,7 +436,7 @@ In JSON, the section is an `"advanced"` object with snake_case keys (`recv_rate_
 
 ### `[ClientManagement]` (client only)
 
-Lets the `mqvpnctl` tool talk to a running client over a local socket. Off by default; turn it on per deployment. On Windows both `mqvpn` and `mqvpnctl` run from an elevated (Administrator) prompt: the socket allows only SYSTEM and Administrators. The commands are `version`, `status`, `paths`, `stats` and `events`, and with `Persistent` also `connect`, `disconnect` and `reconnect`; see [mqvpnctl](./mqvpnctl).
+Lets the `mqvpnctl` tool talk to a running client over a local socket. Off by default; turn it on per deployment. On Windows the socket allows only SYSTEM and Administrators unless `SocketGroup` is set, so without it both `mqvpn` and `mqvpnctl` run from an elevated (Administrator) prompt. To run the client as a service that ordinary users control, see [Desktop service](./desktop-service). The commands are `version`, `status`, `paths`, `stats` and `events`, and with `Persistent` also `connect`, `disconnect` and `reconnect`; see [mqvpnctl](./mqvpnctl).
 
 | Key | Description | Default |
 |---|---|---|
@@ -444,7 +444,7 @@ Lets the `mqvpnctl` tool talk to a running client over a local socket. Off by de
 | `Persistent` | Keep the client running when a connection ends, and start connections with `mqvpnctl connect` (`client_mgmt_persistent`). `[Server] Address` may then be left out. Requires `Enabled`. Anyone who can connect to the socket can start a connection with settings of their own, including the server, DNS servers and routes, so choose `SocketGroup` with care | `false` |
 | `Endpoint` | Socket path (`client_mgmt_endpoint`). Empty means the system default: `/run/mqvpn/client.sock` on Linux, `/var/run/mqvpn/client.sock` on macOS, `%ProgramData%\mqvpn\client.sock` on Windows. The directory must be owned by root (or the user mqvpn runs as) and not writable by group or others; otherwise the socket is not created | empty |
 | `SocketMode` | File mode of the socket, octal (`client_mgmt_socket_mode`). Ignored on Windows | `0660` |
-| `SocketGroup` | Group that owns the socket and, with the default mode, may connect (`client_mgmt_socket_group`). Empty uses the group the client runs as: `root` under systemd, `wheel` under launchd. Ignored on Windows | empty |
+| `SocketGroup` | Group whose members may connect (`client_mgmt_socket_group`). On Linux and macOS it owns the socket, and with the default mode its members may connect; empty uses the group the client runs as: `root` under systemd, `wheel` under launchd. On Windows it must be a local group of this computer, not a domain group and not a built-in group such as `Users`; for any other group the socket allows only SYSTEM and Administrators and the client logs a warning. Empty on Windows also means SYSTEM and Administrators only | empty |
 
 If the socket cannot be created, the client logs the reason and keeps running without it. With `Persistent = true` it logs `persistent mode needs the management endpoint` and exits instead, because it could not be told to connect.
 

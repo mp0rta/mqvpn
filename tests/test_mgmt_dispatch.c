@@ -536,7 +536,7 @@ dispatch_table_sanity(void)
         CHECK((t[i].requires_handshake == 0) == (strcmp(t[i].name, "system.hello") == 0));
         int session = strncmp(t[i].name, "session.", 8) == 0;
         CHECK(t[i].needs_control == session && t[i].mutating == session);
-        CHECK(!session || (t[i].min_role == MGMT_ROLE_ADMIN &&
+        CHECK(!session || (t[i].min_role == MGMT_ROLE_USER &&
                            strcmp(t[i].capability, "session") == 0));
     }
 }

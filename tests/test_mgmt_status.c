@@ -243,6 +243,46 @@ test_status_bool_fields(void)
 }
 
 static void
+test_status_redundant_paused(void)
+{
+    puts("test_status_redundant_paused");
+    mgmt_fake_t f;
+    fake_init(&f);
+    mgmt_core_t core = {.endpoint_version = "9.9.9-test",
+                        .provider = mgmt_fake_provider(&f)};
+    yyjson_doc *d = status_req(&core); /* UNSUPPORTED: key omitted */
+    CHECK(d != NULL);
+    if (!d) return;
+    yyjson_val *mp = path(result_of(d), "multipath", NULL);
+    CHECK(mp && yyjson_obj_get(mp, "redundant_paused") == NULL);
+    yyjson_doc_free(d);
+
+    f.snap.redundant_paused.state = MGMT_FIELD_UNAVAILABLE; /* not redundant mode */
+    d = status_req(&core);
+    CHECK(d != NULL);
+    if (!d) return;
+    mp = path(result_of(d), "multipath", NULL);
+    CHECK(yyjson_is_null(yyjson_obj_get(mp, "redundant_paused")));
+    yyjson_doc_free(d);
+
+    f.snap.redundant_paused = (mgmt_bool_field_t){MGMT_FIELD_SET, 1};
+    d = status_req(&core);
+    CHECK(d != NULL);
+    if (!d) return;
+    mp = path(result_of(d), "multipath", NULL);
+    CHECK(yyjson_is_true(yyjson_obj_get(mp, "redundant_paused")));
+    yyjson_doc_free(d);
+
+    f.snap.redundant_paused = (mgmt_bool_field_t){MGMT_FIELD_SET, 0};
+    d = status_req(&core);
+    CHECK(d != NULL);
+    if (!d) return;
+    mp = path(result_of(d), "multipath", NULL);
+    CHECK(yyjson_is_false(yyjson_obj_get(mp, "redundant_paused")));
+    yyjson_doc_free(d);
+}
+
+static void
 test_status_scheduler_applied_null(void)
 {
     puts("test_status_scheduler_applied_null");
@@ -487,6 +527,7 @@ main(void)
     test_status_no_client();
     test_status_state_out_of_range();
     test_status_bool_fields();
+    test_status_redundant_paused();
     test_status_scheduler_applied_null();
     test_status_no_provider();
     test_status_last_error_is_cmp_code();

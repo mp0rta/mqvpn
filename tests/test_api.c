@@ -1287,6 +1287,64 @@ TEST(client_new_abi_mismatch)
     mqvpn_config_free(cfg);
 }
 
+static int g_red_calls, g_red_paused;
+
+static void
+mock_redundant_copies(int paused, void *user_ctx)
+{
+    (void)user_ctx;
+    g_red_calls++;
+    g_red_paused = paused;
+}
+
+static mqvpn_client_t *
+make_redundant_cb_client(uint32_t struct_size)
+{
+    mqvpn_config_t *cfg = mqvpn_config_new();
+    mqvpn_config_set_server(cfg, "1.2.3.4", 443);
+    mqvpn_client_callbacks_t cbs = MQVPN_CLIENT_CALLBACKS_INIT;
+    cbs.struct_size = struct_size;
+    cbs.tun_output = dummy_tun_output;
+    cbs.tunnel_config_ready = dummy_config_ready;
+    cbs.redundant_copies = mock_redundant_copies;
+    mqvpn_client_t *c = mqvpn_client_new(cfg, &cbs, NULL);
+    mqvpn_config_free(cfg);
+    return c;
+}
+
+TEST(client_redundant_copies_callback)
+{
+    mqvpn_client_t *c = make_redundant_cb_client(sizeof(mqvpn_client_callbacks_t));
+    ASSERT_NOT_NULL(c);
+    g_red_calls = 0;
+    mqvpn_client_test_report_redundant_mode(c, 1);
+    ASSERT_EQ(g_red_calls, 1);
+    ASSERT_EQ(g_red_paused, 1);
+    mqvpn_client_test_report_redundant_mode(c, -1);
+    ASSERT_EQ(g_red_calls, 2);
+    ASSERT_EQ(g_red_paused, 0);
+    mqvpn_client_test_report_redundant_mode(c, 0);
+    ASSERT_EQ(g_red_calls, 2);
+    mqvpn_client_destroy(c);
+
+    /* a caller built before the field existed: its struct_size ends before it */
+    c = make_redundant_cb_client(
+        (uint32_t)offsetof(mqvpn_client_callbacks_t, redundant_copies));
+    ASSERT_NOT_NULL(c);
+    mqvpn_client_test_report_redundant_mode(c, 1);
+    mqvpn_client_test_report_redundant_mode(c, -1);
+    ASSERT_EQ(g_red_calls, 2);
+    mqvpn_client_destroy(c);
+
+    /* no callback set */
+    c = make_test_client();
+    ASSERT_NOT_NULL(c);
+    mqvpn_client_test_report_redundant_mode(c, 1);
+    mqvpn_client_test_report_redundant_mode(c, -1);
+    ASSERT_EQ(g_red_calls, 2);
+    mqvpn_client_destroy(c);
+}
+
 TEST(client_destroy_null)
 {
     /* Must not crash */
@@ -5821,6 +5879,7 @@ main(void)
     run_client_new_null_args();
     run_client_new_missing_required_callbacks();
     run_client_new_abi_mismatch();
+    run_client_redundant_copies_callback();
     run_client_destroy_null();
 
     /* State machine tests */

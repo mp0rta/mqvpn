@@ -180,8 +180,8 @@ sudo mqvpn --config /etc/mqvpn/server.json
 | `Listen` | リッスンアドレス（サーバーのみ） | `0.0.0.0:443` |
 | `Subnet` | クライアント IPv4 プール（サーバーのみ） | `10.0.0.0/24` |
 | `Subnet6` | クライアント IPv6 プール（サーバーのみ）。各クライアントには `Subnet` と同じ位置のアドレスが割り当てられるため、同じ数のアドレスを収容できる必要がある（`/24` ならプレフィックス長 `/120` 以下） | — |
-| `TunName` | TUN デバイス名 | `mqvpn0` |
-| `DNS` | DNS サーバー（カンマ区切り） | — |
+| `TunName` | TUN デバイス名。Windows では `"` を含む名前は受け付けない | `mqvpn0` |
+| `DNS` | DNS サーバーの IPv4 または IPv6 アドレス（カンマ区切り）。ホスト名を指定するとクライアントは起動しない | — |
 | `LogLevel` | ログレベル（`debug`、`info`、`warn`、`error`） | `info` |
 | `KillSwitch` | VPN 外への通信を遮断（クライアントのみ）。特定のネットワークアダプタに bind するアプリケーションがトンネルを迂回するのも防ぐ。Linux では最初の接続の前からクライアントの終了まで遮断が続くため、接続の確立中・再接続中も通信は外に出ない。トンネルが IPv4 のみの場合も IPv6 を遮断する。遮断するのはこのコンピューター自身が送信する通信だけで、他の機器のために中継する通信は対象外のため、ルーターでの使用は想定していない。クライアントの実行中は、LAN からの SSH など、同じネットワークからの接続にも応答しなくなる。別のプログラムがファイアウォールを書き換えると（ファイアウォールの再読み込みなど）、次にクライアントが接続または再接続するまで遮断は外れる。`[ClientManagement] Persistent` を有効にした場合、遮断は接続ごとに終わり、接続していない間は何も遮断しない。Linux のクライアントは `iptables` と `ip6tables` の両方を必要とし、遮断を設定できない場合は起動しない（カーネルが IPv6 に対応していないシステムでは `ip6tables` は不要） | `false` |
 | `Reconnect` | 自動再接続を有効化（クライアントのみ） | `true` |
@@ -415,7 +415,7 @@ JSON では `"advanced"` オブジェクトに snake_case キーで指定しま�
 
 ### `[ClientManagement]`（クライアントのみ） {#clientmanagement-client-only}
 
-実行中のクライアントに、ローカルのソケット経由で `mqvpnctl` ツールから接続できるようにします。既定では無効なので、使う環境ごとに有効にしてください。Windows では `mqvpn` と `mqvpnctl` の両方を管理者として実行したプロンプトから使います。ソケットに接続できるのは SYSTEM と Administrators だけです。使えるコマンドは `version`、`status`、`paths`、`stats`、`events` で、`Persistent` を有効にすると `connect`、`disconnect`、`reconnect` も使えます。詳しくは [mqvpnctl](./mqvpnctl) を参照してください。
+実行中のクライアントに、ローカルのソケット経由で `mqvpnctl` ツールから接続できるようにします。既定では無効なので、使う環境ごとに有効にしてください。Windows では、`SocketGroup` を設定しない限りソケットに接続できるのは SYSTEM と Administrators だけなので、`mqvpn` と `mqvpnctl` の両方を管理者として実行したプロンプトから使います。一般ユーザーが操作できるサービスとしてクライアントを動かす方法は、[デスクトップ用サービス](./desktop-service)を参照してください。使えるコマンドは `version`、`status`、`paths`、`stats`、`events` で、`Persistent` を有効にすると `connect`、`disconnect`、`reconnect` も使えます。詳しくは [mqvpnctl](./mqvpnctl) を参照してください。
 
 | キー | 説明 | 既定値 |
 |---|---|---|
@@ -423,7 +423,7 @@ JSON では `"advanced"` オブジェクトに snake_case キーで指定しま�
 | `Persistent` | 接続が終わってもクライアントを終了せず、`mqvpnctl connect` で接続を始めるようにします（`client_mgmt_persistent`）。このとき `[Server] Address` は省略できます。`Enabled` が必要です。ソケットに接続できる人は、接続先のサーバー、DNS サーバー、ルートを含む任意の設定で接続を始められるので、`SocketGroup` は慎重に選んでください | `false` |
 | `Endpoint` | ソケットのパス（`client_mgmt_endpoint`）。空の場合はシステムの既定パスを使います。Linux は `/run/mqvpn/client.sock`、macOS は `/var/run/mqvpn/client.sock`、Windows は `%ProgramData%\mqvpn\client.sock` です。ディレクトリの所有者は root（または mqvpn の実行ユーザー）で、グループと他ユーザーに書き込み権がないことが必要です。そうでない場合、ソケットは作られません | 空 |
 | `SocketMode` | ソケットファイルのアクセス権を 8 進数で指定します（`client_mgmt_socket_mode`）。Windows では無視されます | `0660` |
-| `SocketGroup` | ソケットの所有グループで、既定のアクセス権では接続を許可するグループになります（`client_mgmt_socket_group`）。空の場合はクライアントを実行しているグループ（systemd なら `root`、launchd なら `wheel`）になります。Windows では無視されます | 空 |
+| `SocketGroup` | ソケットに接続できるグループです（`client_mgmt_socket_group`）。Linux と macOS ではソケットの所有グループになり、既定のアクセス権ではこのグループのメンバーが接続できます。空の場合はクライアントを実行しているグループ（systemd なら `root`、launchd なら `wheel`）になります。Windows では、このコンピューターのローカルグループを指定します。ドメインのグループや `Users` のような組み込みグループは使えず、その場合ソケットに接続できるのは SYSTEM と Administrators だけになり、クライアントは警告をログに書きます。Windows で空の場合も SYSTEM と Administrators だけです | 空 |
 
 ソケットを作れなかった場合、クライアントは理由をログに書き、管理用ソケットなしで動作を続けます。`Persistent = true` の場合は、接続の指示を受け取れないため、`persistent mode needs the management endpoint` とログに書いて終了します。
 

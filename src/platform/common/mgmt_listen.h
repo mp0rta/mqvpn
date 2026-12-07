@@ -17,7 +17,9 @@
 typedef struct {
     const char *path;  /* resolved endpoint path */
     int mode;          /* POSIX: socket file mode, e.g. 0660. Windows: ignored */
-    const char *group; /* POSIX: NULL/"" = the process's own group. Windows: ignored */
+    const char *group; /* POSIX: NULL/"" = the process's own group. Windows: a
+                        * local group whose members may connect; NULL/"" or
+                        * one not found = administrators only */
 } mgmt_listen_opts_t;
 
 typedef struct mgmt_listen mgmt_listen_t;
@@ -46,7 +48,8 @@ typedef struct mgmt_listen mgmt_listen_t;
  * file, the identity is the volume serial and file index ("%lu %llu\n"), a
  * stale socket is recognised by its AF_UNIX reparse tag plus that record (no
  * connect probe), and steps 1 and 6 set a SYSTEM/Administrators DACL on the
- * default directory and on the socket instead of mode and group.
+ * default directory and on the socket instead of mode and group (the
+ * socket's DACL also lets a local SocketGroup connect).
  * Steps 3 and 6 reach the socket by name, so step 1 guarantees that nobody
  * else can swap that name under the listener.
  */
@@ -59,5 +62,15 @@ evutil_socket_t mgmt_listen_fd(const mgmt_listen_t *l);
  * truncate and release the lock, free. The lock file itself stays.
  */
 void mgmt_listen_close(mgmt_listen_t *l);
+
+#ifdef _WIN32
+#  include <wchar.h>
+/*
+ * Windows: the directory dir (its parent must exist) with the DACL of the
+ * default endpoint directory (SYSTEM and Administrators only): created with
+ * it, or verified when it exists. 0, or -1 with a reason in errbuf.
+ */
+int mgmt_win_ensure_managed_dir(const wchar_t *dir, char *errbuf, size_t errlen);
+#endif
 
 #endif /* MQVPN_MGMT_LISTEN_H */

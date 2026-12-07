@@ -326,6 +326,8 @@ jobs:
           cp build/mqvpn                 "$STAGING/"
           cp build/mqvpnctl              "$STAGING/"
           cp packaging/macos/README.txt  "$STAGING/"
+          cp packaging/macos/dev.mp0rta.mqvpn.client.plist "$STAGING/"
+          cp packaging/desktop/desktop-macos.conf "$STAGING/desktop.conf"
           cp systemd/client.conf.example "$STAGING/"
           cp LICENSE "$STAGING/"
           cp NOTICE  "$STAGING/"
@@ -344,6 +346,14 @@ jobs:
             echo "::error::macOS tarball is missing mqvpnctl"
             exit 1
           fi
+          listing=$(tar tzf "mqvpn_${VERSION}_darwin_${{ matrix.arch }}.tar.gz")
+          for f in ./dev.mp0rta.mqvpn.client.plist ./desktop.conf; do
+            if ! grep -qxF "$f" <<< "$listing"; then
+              echo "::error::macOS tarball is missing $f"
+              printf '%s\n' "$listing"
+              exit 1
+            fi
+          done
 
       - name: Verify license files in tarball (macOS)
         if: matrix.os == 'darwin'
@@ -535,6 +545,7 @@ jobs:
           Copy-Item "third_party/xquic/build/Release/xquic.dll" "$staging/"
           Copy-Item "wintun-extract/wintun/bin/${env:MATRIX_ARCH}/wintun.dll" "$staging/"
           Copy-Item "packaging/windows/README.txt" "$staging/"
+          Copy-Item "packaging/desktop/desktop-windows.conf" "$staging/desktop.conf"
 
           # Apache 2.0 §4(a) requires the License text to accompany binary
           # distributions. mqvpn.exe (Apache 2.0) and xquic.dll (Apache 2.0,
@@ -570,6 +581,7 @@ jobs:
             "$staging/xquic.dll",
             "$staging/wintun.dll",
             "$staging/README.txt",
+            "$staging/desktop.conf",
             "$staging/LICENSE",
             "$staging/NOTICE",
             "$staging/THIRD_PARTY_LICENSES"

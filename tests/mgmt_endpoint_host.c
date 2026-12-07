@@ -264,7 +264,7 @@ main(int argc, char **argv)
             }
         } else {
             ep = mgmt_endpoint_new(g_eb, &core, &lim);
-            if (!ep || !mgmt_endpoint_add_listener(ep, mgmt_listen_fd(l), MGMT_ROLE_ADMIN,
+            if (!ep || !mgmt_endpoint_add_listener(ep, mgmt_listen_fd(l), MGMT_ROLE_USER,
                                                    path)) {
                 fprintf(stderr, "mgmt_endpoint_host: cannot start the endpoint\n");
                 if (ep) mgmt_endpoint_free(ep);

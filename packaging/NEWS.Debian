@@ -1,3 +1,13 @@
+mqvpn (0.22.0) unstable; urgency=medium
+
+  The client now accepts only IPv4 and IPv6 addresses as DNS servers
+  (DNS in an INI file, dns in a JSON file, --dns). With anything else,
+  for example a host name, the client does not start. A client that is
+  running now meets this at its next restart. The server does not read
+  DNS and is not affected.
+
+ -- mp0rta <contact@mp0rta.dev>  Mon, 07 Dec 2026 00:00:00 +0000
+
 mqvpn (0.20.0) unstable; urgency=medium
 
   The mqvpn deb is now three packages:

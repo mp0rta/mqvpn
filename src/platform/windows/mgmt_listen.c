@@ -7,6 +7,7 @@
  * WSAStartup is the caller's job (main.c, the test helpers).
  */
 #include "mgmt_listen.h"
+#include "mgmt_group.h"
 #include "cmp_proto.h"
 #include "cmp_endpoint.h"
 #include "log.h"
@@ -29,6 +30,8 @@
  * later start passes the owner check whatever the creating token's default is. */
 #define MGMT_DACL_SDDL L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
 #define MGMT_DIR_SDDL  L"O:BA" MGMT_DACL_SDDL
+/* SocketGroup adds FILE_WRITE_DATA (what connect needs) on the socket only. */
+#define MGMT_GROUP_ACE_FMT L"%ls(A;;0x2;;;%ls)"
 
 struct mgmt_listen {
     SOCKET fd;
@@ -62,6 +65,44 @@ w_to_utf8(const wchar_t *w, char *out, size_t out_len)
 {
     return WideCharToMultiByte(CP_UTF8, 0, w, -1, out, (int)out_len, NULL, NULL) > 0 ? 0
                                                                                      : -1;
+}
+
+/* The SID string of the local group <computer>\<group> (LocalFree it), or
+ * NULL after one warning: the socket then stays administrator-only. */
+static LPWSTR
+group_sid_string(const char *group)
+{
+    wchar_t comp[256], wdom[256];
+    char ucomp[1024], udom[1024];
+    BYTE sid[SECURITY_MAX_SID_SIZE];
+    DWORD ncomp = sizeof(comp) / sizeof(comp[0]);
+    DWORD nsid = sizeof(sid), ndom = sizeof(wdom) / sizeof(wdom[0]);
+    SID_NAME_USE use;
+    wchar_t *wgroup = utf8_to_w(group), *acct = NULL;
+    LPWSTR str = NULL;
+    size_t n;
+    int r;
+
+    if (!wgroup || !GetComputerNameExW(ComputerNameNetBIOS, comp, &ncomp)) goto out;
+    n = wcslen(comp) + 1 + wcslen(wgroup) + 1;
+    acct = malloc(n * sizeof(wchar_t));
+    if (!acct) goto out;
+    r = _snwprintf(acct, n, L"%ls\\%ls", comp, wgroup);
+    if (r < 0 || (size_t)r >= n) goto out;
+    if (!LookupAccountNameW(NULL, acct, (PSID)sid, &nsid, wdom, &ndom, &use)) goto out;
+    if (w_to_utf8(comp, ucomp, sizeof(ucomp)) != 0 ||
+        w_to_utf8(wdom, udom, sizeof(udom)) != 0)
+        goto out;
+    if (mgmt_group_check((int)use, udom, ucomp) != MGMT_GROUP_OK) goto out;
+    if (!ConvertSidToStringSidW((PSID)sid, &str)) str = NULL;
+out:
+    free(acct);
+    free(wgroup);
+    if (!str)
+        LOG_WRN("mgmt ipc: SocketGroup %s is not a local group on this computer; the "
+                "socket stays administrator-only",
+                group);
+    return str;
 }
 
 static void
@@ -198,8 +239,8 @@ dir_acl_ok(const wchar_t *dir)
 
 /* The default directory: created with the SYSTEM/Administrators DACL, or
  * verified when it exists. Nothing is created or changed on a mismatch. */
-static int
-ensure_managed_dir(const wchar_t *dir, char *errbuf, size_t errlen)
+int
+mgmt_win_ensure_managed_dir(const wchar_t *dir, char *errbuf, size_t errlen)
 {
     char u8[1024];
     DWORD a = GetFileAttributesW(dir);
@@ -273,7 +314,7 @@ ensure_parents(const wchar_t *wpath, char *errbuf, size_t errlen)
         *p = L'\\';
     }
     if (is_default) {
-        rc = ensure_managed_dir(dir, errbuf, errlen);
+        rc = mgmt_win_ensure_managed_dir(dir, errbuf, errlen);
     } else if (make_dir_plain(dir, NULL) == 0) {
         rc = 0;
     } else {
@@ -422,8 +463,22 @@ mgmt_listen_open(const mgmt_listen_opts_t *opts, char *errbuf, size_t errlen)
         PSECURITY_DESCRIPTOR sd = NULL;
         PACL dacl = NULL;
         BOOL present = FALSE, defaulted = FALSE;
-        if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                MGMT_DACL_SDDL, SDDL_REVISION_1, &sd, NULL)) {
+        const wchar_t *sddl = MGMT_DACL_SDDL;
+        wchar_t gsddl[512];
+        LPWSTR gsid =
+            (opts->group && opts->group[0]) ? group_sid_string(opts->group) : NULL;
+        if (gsid) {
+            int r = _snwprintf(gsddl, sizeof(gsddl) / sizeof(gsddl[0]),
+                               MGMT_GROUP_ACE_FMT, MGMT_DACL_SDDL, gsid);
+            LocalFree(gsid);
+            if (r < 0 || (size_t)r >= sizeof(gsddl) / sizeof(gsddl[0])) {
+                SET_ERR("cannot set the ACL of %s: SocketGroup SID too long", path);
+                goto fail_unlock;
+            }
+            sddl = gsddl;
+        }
+        if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SDDL_REVISION_1,
+                                                                  &sd, NULL)) {
             SET_ERR("cannot set the ACL of %s: error %lu", path, GetLastError());
             goto fail_unlock;
         }
@@ -457,8 +512,7 @@ mgmt_listen_open(const mgmt_listen_opts_t *opts, char *errbuf, size_t errlen)
             goto fail_unlock;
         }
     }
-    if (opts->mode != 0660 || (opts->group && opts->group[0]))
-        LOG_INF("mgmt ipc: SocketMode/SocketGroup are ignored on Windows");
+    if (opts->mode != 0660) LOG_INF("mgmt ipc: SocketMode is ignored on Windows");
 
     if (listen(fd, CMP_LISTEN_BACKLOG) == SOCKET_ERROR) {
         SET_ERR("listen %s failed: error %d", path, WSAGetLastError());

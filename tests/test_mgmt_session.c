@@ -336,17 +336,18 @@ handshake_and_role(void)
     puts("handshake_and_role");
     const char *m[] = {REQ("session.connect"), REQ("session.disconnect"),
                        REQ("session.reconnect")};
+    const char *want[] = {"ffc", "ffd", "ffr"};
     for (size_t i = 0; i < 3; i++) {
         reset();
-        mgmt_conn_state_t pre = {.role = MGMT_ROLE_ADMIN, .handshake_done = 0};
+        mgmt_conn_state_t pre = {.role = MGMT_ROLE_USER, .handshake_done = 0};
         yyjson_doc *d = send_as(&pre, m[i]);
         CHECK(d && err_code(d) == CMP_E_HANDSHAKE_REQUIRED);
         yyjson_doc_free(d);
         mgmt_conn_state_t user = {.role = MGMT_ROLE_USER, .handshake_done = 1};
         d = send_as(&user, m[i]);
-        CHECK(d && err_code(d) == CMP_E_PERMISSION_DENIED);
+        CHECK(d && root(d, "error") == NULL);
         yyjson_doc_free(d);
-        CHECK(strcmp(g_f.calls, "ff") == 0); /* flushed, no op ran */
+        CHECK(strcmp(g_f.calls, want[i]) == 0); /* the user's op ran */
     }
 }
 

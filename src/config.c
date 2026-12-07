@@ -1308,6 +1308,21 @@ out:
     return rc;
 }
 
+int
+mqvpn_config_win_tun_name_ok(const char *name)
+{
+    return strchr(name, '"') == NULL;
+}
+
+int
+mqvpn_config_dns_server_ok(const char *addr)
+{
+    unsigned char a[16];
+    /* macOS inet_pton() takes a zone ("fe80::1%en0"); glibc and Windows do not */
+    if (strchr(addr, '%')) return 0;
+    return inet_pton(AF_INET, addr, a) == 1 || inet_pton(AF_INET6, addr, a) == 1;
+}
+
 /* Split "host:port" or "[host]:port" (IPv6 bracket form). Pure — no I/O.
  * Returns 0 on success, -1 on malformed input.
  */

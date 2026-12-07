@@ -320,6 +320,13 @@ cb_reconnect_scheduled(int delay_sec, void *user_ctx)
 }
 
 static void
+cb_redundant_copies(int paused, void *user_ctx)
+{
+    platform_ctx_t *p = (platform_ctx_t *)user_ctx;
+    session_ctl_on_redundant(p->sctl, paused);
+}
+
+static void
 status_log_cb(evutil_socket_t fd, short what, void *arg)
 {
     (void)fd;
@@ -582,6 +589,7 @@ client_session_start(platform_ctx_t *ctx, const mqvpn_client_cfg_t *cfg)
     cbs.mtu_updated = cb_mtu_updated;
     cbs.log = cb_log;
     cbs.reconnect_scheduled = cb_reconnect_scheduled;
+    cbs.redundant_copies = cb_redundant_copies;
 
     /* Create client */
     ctx->client = mqvpn_client_new(lib_cfg, &cbs, ctx);

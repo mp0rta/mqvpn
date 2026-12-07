@@ -196,6 +196,8 @@ test_open_creates_socket_with_mode(void)
     CHECK((st.st_mode & 07777) == 0640);
     CHECK(record_matches_path(p));
     CHECK(l && mgmt_listen_fd(l) >= 0);
+    /* others must not be able to open the lock file and hold the lock */
+    CHECK(stat(lp, &st) == 0 && (st.st_mode & 07777) == 0600);
     mgmt_listen_close(l);
     CHECK(lstat(p, &st) == -1 && errno == ENOENT);
     CHECK(stat(lp, &st) == 0 && st.st_size == 0);

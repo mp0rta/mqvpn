@@ -303,7 +303,7 @@ mqvpn --mode client|server [options]
   --path IFACE           Multipath interface (repeatable)
   --auth-key KEY         PSK authentication
   --user NAME:KEY[:IP]   Per-user PSK; IP fixes the user's VPN address (repeatable, server)
-  --dns ADDR             DNS server (repeatable)
+  --dns ADDR             DNS server IP address (repeatable)
   --tls-server-name NAME TLS SNI / cert verify name (client)
   --insecure             Accept untrusted certs (testing only)
   --tun-name NAME        TUN device name (default: mqvpn0)
@@ -323,6 +323,8 @@ mqvpn --mode client|server [options]
   --control-addr ADDR    Bind address for control API (default: 127.0.0.1)
   --status               Query server status via control API and exit
   --log-level LVL        Log level (debug|info|warn|error)
+  --log-file PATH        Write the log to PATH instead of the terminal
+  --service              Run as the Windows service (Windows, with --config)
   --no-reconnect         Disable automatic reconnection (client)
   --kill-switch          Block traffic outside the VPN tunnel (client)
   --no-manage-routes     Do not modify the host routing table (client)
@@ -332,6 +334,8 @@ mqvpn --mode client|server [options]
 ```
 
 When `--config` is provided, `--mode` is inferred from the config file. CLI arguments override config values.
+
+With `--log-file PATH`, mqvpn writes its log to that file. When the file reaches 1 MiB, it is renamed to `PATH.1`, replacing an older one, and a new file starts. On Linux and macOS, only the file's owner and group can read a new log file. If mqvpn cannot open the file, it does not start. `--service` is for the [desktop service](./desktop-service) on Windows; it writes the log to `C:\ProgramData\mqvpn\logs\client.log` unless `--log-file` is given.
 
 ## Next Steps
 

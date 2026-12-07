@@ -91,6 +91,11 @@ mgmt_prov_fill_session(mgmt_snapshot_t *out, mgmt_obs_t *obs,
     snprintf(out->congestion_control, sizeof(out->congestion_control), "%s",
              mqvpn_cc_to_name((mqvpn_cc_t)cfg->cc));
 
+    if (cfg->redundant)
+        mgmt_prov_set_flag(&out->redundant_paused, obs->s.redundant_paused);
+    else
+        out->redundant_paused.state = MGMT_FIELD_UNAVAILABLE;
+
     snprintf(out->server_host, sizeof(out->server_host), "%s", cfg->server_addr);
     out->server_port = cfg->server_port;
 }

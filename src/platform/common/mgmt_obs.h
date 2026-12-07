@@ -29,6 +29,7 @@ typedef struct { /* everything that belongs to one session */
     int32_t last_error_code;  /* CMP code, 0 = none */
     char last_error_msg[128]; /* display text, "" = none */
     int has_server_scheduler, server_scheduler;
+    int redundant_paused; /* redundant mode sends without copies */
 } mgmt_obs_session_t;
 
 typedef struct {
@@ -58,6 +59,9 @@ void mgmt_obs_on_reconnect_scheduled(mgmt_obs_t *o, int delay_sec, uint64_t mono
 void mgmt_obs_on_path_event(mgmt_obs_t *o, mqvpn_path_handle_t handle,
                             mqvpn_path_status_t status, const char *iface_utf8,
                             uint64_t wall_ms);
+/* Redundant mode stopped (paused != 0) or resumed copies. Records a
+ * multipath.redundant_paused / _resumed event when the value changes. */
+void mgmt_obs_on_redundant(mgmt_obs_t *o, int paused, uint64_t wall_ms);
 void mgmt_obs_on_tunnel_info(mgmt_obs_t *o, const mqvpn_tunnel_info_t *info);
 
 /* What a snapshot reports, from one monotonic and one wall reading taken

@@ -840,7 +840,7 @@ mqvpn [--config PATH] --mode client|server [options]
   --backup-path IFACE    Backup interface for --scheduler failover (repeatable)
   --auth-key KEY         PSK authentication
   --user NAME:KEY[:IP]   Add server user credential; IP fixes the user's VPN address (repeatable)
-  --dns ADDR             DNS server (repeatable)
+  --dns ADDR             DNS server IP address (repeatable)
   --insecure             Accept untrusted certs (testing only)
   --listen BIND:PORT     Listen address (server, default: 0.0.0.0:443)
   --subnet CIDR          Client IPv4 pool (server)

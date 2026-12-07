@@ -13,7 +13,7 @@ Enabled = true
 
 To start and stop the connection with `mqvpnctl`, also set `Persistent = true` (see [Connect and disconnect](#connect-and-disconnect)). The other keys (`Endpoint`, `SocketMode`, `SocketGroup`) are described in [Configuration → `[ClientManagement]`](./configuration#clientmanagement-client-only). The default socket path is `/run/mqvpn/client.sock` on Linux, `/var/run/mqvpn/client.sock` on macOS and `%ProgramData%\mqvpn\client.sock` on Windows.
 
-On Linux and macOS, run `mqvpnctl` as root or as a user in the socket's group. On Windows, open an elevated (Administrator) prompt for both the client and `mqvpnctl`.
+On Linux and macOS, run `mqvpnctl` as root or as a user in the socket's group. On Windows, run `mqvpnctl` from an elevated (Administrator) prompt, or as a member of the socket's group (`SocketGroup`). The client itself needs an elevated prompt, or runs as a [desktop service](./desktop-service).
 
 If you set a different `Endpoint`, tell `mqvpnctl` where it is with `--endpoint PATH` or the `MQVPN_CLIENT_ENDPOINT` environment variable.
 
@@ -228,7 +228,7 @@ Use `--timeout SECONDS` to change how long `mqvpnctl` waits in each step. For `c
 
 **`mqvpnctl: cannot connect to /run/mqvpn/client.sock (client not running?)`** (exit code 5). There is no socket at that path. The client is not running, it has not started connecting yet, `[ClientManagement] Enabled` is not `true`, or the client uses another `Endpoint`. The client logs why it could not create the socket, for example when the socket's directory is writable by other users.
 
-**`mqvpnctl: permission denied connecting to ...`** (exit code 4). Your user may not open the socket. Run `mqvpnctl` as root, or as a user in the socket's group (`SocketGroup`). On Windows, use an elevated prompt.
+**`mqvpnctl: permission denied connecting to ...`** (exit code 4). Your user may not open the socket. Run `mqvpnctl` as root, or as a user in the socket's group (`SocketGroup`). If you were just added to the group, sign out and sign in again. On Windows, use an elevated prompt or a member of the group. If members of the group still get this error on Windows, a policy may have removed the "Bypass traverse checking" right from users (see [Desktop service](./desktop-service)).
 
 **`mqvpnctl: timed out ...`** (exit code 8). The client did not answer in time. Try a longer `--timeout`.
 

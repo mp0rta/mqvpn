@@ -13,7 +13,7 @@ Enabled = true
 
 `mqvpnctl` から接続を開始・終了するには、`Persistent = true` も設定します（[接続と切断](#connect-and-disconnect)を参照）。そのほかのキー（`Endpoint`、`SocketMode`、`SocketGroup`）は[設定 → `[ClientManagement]`](./configuration#clientmanagement-client-only)を参照してください。ソケットの既定のパスは、Linux が `/run/mqvpn/client.sock`、macOS が `/var/run/mqvpn/client.sock`、Windows が `%ProgramData%\mqvpn\client.sock` です。
 
-Linux と macOS では、root か、ソケットのグループに属するユーザーで `mqvpnctl` を実行します。Windows では、クライアントも `mqvpnctl` も管理者として開いたプロンプトから実行します。
+Linux と macOS では、root か、ソケットのグループに属するユーザーで `mqvpnctl` を実行します。Windows では、管理者として開いたプロンプトから、またはソケットのグループ（`SocketGroup`）に属するユーザーで `mqvpnctl` を実行します。クライアント本体は管理者として開いたプロンプトから実行するか、[デスクトップ用サービス](./desktop-service)として動かします。
 
 `Endpoint` を変更した場合は、`--endpoint パス` か環境変数 `MQVPN_CLIENT_ENDPOINT` で `mqvpnctl` に場所を伝えます。
 
@@ -228,7 +228,7 @@ $ mqvpnctl stats --json
 
 **`mqvpnctl: cannot connect to /run/mqvpn/client.sock (client not running?)`**（終了コード 5）。そのパスにソケットがありません。クライアントが動いていない、接続をまだ始めていない、`[ClientManagement] Enabled` が `true` でない、またはクライアントが別の `Endpoint` を使っています。ソケットを作れなかった理由（たとえばソケットを置くディレクトリに他のユーザーが書き込めるなど）は、クライアントのログに出ます。
 
-**`mqvpnctl: permission denied connecting to ...`**（終了コード 4）。このユーザーではソケットを開けません。root か、ソケットのグループ（`SocketGroup`）に属するユーザーで実行してください。Windows では管理者として開いたプロンプトを使います。
+**`mqvpnctl: permission denied connecting to ...`**（終了コード 4）。このユーザーではソケットを開けません。root か、ソケットのグループ（`SocketGroup`）に属するユーザーで実行してください。グループに追加されたばかりなら、一度サインアウトしてサインインし直してください。Windows では、管理者として開いたプロンプトか、グループに属するユーザーで実行します。Windows でグループのメンバーでもこのエラーになる場合は、ポリシーでユーザーから「走査チェックのバイパス」の権利が外されている可能性があります（[デスクトップ用サービス](./desktop-service)を参照）。
 
 **`mqvpnctl: timed out ...`**（終了コード 8）。クライアントが時間内に応答しませんでした。`--timeout` を長くして試してください。
 

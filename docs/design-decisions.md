@@ -428,7 +428,8 @@ lock file that holds anything but a record is left alone. The socket's group is 
 client's effective group), because BSD gives a new file the directory's group.
 On Windows the listener creates `%ProgramData%\mqvpn` with a DACL that allows only
 SYSTEM and Administrators, refuses an existing directory whose owner or ACL differs,
-and stamps the same DACL on the socket; `SocketMode` and `SocketGroup` are ignored there.
+and stamps the same DACL on the socket, plus connect access for the local group
+named by `SocketGroup` (DD §19); `SocketMode` is ignored there.
 Permission is the listener's role, stamped on the connection,
 not a per-call check. There is no fixed buffer: one response is in flight per
 connection, and a per-loop request budget keeps the data plane running while
@@ -528,3 +529,41 @@ plus the object, nothing from the startup file or the command line except the
 that are reset per session (last error, reconnect count, connection times,
 the applied scheduler) live in one per-session block that each start
 clears; the process uptime and the event log continue across sessions.
+
+## §19 One management socket, role `user` (2026-12)
+
+A desktop app runs as an ordinary user, and the client it controls runs as
+a system service: `mqvpn-desktop.service` on Linux, the LaunchDaemon
+`dev.mp0rta.mqvpn.client` on macOS, the service `mqvpn` on Windows. The app
+reaches the client through the one management socket. Its connections have
+the role `user`, and every CMP 1.0 method needs only `user`, so the socket's
+permissions alone decide who may use the API: root or Administrators, and
+the members of `SocketGroup`. A member is trusted like the owner of the
+machine: `session.connect` lets them choose the server, the DNS servers and
+the routes. That fits a personal computer, which is the case this design
+serves.
+
+The role `admin` stays in the dispatcher. A method that needs it waits for a
+second socket that only administrators can open. Stamping `admin` on the one
+socket, or lowering such a method to `user`, would give it to every group
+member. For the same reason, config values that reach root's commands and
+files (`resolv.conf`, `netsh`) are checked before a session starts: `dns`
+takes only IP address literals, and on Windows `tun_name` takes no `"`. A
+group member can send a config through `session.connect`.
+
+On Windows the group must be a local group of this computer (an alias SID
+whose domain is the computer name). A domain group or a `BUILTIN` alias such
+as `Users` would hand the socket to accounts whose membership is not managed
+on this machine, so the listener logs one warning and keeps the socket
+administrators-only. The group's ACE grants `FILE_WRITE_DATA`, which a
+connect needs, on the socket only; the directory keeps its SYSTEM and
+Administrators DACL, and a member passes it with the "Bypass traverse
+checking" right that Windows gives every user by default. Where a policy
+removes that right, members cannot connect; the directory ACL is not widened
+for it.
+
+A service has no terminal, so the client writes its own log file
+(`--log-file`, and by default under `--service`) and moves it to `.1` at
+1 MiB. A rotator that renames the file cannot be used: macOS `newsyslog`
+cannot make the client reopen it, and the client would keep writing to the
+renamed file.

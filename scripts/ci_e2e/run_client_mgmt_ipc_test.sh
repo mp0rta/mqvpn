@@ -205,7 +205,7 @@ if [ "$rc" -eq 0 ] && "$PY" -c '
 import json, sys
 d = json.load(sys.stdin)
 assert d["schema_version"]
-assert d["endpoint"]["role"] == "admin"
+assert d["endpoint"]["role"] == "user"
 ' <<<"$out"; then
     pass "T3  mqvpnctl --json version: schema_version and endpoint.role"
 else

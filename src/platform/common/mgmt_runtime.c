@@ -53,7 +53,7 @@ mgmt_runtime_start(mgmt_runtime_t *rt, struct event_base *eb,
     rt->endpoint = mgmt_endpoint_new(eb, &rt->core, &limits);
     if (!rt->endpoint ||
         !mgmt_endpoint_add_listener(rt->endpoint, mgmt_listen_fd(rt->listener),
-                                    MGMT_ROLE_ADMIN, rt->path)) {
+                                    MGMT_ROLE_USER, rt->path)) {
         LOG_ERR("mgmt ipc disabled: out of memory");
         mgmt_endpoint_free(rt->endpoint);
         rt->endpoint = NULL;
@@ -63,7 +63,7 @@ mgmt_runtime_start(mgmt_runtime_t *rt, struct event_base *eb,
     }
 
     LOG_INF("mgmt ipc listening on %s (role %s)", rt->path,
-            mgmt_role_name(MGMT_ROLE_ADMIN));
+            mgmt_role_name(MGMT_ROLE_USER));
     return 0;
 }
 

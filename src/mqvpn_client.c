@@ -4950,6 +4950,29 @@ tick_handshake_watchdog(mqvpn_client_t *c)
 
 /* ─── Tick ─── */
 
+/* mode as mqvpn_redundant_tx_update_mode returns it: >0 copies stop, <0 resume */
+static void
+client_report_redundant_mode(mqvpn_client_t *c, int mode)
+{
+    if (mode > 0)
+        LOG_I(c, "redundant mode: no path can carry the stream alone; "
+                 "sending without copies");
+    else if (mode < 0)
+        LOG_I(c, "redundant mode: sending copies on every path again");
+    else
+        return;
+    if (c->cbs.redundant_copies) c->cbs.redundant_copies(mode > 0, c->user_ctx);
+}
+
+/* Test-only entry to the report above (tests/test_api.c); hidden from
+ * libmqvpn.so's dynamic export table. */
+MQVPN_INTERNAL
+void
+mqvpn_client_test_report_redundant_mode(mqvpn_client_t *c, int mode)
+{
+    client_report_redundant_mode(c, mode);
+}
+
 /* Redundant mode, every 100 ms: re-sync the tracker's slot bindings; while some
  * path is usable, feed it each usable path's minimum RTT (base of its queue) and
  * load, and update overload mode. An update that finds no packet counted for 1 s,
@@ -4979,12 +5002,8 @@ tick_redundant_refresh(mqvpn_client_t *c)
     }
     free(st.paths_info);
 
-    int mode = mqvpn_redundant_tx_update_mode(conn->redundant_tx, usable, nu, now);
-    if (mode > 0)
-        LOG_I(c, "redundant mode: no path can carry the stream alone; "
-                 "sending without copies");
-    else if (mode < 0)
-        LOG_I(c, "redundant mode: sending copies on every path again");
+    client_report_redundant_mode(
+        c, mqvpn_redundant_tx_update_mode(conn->redundant_tx, usable, nu, now));
 }
 
 int

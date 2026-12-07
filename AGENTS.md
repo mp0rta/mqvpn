@@ -107,6 +107,10 @@ rules belong here, reasons there.
   not add a fixed path cap. [DD §9]
 - The MTU config upper bound stays 9000 until `max_pkt_out_size` becomes
   configurable. [DD §10]
+- The client has one management socket and its connections have the role
+  `user`; `SocketGroup` members get every method. A method that needs `admin`
+  waits for an administrators-only socket: never stamp `admin` on the shared
+  socket or lower the method to `user` to reach it. [DD §19]
 - The client management IPC is layered: `src/mgmt/` includes neither libevent
   nor platform headers, `src/platform/common/mgmt_conn.c` never creates,
   chmods or unlinks the socket file, and `mqvpnctl` links neither libmqvpn,

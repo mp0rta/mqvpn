@@ -26,13 +26,24 @@
 #                 tunnel accepts; datagram capacity 1280, below the 1284 dedup
 #                 needs): the tunnel stays up, the client's TUN MTU is 1280,
 #                 it logs "dedup off for this connection" once, duplicate > 0 and the server drops nothing.
+#   6. pause      both paths rate-limited (P6_RATE_MBIT each) and a UDP load
+#                 (iperf3, P6_LOAD_MBIT) above one path but below both: the
+#                 client stops copying, and its management endpoint (mqvpnctl)
+#                 reports multipath.redundant_paused true and the
+#                 multipath.redundant_paused event; once the load stops, false
+#                 and multipath.redundant_resumed. Prints the time to each.
+#                 Opt-in (MQVPN_E2E_PAUSE=1), not in CI: over 20 local runs
+#                 (sanitizer build) the time to the pause ranged from 3 s to 94 s.
+#
+# MQVPN_E2E_SKIP_PHASES="2 4" skips scenarios by number.
 #
 # Scenario 4's load is tunable; the defaults are the target (see S4_* below):
 #   S4_PPS (20000)  S4_SECS (10)  S4_SIZE (100)  S4_DELAY_FAST_MS (5)
 #   S4_DELAY_SLOW_MS (120)  S4_LOSS_PCT (0.5)
 #   S4_MIN_PCT (50, lowest achieved sender rate, percent of S4_PPS)
 #
-# REQUIRES: root, python3, jq, nc.
+# REQUIRES: root, python3, jq, nc; scenario 6 also iperf3 and mqvpnctl next to
+# the mqvpn binary.
 # Run manually:
 #   sudo bash scripts/ci_e2e/run_redundant_dedup_test.sh [path/to/mqvpn]
 # Exit code: 0 if all scenarios pass and no sanitizer error fired, 1 otherwise.
@@ -64,6 +75,16 @@ S4_LOSS_PCT="${S4_LOSS_PCT:-0.5}"
 # is about a delay gap far smaller than the window, which a slower sender keeps, while a
 # tight floor on a shared sanitizer runner would only add flakes.
 S4_MIN_PCT="${S4_MIN_PCT:-50}"
+SKIP_PHASES=" ${MQVPN_E2E_SKIP_PHASES:-} "
+[[ "${MQVPN_E2E_PAUSE:-0}" == 1 ]] || SKIP_PHASES+="6 "
+P6_RATE_MBIT="${P6_RATE_MBIT:-10}"
+P6_LOAD_MBIT="${P6_LOAD_MBIT:-15}"
+P6_NETEM="${P6_NETEM:-limit 100}"
+# Wait limits for scenario 6. Resume: about 3x the longest measured (4.1 s).
+# Pause: above the longest measured (94 s) but not 3x it, which is why the
+# scenario is opt-in; the load (iperf3 -t 120) runs at most this long.
+P6_PAUSE_SECS="${P6_PAUSE_SECS:-120}"
+P6_RESUME_SECS="${P6_RESUME_SECS:-15}"
 
 cleanup() {
     local _rc=$?
@@ -496,6 +517,117 @@ test_ipv6_mtu() {
     return "$rc"
 }
 
+# --- Scenario 6: copies pause under a load no single path carries ---
+
+# ctl_until <secs> <args> -- <python condition over r>: runs mqvpnctl --json
+# <args> every 0.2 s until the condition holds. Sets CTL_WAITED (seconds).
+ctl_until() {
+    local secs="$1"; shift
+    local args=()
+    while [[ "$1" != "--" ]]; do args+=("$1"); shift; done
+    local cond="$2" t0 now out
+    t0=$(date +%s.%N)
+    while :; do
+        if out=$("$CTL" --endpoint "$SOCK" --timeout 3 --json "${args[@]}" 2>/dev/null) &&
+            python3 -c 'import json,sys; r=json.loads(sys.argv[1]); sys.exit(0 if eval(sys.argv[2]) else 1)' \
+                "$out" "$cond" 2>/dev/null; then
+            now=$(date +%s.%N)
+            CTL_WAITED=$(python3 -c "print(f'{$now - $t0:.1f}')")
+            return 0
+        fi
+        now=$(date +%s.%N)
+        if python3 -c "import sys; sys.exit(0 if $now - $t0 >= $secs else 1)"; then
+            echo "  last reply: ${out:-none}"
+            return 1
+        fi
+        sleep 0.2
+    done
+}
+
+# shape_path <idx> <rate> <netem>: netem under a tbf root on both ends of a
+# path. netem counts its limit in skbs and a UDP GSO send is one skb of many
+# packets; the tbf root (10gbit, never shapes) splits them so the limit holds
+# packets (as scripts/benchmark_srt_common.sh shape_dev).
+shape_path() {
+    local idx="$1" rate="$2" netem="$3" ns dev
+    for ns in "$NS_CLIENT" "$NS_SERVER"; do
+        if [[ "$ns" == "$NS_CLIENT" ]]; then dev="$(bench_path_veth_client "$idx")"
+        else dev="$(bench_path_veth_server "$idx")"; fi
+        ip netns exec "$ns" tc qdisc del dev "$dev" root 2>/dev/null || true
+        # shellcheck disable=SC2086  # netem args are intentionally word-split
+        ip netns exec "$ns" tc qdisc add dev "$dev" root handle 1: tbf rate 10gbit burst 2000 latency 1ms &&
+            ip netns exec "$ns" tc qdisc add dev "$dev" parent 1:1 handle 10: netem $netem rate "$rate" ||
+            return 1
+    done
+}
+
+test_pause() {
+    local rc=0 ipid=""
+    CTL="$(dirname "$MQVPN")/mqvpnctl"
+    SOCK="${LOG_DIR}/client.sock"
+    if [[ ! -x "$CTL" ]] || ! command -v iperf3 >/dev/null 2>&1; then
+        echo "  ERROR: scenario 6 needs $CTL and iperf3"
+        return 1
+    fi
+    local cini=$'[Multipath]\nRedundant = true\n[ClientManagement]\nEnabled = true\nEndpoint = '"$SOCK"
+    setup_tunnel pause "" "" "$S_INI_DEFAULT" "$cini" || rc=1
+    if (( rc == 0 )); then
+        shape_path 0 "${P6_RATE_MBIT}mbit" "delay 5ms ${P6_NETEM}" || rc=1
+        shape_path 1 "${P6_RATE_MBIT}mbit" "delay 20ms ${P6_NETEM}" || rc=1
+    fi
+    if (( rc == 0 )) && ! ctl_until 10 status -- 'r["multipath"]["redundant_paused"] is False'; then
+        echo "  FAIL: status.get never reported multipath.redundant_paused false before the load"
+        rc=1
+    fi
+    if (( rc == 0 )); then
+        ip netns exec "$NS_SERVER" iperf3 -s -1 -B "$TUNNEL_SERVER_IP" \
+            >"${LOG_DIR}/pause_iperf_s.log" 2>&1 &
+        sleep 1
+        ip netns exec "$NS_CLIENT" iperf3 -c "$TUNNEL_SERVER_IP" -u -b "${P6_LOAD_MBIT}M" \
+            -l 1200 -t 120 >"${LOG_DIR}/pause_iperf_c.log" 2>&1 &
+        ipid=$!
+        if ctl_until "$P6_PAUSE_SECS" status -- 'r["multipath"]["redundant_paused"] is True'; then
+            echo "  paused after ${CTL_WAITED} s of load"
+        else
+            echo "  FAIL: multipath.redundant_paused not true within ${P6_PAUSE_SECS} s"
+            rc=1
+        fi
+        if (( rc == 0 )) && ! ctl_until 5 events -- \
+            'any(e["type"] == "multipath.redundant_paused" and e["severity"] == "warning" for e in r["events"])'; then
+            echo "  FAIL: no multipath.redundant_paused event"
+            rc=1
+        fi
+        kill "$ipid" 2>/dev/null; wait "$ipid" 2>/dev/null
+        pkill -f "iperf3 -s -1 -B ${TUNNEL_SERVER_IP}" 2>/dev/null
+    fi
+    if (( rc == 0 )); then
+        if ctl_until "$P6_RESUME_SECS" status -- 'r["multipath"]["redundant_paused"] is False'; then
+            echo "  resumed ${CTL_WAITED} s after the load stopped"
+        else
+            echo "  FAIL: multipath.redundant_paused not false within ${P6_RESUME_SECS} s of the load stopping"
+            rc=1
+        fi
+        if (( rc == 0 )) && ! ctl_until 5 events -- \
+            '[e["type"] for e in r["events"] if e["type"].startswith("multipath.")] == ["multipath.redundant_paused", "multipath.redundant_resumed"] and r["events"][-1]["severity"] == "info"'; then
+            echo "  FAIL: events are not one multipath.redundant_paused then one multipath.redundant_resumed"
+            rc=1
+        fi
+    fi
+    expect_marker "$CLOG" "redundant mode: no path can carry the stream alone; sending without copies" client || rc=1
+    teardown_tunnel pause
+    return "$rc"
+}
+
+maybe_run() {
+    local n="$1"; shift
+    if [[ "$SKIP_PHASES" == *" $n "* ]]; then
+        echo ""
+        echo "SKIP scenario $n — MQVPN_E2E_SKIP_PHASES or no MQVPN_E2E_PAUSE=1"
+        return 0
+    fi
+    run_test "$@"
+}
+
 run_test() {
     local name="$1"
     shift
@@ -518,11 +650,12 @@ echo " Redundant dedup E2E"
 echo " Binary: $MQVPN"
 echo "================================================================"
 
-run_test "scenario 1 off — copies reach the receiver"            test_off
-run_test "scenario 2 on — one copy per packet, dedup_dropped > 0" test_on
-run_test "scenario 3 server_off — client falls back to copies"   test_server_off
-run_test "scenario 4 stress — window under delay gap and loss"   test_stress
-run_test "scenario 5 ipv6_mtu — dedup off, tunnel stays up"      test_ipv6_mtu
+maybe_run 1 "scenario 1 off — copies reach the receiver"            test_off
+maybe_run 2 "scenario 2 on — one copy per packet, dedup_dropped > 0" test_on
+maybe_run 3 "scenario 3 server_off — client falls back to copies"   test_server_off
+maybe_run 4 "scenario 4 stress — window under delay gap and loss"   test_stress
+maybe_run 5 "scenario 5 ipv6_mtu — dedup off, tunnel stays up"      test_ipv6_mtu
+maybe_run 6 "scenario 6 pause — copies stop and resume, reported by the endpoint" test_pause
 
 echo ""
 echo "================================================================"

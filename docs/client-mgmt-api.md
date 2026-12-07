@@ -67,12 +67,21 @@ variable `MQVPN_CLIENT_ENDPOINT`, then from the OS default.
   (or by the user the client runs as) and must not be writable by group or
   others. Otherwise the endpoint is not created and the client keeps running
   without it (a client in persistent mode, section 6.14, exits instead).
-- **Windows:** the socket and its directory allow only SYSTEM and
-  Administrators. Run the client and `mqvpnctl` from an elevated (Administrator)
-  prompt. `SocketMode` and `SocketGroup` are ignored.
+- **Windows:** the directory allows only SYSTEM and Administrators. The socket
+  allows SYSTEM, Administrators and, when `SocketGroup` is set, the members of
+  that group. `SocketGroup` must name a local group of this computer. A domain
+  group or a built-in group such as `Users` is not used: the socket then
+  allows only SYSTEM and Administrators, and the client logs a warning. A
+  group member reaches the socket through the directory with the "Bypass
+  traverse checking" user right, which Windows gives every user by default.
+  Where a policy removes that right, only administrators can connect; for
+  others the connect fails with error 10013 (`WSAEACCES`). Without
+  `SocketGroup`, run the client and `mqvpnctl` from an elevated
+  (Administrator) prompt. `SocketMode` is ignored.
 
-A connection from a permitted user has the role `admin`. In CMP 1.0 every
-method requires the role `admin`.
+Every connection has the role `user`. Every CMP 1.0 method is available to
+the role `user`, so anyone who can open the socket can call every method,
+`session.connect` included.
 
 ---
 
@@ -152,7 +161,7 @@ one line.
   "endpoint_name": "mqvpn-client",
   "endpoint_version": "0.21.0",
   "cmp_version": "1.0",
-  "role": "admin",
+  "role": "user",
   "capabilities": ["status", "paths", "stats", "events"]
 }
 ```
@@ -163,7 +172,7 @@ A client in persistent mode (section 6.14) also lists `session`.
   The endpoint replies with a version it speaks that is in the caller's list.
   If there is none, it returns `protocol incompatible`.
 - `endpoint_version` is the mqvpn version of the client.
-- `role` is the role of this connection (`admin`).
+- `role` is the role of this connection (`user`, see section 2).
 - `capabilities` lists the method groups the endpoint offers. Discover
   features through `capabilities`, not through version numbers. A method
   belongs to the capability named in section 6. The `system.*` methods have no
@@ -369,7 +378,8 @@ No parameters. The result, taken from a client with two active paths:
     "congestion_control": "bbr2",
     "configured_path_count": 2,
     "active_path_count": 2,
-    "standby_path_count": 0
+    "standby_path_count": 0,
+    "redundant_paused": null
   },
   "paths": [
     {
@@ -432,6 +442,7 @@ Members:
 | `multipath.scheduler` | `requested` is the scheduler in the client configuration. `applied` is the one the server reports. It is null until the server tells the client, and again from the start of each new session. |
 | `multipath.congestion_control` | Configured congestion controller name. |
 | `multipath.configured_path_count`, `active_path_count`, `standby_path_count` | Number of entries in `paths`, and how many of them are `active` and `standby`. |
+| `multipath.redundant_paused` | `null` when redundant mode (`[Multipath] Redundant`) is off. Otherwise `true` while the client sends each packet once because no path can carry the traffic alone, and `false` while it sends copies on every path. When `session.state` changes to or from `connected`, it returns to `false` with no event (section 8.2). |
 | `paths` | The same objects as `path.list` (section 6.5). Empty when there is no client. |
 
 A name that is not valid UTF-8 (`server.host`, `tunnel.name`, a path's `interface`) is reported as `""`.
@@ -867,6 +878,10 @@ Windows the interface names (`paths`, `backup_paths`, `tun_name`) are
 converted to the system code page; a name that cannot be represented in it,
 or is too long after the conversion, is refused.
 
+Each `dns` entry must be an IPv4 or IPv6 address. A host name, or an address
+with a zone such as `fe80::1%eth0`, is refused. On Windows a `tun_name` that
+contains `"` is refused.
+
 The whole request line, `config` included, is at most 64 KiB (section 1).
 
 **Errors**
@@ -972,8 +987,9 @@ failure, even with reconnection enabled.
 
 ## 8. Events
 
-The client records each change of the session state and of a path's state as
-an event, in an event log. A program reads the log with `events.list` and
+The client records each change of the session state, of a path's state and,
+in redundant mode, of `multipath.redundant_paused` as an event, in an event
+log. A program reads the log with `events.list` and
 receives new events with `events.subscribe`.
 
 - The log keeps the newest 1024 events. When it is full, each new event
@@ -1009,6 +1025,8 @@ receives new events with `events.subscribe`.
 | `session.reconnect_scheduled` | `info` | `delay_seconds`, `next_retry_at` |
 | `path.adding`, `path.active`, `path.standby` | `info` | `handle`, `interface`, `state` |
 | `path.degraded`, `path.closed` | `warning` | `handle`, `interface`, `state` |
+| `multipath.redundant_paused` | `warning` | none |
+| `multipath.redundant_resumed` | `info` | none |
 
 - `client.started` is the first event the client records. It is recorded
   once, when the client process starts.
@@ -1031,6 +1049,12 @@ receives new events with `events.subscribe`.
   6.6). `handle` is the path's `handle`, `interface` the name of its network
   interface (`""` when it is not known or not valid UTF-8; on Windows it is
   converted to UTF-8), and `state` the new state.
+- `multipath.redundant_paused` and `multipath.redundant_resumed` are recorded
+  only in redundant mode, when `multipath.redundant_paused` in `status.get`
+  (section 6.4) changes to `true` and back to `false`. When `session.state`
+  changes to or from `connected`, the value returns to `false` with no
+  `multipath.redundant_resumed` event. A program that shows the paused state
+  clears it also on every `session.*` event.
 
 Example `data` members:
 
@@ -1294,7 +1318,7 @@ for a name.
     "name": "mqvpn-client",
     "version": "0.21.0",
     "cmp_version": "1.0",
-    "role": "admin",
+    "role": "user",
     "capabilities": ["status", "paths", "stats", "events"]
   }
 }

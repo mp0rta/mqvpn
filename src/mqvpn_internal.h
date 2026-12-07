@@ -338,6 +338,9 @@ MQVPN_INTERNAL struct mqvpn_redundant_tx_s *
 mqvpn_client_test_redundant_tx(mqvpn_client_t *c);
 MQVPN_INTERNAL void mqvpn_client_test_set_slot(mqvpn_client_t *c, int idx, int live,
                                                uint64_t xqc_path_id);
+/* Reports an overload-mode change as the 100 ms refresh does (mode as
+ * mqvpn_redundant_tx_update_mode returns it: >0 paused, <0 resumed, 0 none). */
+MQVPN_INTERNAL void mqvpn_client_test_report_redundant_mode(mqvpn_client_t *c, int mode);
 
 /* ── Other client internals the tests call (defined in mqvpn_client.c) ── */
 /* The policy the client classifies TUN packets with, runtime-learned fields

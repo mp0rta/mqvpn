@@ -65,6 +65,7 @@ void session_ctl_on_state(session_ctl_t *sc, mqvpn_client_state_t old_s,
 void session_ctl_on_tunnel_closed(session_ctl_t *sc, mqvpn_error_t reason,
                                   int setup_failed);
 void session_ctl_on_reconnect_scheduled(session_ctl_t *sc, int delay_sec);
+void session_ctl_on_redundant(session_ctl_t *sc, int paused);
 
 /* A stop signal or a fatal condition: drops any scheduled start, asks for a
  * requested close, and breaks the loop. Recorded even while a stop is
