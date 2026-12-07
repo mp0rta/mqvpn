@@ -22,7 +22,8 @@ typedef struct mgmt_core {
     struct mgmt_events *events;           /* NULL = events.list UNAVAILABLE */
     const struct mgmt_control *control;   /* NULL = no session methods */
     const mgmt_method_t *methods;
-    size_t n_methods; /* methods NULL = the built-in table */
+    size_t n_methods;     /* methods NULL = the built-in table */
+    char instance_id[33]; /* 32 hex digits, "" = not set: the member is omitted */
 } mgmt_core_t;
 
 typedef struct mgmt_stream mgmt_stream_t;

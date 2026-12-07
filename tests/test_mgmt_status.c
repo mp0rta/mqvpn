@@ -397,6 +397,70 @@ test_status_capability_advertised(void)
     free(out.buf);
 }
 
+/* hello, version, status in that order; each doc is NULL on a failed dispatch */
+static void
+identity_reqs(mgmt_core_t *core, yyjson_doc *docs[3])
+{
+    static const char *const reqs[2] = {
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"system.hello\","
+        "\"params\":{\"cmp_versions\":[\"1.0\"]}}",
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"system.version\"}"};
+    mgmt_conn_state_t conn = {.role = MGMT_ROLE_ADMIN, .handshake_done = 0};
+    for (int i = 0; i < 2; i++) {
+        mgmt_line_t out = {0};
+        int ec = 0;
+        docs[i] =
+            mgmt_dispatch_line(core, &conn, reqs[i], strlen(reqs[i]), &out, &ec) == 0
+                ? yyjson_read(out.buf, out.len, YYJSON_READ_NOFLAG)
+                : NULL;
+        free(out.buf);
+    }
+    docs[2] = status_req(core);
+}
+
+static void
+test_instance_id_present(void)
+{
+    puts("test_instance_id_present");
+    mgmt_fake_t f;
+    fake_init(&f);
+    mgmt_core_t core = {.endpoint_version = "9.9.9-test",
+                        .provider = mgmt_fake_provider(&f),
+                        .instance_id = "0123456789abcdef0123456789abcdef"};
+    yyjson_doc *d[3];
+    identity_reqs(&core, d);
+    for (int i = 0; i < 3; i++) {
+        CHECK(d[i] != NULL);
+        if (!d[i]) continue;
+        yyjson_val *r = result_of(d[i]);
+        if (i == 2) r = path(r, "client_process", NULL);
+        const char *id = yyjson_get_str(yyjson_obj_get(r, "instance_id"));
+        CHECK(id && strcmp(id, core.instance_id) == 0);
+        yyjson_doc_free(d[i]);
+    }
+}
+
+static void
+test_instance_id_omitted_when_empty(void)
+{
+    puts("test_instance_id_omitted_when_empty");
+    mgmt_fake_t f;
+    fake_init(&f);
+    mgmt_core_t core = {.endpoint_version = "9.9.9-test",
+                        .provider = mgmt_fake_provider(&f)};
+    yyjson_doc *d[3];
+    identity_reqs(&core, d);
+    for (int i = 0; i < 3; i++) {
+        CHECK(d[i] != NULL);
+        if (!d[i]) continue;
+        yyjson_val *r = result_of(d[i]);
+        CHECK(r != NULL);
+        if (i == 2) r = path(r, "client_process", NULL);
+        CHECK(r != NULL && yyjson_obj_get(r, "instance_id") == NULL);
+        yyjson_doc_free(d[i]);
+    }
+}
+
 /* provider writes only a few fields: the rest must read as empty, not stack bytes */
 static int
 sparse_snapshot(void *ctx, mgmt_snapshot_t *out)
@@ -539,6 +603,8 @@ main(void)
     test_status_last_error_is_cmp_code();
     test_status_no_secret();
     test_status_capability_advertised();
+    test_instance_id_present();
+    test_instance_id_omitted_when_empty();
     test_status_sparse_snapshot();
     test_status_state_names();
     test_fmt_utc_ms();

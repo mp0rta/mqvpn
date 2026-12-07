@@ -6,6 +6,7 @@
 #include "log.h"
 #include "vpn_client.h"
 
+#include <event2/util.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -29,6 +30,15 @@ mgmt_runtime_start(mgmt_runtime_t *rt, struct event_base *eb,
     mgmt_listen_opts_t lo;
 
     if (!cfg->client_mgmt_enabled) return 1;
+
+    if (evutil_secure_rng_init() != 0) {
+        LOG_ERR("mgmt ipc disabled: no secure random source for the instance id");
+        return -1;
+    }
+    unsigned char id[16];
+    evutil_secure_rng_get_bytes(id, sizeof(id));
+    for (size_t i = 0; i < sizeof(id); i++)
+        snprintf(rt->core.instance_id + 2 * i, 3, "%02x", id[i]);
 
     if (cmp_endpoint_resolve(cfg->client_mgmt_endpoint, rt->path, sizeof(rt->path)) !=
         0) {

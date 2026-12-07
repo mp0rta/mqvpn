@@ -15,6 +15,9 @@ identity(mgmt_call_t *c, int with_role)
         !yyjson_mut_obj_add_strcpy(d, r, "endpoint_version", c->core->endpoint_version) ||
         !yyjson_mut_obj_add_str(d, r, "cmp_version", CMP_VERSION))
         return NULL;
+    if (c->core->instance_id[0] &&
+        !yyjson_mut_obj_add_strcpy(d, r, "instance_id", c->core->instance_id))
+        return NULL;
     if (with_role && !yyjson_mut_obj_add_str(d, r, "role", mgmt_role_name(c->conn->role)))
         return NULL;
     return r;

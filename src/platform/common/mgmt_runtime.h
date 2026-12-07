@@ -42,7 +42,8 @@ struct mgmt_events *mgmt_runtime_init(mgmt_runtime_t *rt,
 
 /*
  * opts->cfg->client_mgmt_enabled == 0: does nothing and returns 1. Otherwise
- * resolves the path, parses the mode, opens the listener and the endpoint.
+ * chooses the process's random instance_id, resolves the path, parses the
+ * mode, opens the listener and the endpoint.
  * A failure logs "mgmt ipc disabled: <reason>" once, undoes what was created
  * and returns -1; the caller carries on without the endpoint. 0 = listening.
  * Only the client_mgmt_* fields of cfg are read, during the call. The

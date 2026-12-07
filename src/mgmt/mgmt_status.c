@@ -173,6 +173,8 @@ mgmt_status_get(mgmt_call_t *c, yyjson_mut_val **result)
     OK_OR_OOM(
         yyjson_mut_obj_add_strcpy(d, o, "version", c->core->endpoint_version) &&
         yyjson_mut_obj_add_sint(d, o, "pid", sn.pid) &&
+        (!c->core->instance_id[0] ||
+         yyjson_mut_obj_add_strcpy(d, o, "instance_id", c->core->instance_id)) &&
         yyjson_mut_obj_add_uint(d, o, "uptime_seconds", sn.process_uptime_ms / 1000) &&
         yyjson_mut_obj_add_str(d, o, "state", "running"));
 

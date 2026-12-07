@@ -20,6 +20,7 @@
 #include "mgmt_listen.h"
 
 #include <event2/event.h>
+#include <event2/util.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -229,7 +230,17 @@ main(int argc, char **argv)
     }
 
     mgmt_core_t core = {.endpoint_version = version}; /* outlives the endpoint */
-    mgmt_fake_t fk;                                   /* the core borrows its provider */
+    /* same as mgmt_runtime_start, which this host does not link */
+    if (evutil_secure_rng_init() != 0) {
+        fprintf(stderr, "mgmt_endpoint_host: no secure random source\n");
+        mgmt_listen_close(l);
+        return 1;
+    }
+    unsigned char id[16];
+    evutil_secure_rng_get_bytes(id, sizeof(id));
+    for (size_t i = 0; i < sizeof(id); i++)
+        snprintf(core.instance_id + 2 * i, 3, "%02x", id[i]);
+    mgmt_fake_t fk; /* the core borrows its provider */
     if (fake) {
         fake_fill(&fk, fake_noclient);
         core.provider = mgmt_fake_provider(&fk);
