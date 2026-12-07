@@ -186,6 +186,7 @@ test_stats_reorder(void)
     yyjson_obj_foreach(r, idx, max, key, val)
     {
         if (idx < 15) CHECK(strcmp(yyjson_get_str(key), first15[idx]) == 0);
+        if (idx == 17) CHECK(strcmp(yyjson_get_str(key), "residence_buckets") == 0);
     }
     yyjson_val *p50 = yyjson_obj_get(r, "buffered_p50_ms");
     yyjson_val *p99 = yyjson_obj_get(r, "buffered_p99_ms");

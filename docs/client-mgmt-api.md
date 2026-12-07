@@ -688,7 +688,9 @@ one bucket. Bucket 0 counts packets that passed without waiting. Buckets 1 to
 10 count packets that waited more than the previous bucket's bound and at most
 their own: 1, 2, 4, 8, 16, 32, 64, 128, 256 and 512 ms. Bucket 11 counts
 packets that waited more than 512 ms. The counts are cumulative for the
-session.
+current connection: they restart at 0 when the connection is established
+again (also within one session, see `session.reconnect_count`) and are 0
+while the reorder buffer is not in use. A client treats a decrease as a reset.
 
 ### 6.11 `events.list`
 
