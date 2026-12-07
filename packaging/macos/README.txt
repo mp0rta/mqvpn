@@ -124,9 +124,9 @@ Running as a background service (optional)
 
   Log: /var/log/mqvpn-client.log. When it reaches 1 MiB it is renamed to
   /var/log/mqvpn-client.log.1 (replacing the older one) and a new log
-  starts. Errors from before the log file opens, and error messages from
-  the system tools mqvpn runs (for example route and networksetup), go to
-  /var/log/mqvpn-client.stderr.
+  starts. Errors from before the log file opens go to
+  /var/log/mqvpn-client.stderr. So do the messages of pfctl, which mqvpn
+  runs when it starts, connects and disconnects.
 
   Server certificate: the service checks the server's certificate
   against /etc/ssl, as mqvpn does when you start it with sudo.

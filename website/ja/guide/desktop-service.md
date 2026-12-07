@@ -45,7 +45,7 @@ sudo usermod -aG mqvpn "$USER"
 
 リリースのアーカイブには、launchd の定義ファイル `dev.mp0rta.mqvpn.client.plist` と `desktop.conf` が入っています。インストール方法はアーカイブ内の `README.txt` にあります。
 
-- ログファイルを開く前に起きたエラーと、mqvpn が実行するシステムのコマンド（`route` や `networksetup` など）のエラーメッセージは `/var/log/mqvpn-client.stderr` に書かれます。
+- ログファイルを開く前に起きたエラーは `/var/log/mqvpn-client.stderr` に書かれます。mqvpn が起動・接続・切断のたびに実行する `pfctl` のメッセージもここに書かれます。
 - 別の mqvpn クライアントがすでに動いている場合など、クライアントがエラーで止まり続けると、launchd が約 10 秒ごとに起動し直します。もう一方のクライアントを止めるか、サービスを削除してください。
 
 ## Windows
