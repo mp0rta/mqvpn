@@ -6,6 +6,7 @@
 #include "mqvpn_sched_names.h"
 
 #include <stdio.h>
+#include <string.h>
 
 int
 mgmt_prov_client_state(mqvpn_client_t *client, mqvpn_client_state_t *out)
@@ -65,6 +66,7 @@ mgmt_prov_reorder_stats(mqvpn_client_t *client, mgmt_reorder_stats_t *out)
     out->residence_max_us = rs.residence_max_us;
     out->buffered_p50_ms = mqvpn_reorder_latency_buffered_percentile(&rs, 0.50);
     out->buffered_p99_ms = mqvpn_reorder_latency_buffered_percentile(&rs, 0.99);
+    memcpy(out->residence_bucket, rs.residence_bucket, sizeof(out->residence_bucket));
     return MGMT_PROV_OK;
 }
 

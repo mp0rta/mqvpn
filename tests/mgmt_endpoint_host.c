@@ -125,6 +125,8 @@ fake_fill(mgmt_fake_t *f, int noclient)
             MGMT_PROV_UNAVAILABLE;
         return;
     }
+    for (int i = 0; i < MQVPN_REORDER_LAT_BUCKETS; i++)
+        f->reorder.residence_bucket[i] = (uint64_t)i;
     static const struct {
         int64_t handle;
         int64_t path_id;
