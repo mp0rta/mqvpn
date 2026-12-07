@@ -110,6 +110,7 @@ fake_fill(mgmt_fake_t *f, int noclient)
     memset(f, 0, sizeof(*f));
     f->snap.now_ms = 1761219245000ULL;
     f->snap.process_uptime_ms = 60000;
+    f->snap.session_generation = 1; /* reconnected twice: a start has happened */
     f->snap.reconnect_count = 2;
     f->snap.last_error_code = CMP_E_AUTH_FAILED;
     snprintf(f->snap.last_error, sizeof(f->snap.last_error), "authentication failed");

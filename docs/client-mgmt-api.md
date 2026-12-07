@@ -471,7 +471,7 @@ fixed fake state; the values are made up):
 
 ```json
 {
-  "generation": 0,
+  "generation": 1,
   "state": "reconnecting",
   "health": "unknown",
   "connected_at": null,
