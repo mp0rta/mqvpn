@@ -21,6 +21,9 @@ typedef struct mgmt_events mgmt_events_t;
 mgmt_events_t *mgmt_events_new(void); /* NULL = out of memory */
 /* Frees the remaining streams but cannot clear conn->stream: free the endpoint first. */
 void mgmt_events_free(mgmt_events_t *ev);
+/* The session generation every later record carries (a new log starts at 0). ev == NULL
+ * does nothing. */
+void mgmt_events_set_generation(mgmt_events_t *ev, uint64_t g);
 
 /* Append one record. data: an object in data_doc, or NULL for {}. ev == NULL does
  * nothing. Returns the sequence (from 1), or 0 when the record could not be built

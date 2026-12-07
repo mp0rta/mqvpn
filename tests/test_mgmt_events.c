@@ -692,6 +692,54 @@ test_events_free_leaves_conn_alone(void)
     mgmt_events_free(ev);
 }
 
+static void
+test_record_carries_generation(void)
+{
+    puts("test_record_carries_generation");
+    mgmt_events_t *ev = mgmt_events_new();
+    mgmt_core_t core = {.endpoint_version = "t", .events = ev};
+    emit_n(ev, 1);
+    mgmt_events_set_generation(ev, 3);
+    emit_n(ev, 1);
+    mgmt_events_set_generation(NULL, 9);
+    yyjson_doc *d = list(&core, "{}");
+    CHECK(d != NULL);
+    if (d) {
+        yyjson_val *evs = events_of(d);
+        CHECK(yyjson_arr_size(evs) == 2);
+        yyjson_val *e0 = yyjson_arr_get(evs, 0), *e1 = yyjson_arr_get(evs, 1);
+        CHECK(yyjson_is_uint(yyjson_obj_get(e0, "session_generation")));
+        CHECK(yyjson_get_uint(yyjson_obj_get(e0, "session_generation")) == 0);
+        CHECK(yyjson_get_uint(yyjson_obj_get(e1, "session_generation")) == 3);
+        CHECK(yyjson_obj_get(yyjson_obj_get(e1, "data"), "session_generation") == NULL);
+        yyjson_doc_free(d);
+    }
+    mgmt_events_free(ev);
+}
+
+static void
+test_notification_carries_generation(void)
+{
+    puts("test_notification_carries_generation");
+    mgmt_events_t *ev = mgmt_events_new();
+    mgmt_core_t core = {.endpoint_version = "t", .events = ev};
+    int wakes = 0;
+    mgmt_conn_state_t conn = new_conn(&wakes);
+    CHECK(subscribe(&core, &conn, "{}") != 0);
+    mgmt_events_set_generation(ev, 5);
+    emit_n(ev, 1);
+    yyjson_doc *n = pop(&conn, NULL);
+    CHECK(n != NULL);
+    if (n) {
+        yyjson_val *e =
+            yyjson_obj_get(yyjson_obj_get(yyjson_doc_get_root(n), "params"), "event");
+        CHECK(yyjson_get_uint(yyjson_obj_get(e, "session_generation")) == 5);
+        yyjson_doc_free(n);
+    }
+    mgmt_conn_closed(&core, &conn);
+    mgmt_events_free(ev);
+}
+
 int
 main(void)
 {
@@ -715,6 +763,8 @@ main(void)
     test_conn_closed_releases();
     test_two_subscribers();
     test_events_free_leaves_conn_alone();
+    test_record_carries_generation();
+    test_notification_carries_generation();
     free(g_line.buf);
     if (g_failed) {
         fprintf(stderr, "%d check(s) failed\n", g_failed);

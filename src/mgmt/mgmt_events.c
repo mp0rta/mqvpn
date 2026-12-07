@@ -37,6 +37,7 @@ struct mgmt_stream {
 struct mgmt_events {
     uint64_t latest; /* last sequence issued; sequence s lives in slot (s - 1) % RING */
     uint64_t next_stream_id;
+    uint64_t generation;
     mgmt_stream_t *streams;
     ev_entry_t ring[MGMT_EVENTS_RING];
 };
@@ -87,6 +88,12 @@ mgmt_events_free(mgmt_events_t *ev)
     free(ev);
 }
 
+void
+mgmt_events_set_generation(mgmt_events_t *ev, uint64_t g)
+{
+    if (ev) ev->generation = g;
+}
+
 static int stream_matches(const mgmt_stream_t *st, const char *type);
 static int stream_enqueue(mgmt_stream_t *st, const ev_entry_t *e);
 
@@ -120,6 +127,7 @@ mgmt_events_emit(mgmt_events_t *ev, uint64_t wall_ms, mgmt_severity_t sev,
     if (o && dv) {
         yyjson_mut_doc_set_root(d, o);
         if (yyjson_mut_obj_add_uint(d, o, "sequence", seq) &&
+            yyjson_mut_obj_add_uint(d, o, "session_generation", ev->generation) &&
             yyjson_mut_obj_add_strcpy(d, o, "timestamp", ts) &&
             yyjson_mut_obj_add_str(d, o, "severity", sev_name(sev)) &&
             yyjson_mut_obj_add_strcpy(d, o, "type", type) &&
