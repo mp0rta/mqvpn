@@ -1198,6 +1198,9 @@ cb_xqc_log_write(xqc_log_level_t lvl, const void *buf, size_t size, void *user_d
 
     char msg[512];
     snprintf(msg, sizeof(msg), "[xquic] %.*s", (int)size, (const char *)buf);
+    /* xquic logs these at ERROR for every failed send, EAGAIN included;
+     * path_transport_send reports send failures itself, rate-limited. */
+    if (strstr(msg, "|error send mmsg|") || strstr(msg, "|write_socket error|")) return;
     c->cbs.log(ml, msg, c->user_ctx);
 }
 
@@ -1236,9 +1239,15 @@ path_send_dead_retcode(const mqvpn_client_t *c)
     return (first_active_idx(c) >= 0) ? XQC_SOCKET_EAGAIN : XQC_SOCKET_ERROR;
 }
 
+/* A failing path is offered every burst xquic sends (it gets EAGAIN from
+ * path_send_dead_retcode and retries), so its failures are reported at most
+ * once per interval, with the count of those not reported. */
+#define PATH_SEND_FAIL_LOG_INTERVAL_US (10 * 1000000ULL)
+
 /* Offer n datagrams to the slot's transport (§ ABI 3 send contract).
  * Precondition: p->transport_attached. Folds the 0-return contract
- * violation into MQVPN_TX_FAILED (logged once per client) and accounts
+ * violation into MQVPN_TX_FAILED (logged once per client), reports FAILED
+ * results per slot at a bounded rate (above), and accounts
  * bytes_tx for the accepted prefix on both the client and the slot.*
  * The result MUST be mapped explicitly at every callsite, never handed
  * back to xquic as-is: MQVPN_TX_WOULD_BLOCK(-1) / MQVPN_TX_FAILED(-2) are
@@ -1256,10 +1265,26 @@ path_transport_send(mqvpn_client_t *c, path_entry_t *p, const mqvpn_datagram_t *
             LOG_W(c,
                   "transport: send returned 0 (contract violation), treating as FAILED");
         }
+        k = MQVPN_TX_FAILED;
+    }
+    if (k == MQVPN_TX_WOULD_BLOCK) return k;
+    if (k < 0) {
+        uint64_t now = client_now_us(c);
+        if (p->send_fail_log_at_us == 0 ||
+            now - p->send_fail_log_at_us >= PATH_SEND_FAIL_LOG_INTERVAL_US) {
+            int idx = (int)(p - c->paths);
+            if (p->send_fail_unlogged)
+                LOG_W(c, "path[%d] (%s): send failed (%u more since the last report)",
+                      idx, p->name, p->send_fail_unlogged);
+            else
+                LOG_W(c, "path[%d] (%s): send failed", idx, p->name);
+            p->send_fail_log_at_us = now;
+            p->send_fail_unlogged = 0;
+        } else {
+            p->send_fail_unlogged++;
+        }
         return MQVPN_TX_FAILED;
     }
-    if (k < 0)
-        return (k == MQVPN_TX_WOULD_BLOCK) ? MQVPN_TX_WOULD_BLOCK : MQVPN_TX_FAILED;
     if ((unsigned)k > n) k = (int)n; /* defensive: never trust more than offered */
     uint64_t bytes = 0;
     for (int i = 0; i < k; i++)

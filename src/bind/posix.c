@@ -49,7 +49,7 @@ typedef struct {
     uint64_t rx_datagrams;
     uint64_t rx_queue_drops; /* summed from the kernel's 32-bit counter */
     uint32_t rx_queue_last;  /* last value counted; stale values are skipped */
-    int send_err_logged;     /* one-shot guard for the single-datagram errno log */
+    int send_errno_logged;   /* errno of the last hard send failure logged; 0 = none */
 } bind_common_t;
 
 typedef struct {
@@ -233,11 +233,12 @@ bind_send(bind_common_t *c, int *gso_disabled, int *warned, const mqvpn_datagram
         /* Hard failure. The server logged this errno before the refactor
          * (its single-datagram helper owned a sendto()); the client did not,
          * because this arm carries every non-batched datagram and a dead
-         * interface would emit one line per packet. One-shot per ctx gives
-         * both sides the errno without the spam. */
-        if (!c->send_err_logged) {
-            int e = errno;
-            c->send_err_logged = 1;
+         * interface would emit one line per packet. Logging only an errno
+         * that differs from the last one logged on this socket gives both
+         * sides each distinct reason without the spam. */
+        int e = errno;
+        if (e != c->send_errno_logged) {
+            c->send_errno_logged = e;
             char lbl1[32];
             LOG_ERR("bind-posix: send on %s: %s", bind_label(c, lbl1, sizeof(lbl1)),
                     strerror(e));
@@ -271,13 +272,18 @@ bind_send(bind_common_t *c, int *gso_disabled, int *warned, const mqvpn_datagram
     c->tx.tx_datagrams += tx.datagrams;
     if (r > 0) return (int)r;
     if (r == MQVPN_SEND_EAGAIN) return MQVPN_TX_WOULD_BLOCK;
-    /* The errno home for a hard batch failure: xquic's own |error send mmsg|
-     * log carries none, and MQVPN_TX_FAILED can escalate to a connection
-     * close. GSO-class errors are absorbed by the sticky fallback inside
-     * mqvpn_udp_send_batch, so this branch is rare — no spam guard needed. */
-    char errlbl[32];
-    LOG_ERR("bind-posix: batch send on %s: %s", bind_label(c, errlbl, sizeof(errlbl)),
-            strerror(send_errno));
+    /* The errno home for a hard batch failure: xquic's |error send mmsg| line
+     * carries none (and the client drops it), and MQVPN_TX_FAILED can
+     * escalate to a connection close. GSO-class errors are absorbed by the
+     * sticky fallback inside mqvpn_udp_send_batch, but a path whose interface
+     * is down fails here on every burst, so the same guard as the
+     * single-datagram arm applies: one line per distinct errno. */
+    if (send_errno != c->send_errno_logged) {
+        c->send_errno_logged = send_errno;
+        char errlbl[32];
+        LOG_ERR("bind-posix: batch send on %s: %s", bind_label(c, errlbl, sizeof(errlbl)),
+                strerror(send_errno));
+    }
     return MQVPN_TX_FAILED;
 #else
     (void)gso_disabled;

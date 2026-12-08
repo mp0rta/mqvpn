@@ -4218,9 +4218,11 @@ TEST(destroy_finalises_every_attached_ctx_once)
  * — so tests must not assert a retry on tick; the "packet kept, re-offered
  * later" half of the WOULD_BLOCK contract is xquic's xqc_path_send_packets
  * contract and is covered end to end by the e2e / GSO bench parity.
- * add_path == 0 creates NO slot. */
+ * add_path == 0 creates NO slot. clocked: run on recovery_fake_clock from a
+ * non-zero base (0 reads as "never reported" in the per-path send-failure log
+ * guard) and count tunnel_closed. */
 static mqvpn_client_t *
-make_connecting_client(fake_transport_t **out, fake_mode_t mode, int add_path)
+connecting_client(fake_transport_t **out, fake_mode_t mode, int add_path, int clocked)
 {
     g_log_n = 0; /* every connect test starts with an empty log capture */
     mqvpn_config_t *cfg = mqvpn_config_new();
@@ -4229,6 +4231,11 @@ make_connecting_client(fake_transport_t **out, fake_mode_t mode, int add_path)
     cbs.tun_output = dummy_tun_output;
     cbs.tunnel_config_ready = dummy_config_ready;
     cbs.log = mock_log; /* the "socket exception" / contract-violation checks read this */
+    if (clocked) {
+        g_recovery_fake_now_us = 1000000;
+        mqvpn_config_set_clock(cfg, recovery_fake_clock, NULL);
+        cbs.tunnel_closed = mock_tunnel_closed;
+    }
     mqvpn_client_t *c = mqvpn_client_new(cfg, &cbs, NULL);
     mqvpn_config_free(cfg);
     fake_transport_t *t = next_fake();
@@ -4244,6 +4251,18 @@ make_connecting_client(fake_transport_t **out, fake_mode_t mode, int add_path)
         ASSERT_NE(h, (mqvpn_path_handle_t)-1);
     }
     return c;
+}
+
+static mqvpn_client_t *
+make_connecting_client(fake_transport_t **out, fake_mode_t mode, int add_path)
+{
+    return connecting_client(out, mode, add_path, 0);
+}
+
+static mqvpn_client_t *
+make_clocked_connecting_client(fake_transport_t **out, fake_mode_t mode)
+{
+    return connecting_client(out, mode, 1, 1);
 }
 
 TEST(send_accept_all_carries_initial_packet_and_bytes)
@@ -4373,6 +4392,8 @@ TEST(no_attached_slot_maps_to_socket_error_and_closes)
     mqvpn_client_tick(c);
     ASSERT_NE(mqvpn_client_get_state(c),
               MQVPN_STATE_CONNECTING); /* RECONNECTING or CLOSED */
+    /* the log bridge drops xquic's per-send error lines, not this one */
+    ASSERT_NE(mock_log_count_containing("socket exception, close connection"), 0);
     mqvpn_client_destroy(c);
 }
 
@@ -4424,6 +4445,70 @@ TEST(transport_send_mapping_partial_would_block_zero_bogus)
     ASSERT_EQ(mqvpn_client_drop_path(c, h), MQVPN_OK);
     ASSERT_EQ(mqvpn_client_test_transport_send(c, h, bufs, 1), MQVPN_TX_FAILED);
     ASSERT_EQ(t->send_calls, calls);
+    mqvpn_client_destroy(c);
+}
+
+/* A failing path does not flood the log: path_transport_send reports a
+ * failure, then only counts until PATH_SEND_FAIL_LOG_INTERVAL_US (10 s) has
+ * passed on the client's clock. The failing slot has an attached sibling, as
+ * in failed_with_sibling_attached_is_eagain_not_close; *h is the failing one. */
+static mqvpn_client_t *
+make_failing_path_client(fake_transport_t **t, mqvpn_path_handle_t *h)
+{
+    mqvpn_client_t *c = make_clocked_connecting_client(t, FAKE_FAILED);
+    mqvpn_path_info_t info[1];
+    int n = 0;
+    ASSERT_EQ(mqvpn_client_get_paths(c, info, 1, &n), MQVPN_OK);
+    *h = info[0].handle;
+    ASSERT_NE(add_fake_path(c, NULL, NULL), (mqvpn_path_handle_t)-1);
+    return c;
+}
+
+static void
+fail_sends(mqvpn_client_t *c, mqvpn_path_handle_t h, int n)
+{
+    uint8_t a[10] = {0};
+    mqvpn_datagram_t d = {a, sizeof(a)};
+    for (int i = 0; i < n; i++)
+        ASSERT_EQ(mqvpn_client_test_transport_send(c, h, &d, 1), MQVPN_TX_FAILED);
+}
+
+TEST(send_failures_log_is_bounded)
+{
+    fake_transport_t *t;
+    mqvpn_path_handle_t h;
+    mqvpn_client_t *c = make_failing_path_client(&t, &h);
+    fail_sends(c, h, 1000); /* all at one clock value */
+    ASSERT_EQ(mock_log_count_containing("send failed"), 1);
+    mqvpn_client_destroy(c);
+}
+
+TEST(send_failure_is_reported_again_after_the_interval)
+{
+    fake_transport_t *t;
+    mqvpn_path_handle_t h;
+    mqvpn_client_t *c = make_failing_path_client(&t, &h);
+    fail_sends(c, h, 1000);
+    g_recovery_fake_now_us += 11 * 1000000ULL;
+    fail_sends(c, h, 1);
+    ASSERT_EQ(mock_log_count_containing("send failed"), 2);
+    ASSERT_EQ(mock_log_count_containing("999 more since the last report"), 1);
+    mqvpn_client_destroy(c);
+}
+
+TEST(xquic_send_error_lines_are_not_forwarded)
+{
+    fake_transport_t *t;
+    mqvpn_path_handle_t h;
+    mqvpn_client_t *c = make_failing_path_client(&t, &h);
+    ASSERT_EQ(mqvpn_client_connect(c), MQVPN_OK);
+    mqvpn_client_tick(c);
+    ASSERT_EQ(mqvpn_client_disconnect(c), MQVPN_OK);
+    ASSERT_EQ(t->send_calls, 2u); /* the Initial and the CLOSE both failed on it */
+    ASSERT_EQ(mock_log_count_containing("error send mmsg") +
+                  mock_log_count_containing("write_socket error"),
+              0);
+    ASSERT_NE(mock_log_count_containing("send failed"), 0); /* still visible */
     mqvpn_client_destroy(c);
 }
 
@@ -6056,6 +6141,9 @@ main(void)
     run_failed_on_sole_attached_slot_is_downgraded_to_eagain();
     run_no_attached_slot_maps_to_socket_error_and_closes();
     run_transport_send_mapping_partial_would_block_zero_bogus();
+    run_send_failures_log_is_bounded();
+    run_send_failure_is_reported_again_after_the_interval();
+    run_xquic_send_error_lines_are_not_forwarded();
 
     run_redundant_send_every_path();
     run_redundant_send_eagain_all_paths();

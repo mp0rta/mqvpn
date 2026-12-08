@@ -448,14 +448,15 @@ oracle_canonical_add_ops(void)
  * the row in the unit test, through path_invariant_check in both), the
  * state-entry bookkeeping, ops and ctx.
  *
- * 304 is the LP64 size. The pin catches a new field that grows the struct,
- * not one of 4 bytes or less placed in one of its three 4-byte padding holes
- * (LP64: after local_addr_len, after flags and after recreate_retries): such
- * a field keeps the size and must be classified here by hand. 32-bit targets
- * lay the struct out differently, so the pin applies to 64-bit builds only
- * and the unit test still builds and runs on armhf or i386. */
-_Static_assert(sizeof(void *) != 8 || sizeof(path_entry_t) == 304,
-               "path_entry_t is no longer 304 bytes (its LP64 size) - classify the new "
+ * 320 is the LP64 size. The pin catches a new field that grows the struct,
+ * not one of 4 bytes or less placed in one of its four 4-byte padding holes
+ * (LP64: after local_addr_len, after flags, after recreate_retries and after
+ * send_fail_unlogged at the end): such a field keeps the size and must be
+ * classified here by hand. 32-bit targets lay the struct out differently, so
+ * the pin applies to 64-bit builds only and the unit test still builds and
+ * runs on armhf or i386. */
+_Static_assert(sizeof(void *) != 8 || sizeof(path_entry_t) == 320,
+               "path_entry_t is no longer 320 bytes (its LP64 size) - classify the new "
                "field in formal/oracle/oracle_abs.h");
 
 static inline int
@@ -466,7 +467,9 @@ oracle_frame_eq(const path_entry_t *x, const path_entry_t *y)
            x->local_addr_len == y->local_addr_len &&
            x->platform_net_id == y->platform_net_id && x->flags == y->flags &&
            x->srtt_ms == y->srtt_ms && x->bytes_tx == y->bytes_tx &&
-           x->bytes_rx == y->bytes_rx;
+           x->bytes_rx == y->bytes_rx &&
+           x->send_fail_log_at_us == y->send_fail_log_at_us &&
+           x->send_fail_unlogged == y->send_fail_unlogged;
 }
 
 /* path_mark_state_entry clears the residence-warn debounce on every state
