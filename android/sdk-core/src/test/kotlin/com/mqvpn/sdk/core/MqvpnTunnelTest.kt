@@ -94,6 +94,7 @@ class MqvpnTunnelTest {
     @Test
     fun `decodeNegotiated of an invalid result is unknown for both`() {
         assertEquals(Negotiated(null, null), decodeNegotiated(intArrayOf(0, 0, 0)))
+        assertEquals(Negotiated(null, null), decodeNegotiated(intArrayOf(1, 1)))
     }
 
     @Test
@@ -102,5 +103,6 @@ class MqvpnTunnelTest {
             Negotiated(Negotiation.REFUSED, Negotiation.ON),
             decodeNegotiated(intArrayOf(1, 2, 1)),
         )
+        assertEquals(Negotiated(Negotiation.ON, null), decodeNegotiated(intArrayOf(1, 1, 3)))
     }
 }
