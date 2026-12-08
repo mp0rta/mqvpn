@@ -10,6 +10,7 @@ import com.mqvpn.app.data.ConnectGate
 import com.mqvpn.app.data.DemoSettings
 import com.mqvpn.app.service.MyVpnService
 import com.mqvpn.sdk.core.MqvpnManager
+import com.mqvpn.sdk.core.model.MqvpnConfig
 import com.mqvpn.sdk.core.model.MqvpnState
 import com.mqvpn.sdk.core.model.PathInfo
 import com.mqvpn.sdk.core.model.ReorderStats
@@ -68,6 +69,12 @@ class MqvpnViewModel(
     private val _connectError = MutableStateFlow<String?>(null)
     val connectError: StateFlow<String?> = _connectError.asStateFlow()
 
+    private val _banner = MutableStateFlow<BannerView?>(null)
+    val banner: StateFlow<BannerView?> = _banner.asStateFlow()
+    private var bannerJob: Job? = null
+    private var wasActive: Set<PathType> = emptySet()
+    private var latestState: MqvpnState = MqvpnState.Disconnected
+
     private val bandwidth = BandwidthHistory()
     private var latestPaths: List<PathInfo> = emptyList()
     private var tickerJob: Job? = null
@@ -107,6 +114,12 @@ class MqvpnViewModel(
     init {
         viewModelScope.launch {
             manager.vpnState.collect {
+                latestState = it
+                // The failover notice belongs to a live session: a drop or a reconnect has its own status line.
+                if (it !is MqvpnState.Connected) {
+                    setBanner(null)
+                    wasActive = emptySet()
+                }
                 eventLog.ingestState(it, clock())
                 publishEvents()
                 when (it) {
@@ -153,11 +166,26 @@ class MqvpnViewModel(
         viewModelScope.launch { manager.reorderStats.collect { latestReorderStats = it } }
         viewModelScope.launch {
             manager.paths.collect {
+                (latestState as? MqvpnState.Connected)?.let { s ->
+                    val info = s.tunnelInfo
+                    // The client's own setting decides which of its paths idle, whatever the server runs.
+                    val backup = info.requestedScheduler == MqvpnConfig.Scheduler.FAILOVER
+                    setBanner(failoverBanner(latestPaths, it, wasActive, backup, _banner.value))
+                }
+                wasActive = wasActive + activeTypes(it)
                 latestPaths = it
                 eventLog.ingestPaths(it, clock())
                 publishEvents()
             }
         }
+    }
+
+    // Every banner write goes through here, so a pending dismiss never clears a newer banner.
+    private fun setBanner(b: BannerView?) {
+        if (b == _banner.value) return
+        bannerJob?.cancel()
+        _banner.value = b
+        if (b?.tone == Tone.OK) bannerJob = viewModelScope.launch { delay(3_500); _banner.value = null }
     }
 
     private fun publishEvents() {

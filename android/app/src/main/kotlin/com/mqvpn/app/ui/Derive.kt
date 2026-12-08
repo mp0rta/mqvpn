@@ -30,6 +30,8 @@ fun statusView(state: MqvpnState, elapsed: String?): StatusView = when (state) {
 data class PathCardView(
     val key: String, val name: String, val sub: String,
     val type: PathType, val available: Boolean, val active: Boolean,
+    /** Validated, so it can carry traffic: active, or a backup path (standby until the others fail). */
+    val connected: Boolean,
     val rateBps: Long, val barFraction: Float,
 )
 
@@ -53,6 +55,7 @@ private fun ifaceType(iface: String): PathType = when {
 }
 
 private const val PATH_STATUS_ACTIVE = 1 // see pathStatusName in EventLog.kt
+private const val PATH_STATUS_STANDBY = 3
 
 /** Unavailable sub-lines: desktop "No cable" (backend.ts:86) and the phone mock's Bluetooth line. */
 private fun PathType.unavailableSub() = when (this) {
@@ -83,11 +86,49 @@ fun pathCardViews(paths: List<PathInfo>, available: Set<PathType>, sample: Bandw
             type = t,
             available = avail,
             active = mine.any { it.status == PATH_STATUS_ACTIVE },
+            connected = mine.any { it.status == PATH_STATUS_ACTIVE || it.status == PATH_STATUS_STANDBY },
             rateBps = rate,
             barFraction = if (max > 0) rate.toFloat() / max else 0f,
         )
     }
 }
+
+/** The notice above every tab. WARN stays until the paths change again; OK goes away by itself. */
+data class BannerView(val text: String, val tone: Tone)
+
+private fun Set<PathType>.cardNames() = PathType.entries.filter { it in this }.joinToString(" and ") { it.cardName() }
+
+/**
+ * Desktop derive.ts failoverBanner: the banner after the paths went from [prev] to [next].
+ * A lost connection is announced while another one carries the traffic, and its return clears
+ * that (under Backup) or says so. A backup path is Standby, never Active, so only a primary is
+ * announced under Backup. [wasActive] holds the connection types that were Active in this session.
+ */
+fun failoverBanner(
+    prev: List<PathInfo>, next: List<PathInfo>, wasActive: Set<PathType>, backup: Boolean, current: BannerView?,
+): BannerView? {
+    fun types(ps: List<PathInfo>, vararg status: Int) =
+        ps.filter { it.status in status }.map { ifaceType(it.iface) }.toSet()
+    val prevOk = types(prev, PATH_STATUS_ACTIVE)
+    val nextOk = types(next, PATH_STATUS_ACTIVE)
+    val lost = prevOk - nextOk
+    val remaining = types(next, PATH_STATUS_ACTIVE, PATH_STATUS_STANDBY)
+    if (remaining.isEmpty()) return null // nothing carries the traffic: the status line says the rest
+    if (lost.isNotEmpty()) {
+        return BannerView("${lost.cardNames()} lost — traffic continues on ${remaining.cardNames()}.", Tone.WARN)
+    }
+    val back = (nextOk - prevOk) intersect wasActive
+    if (back.isEmpty()) return current
+    if (backup) return null // nothing is shared under Backup: the primary's return only clears the notice
+    return BannerView(
+        "${back.cardNames()} ${if (back.size > 1) "are" else "is"} back — sharing traffic across both connections again.",
+        Tone.OK,
+    )
+}
+
+/** The connection types with an Active path, for [failoverBanner]'s wasActive. */
+fun activeTypes(paths: List<PathInfo>): Set<PathType> =
+    paths.filter { it.status == PATH_STATUS_ACTIVE }.map { ifaceType(it.iface) }.toSet()
 
 /** derive.ts fmtMbps (235): one decimal, none from 100 up. */
 fun fmtMbps(bps: Long): String {

@@ -134,7 +134,8 @@ fun HomeScreen(
     val isConnecting = state is MqvpnState.Connecting || pending
     val status = statusView(state, elapsed?.let(::fmtElapsed))
     val last = history.samples.lastOrNull()
-    val cards = pathCardViews(paths, available, last).filter { it.available && it.active }
+    // A backup path stays Standby even while it carries the traffic after a failover, so list it too.
+    val cards = pathCardViews(paths, available, last).filter { it.available && it.connected }
     val usingCount = cards.count { it.rateBps > 1_000_000 }
     val canConnect = draft?.isValid() == true && !addrInvalid
 

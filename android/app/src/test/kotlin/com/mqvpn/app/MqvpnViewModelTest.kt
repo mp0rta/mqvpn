@@ -8,6 +8,7 @@ import com.mqvpn.app.data.DemoSettings
 import com.mqvpn.app.service.MyVpnService
 import com.mqvpn.app.ui.LogEvent
 import com.mqvpn.app.ui.MqvpnViewModel
+import com.mqvpn.app.ui.Tone
 import com.mqvpn.sdk.network.TransportAvailability
 import com.mqvpn.sdk.core.MqvpnManager
 import com.mqvpn.sdk.core.model.MqvpnState
@@ -197,6 +198,31 @@ class MqvpnViewModelTest {
         assertEquals(1, viewModel.paths.value.size)
         assertEquals("wlan0", viewModel.paths.value[0].iface)
         job.cancel()
+    }
+
+    @Test
+    fun `a lost connection raises the banner and its return says so then dismisses`() = tickerTest {
+        fun p(iface: String) = PathInfo(1L, 1, iface, 0, 0, 10)
+        stateFlow.value = MqvpnState.Connected(connectedInfo())
+        pathsFlow.value = listOf(p("wifi-1"), p("cellular-2"))
+        runCurrent()
+        assertNull(viewModel.banner.value)
+
+        pathsFlow.value = listOf(p("cellular-2"))
+        runCurrent()
+        assertEquals("Wi-Fi lost — traffic continues on Cellular.", viewModel.banner.value?.text)
+
+        pathsFlow.value = listOf(p("wifi-1"), p("cellular-2"))
+        runCurrent()
+        assertEquals(Tone.OK, viewModel.banner.value?.tone)
+        advanceTimeBy(3_501)
+        assertNull(viewModel.banner.value)
+
+        pathsFlow.value = listOf(p("cellular-2"))
+        runCurrent()
+        stateFlow.value = MqvpnState.Disconnected
+        runCurrent()
+        assertNull(viewModel.banner.value) // the notice does not outlive the session
     }
 
     @Test

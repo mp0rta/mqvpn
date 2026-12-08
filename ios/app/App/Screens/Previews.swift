@@ -21,8 +21,8 @@ private enum PreviewData {
                                            requestedScheduler: Scheduler.wlb.rawValue)
 
     static let cards = [
-        PathCard(kind: .wifi, sub: "en0", available: true, active: true, rateBps: 42_000_000, barFraction: 1),
-        PathCard(kind: .cellular, sub: "May use mobile data", available: true, active: true,
+        PathCard(kind: .wifi, sub: "en0", available: true, active: true, connected: true, rateBps: 42_000_000, barFraction: 1),
+        PathCard(kind: .cellular, sub: "May use mobile data", available: true, active: true, connected: true,
                  rateBps: 12_000_000, barFraction: 0.29),
     ]
 
