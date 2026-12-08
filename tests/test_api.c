@@ -4218,12 +4218,13 @@ TEST(destroy_finalises_every_attached_ctx_once)
  * — so tests must not assert a retry on tick; the "packet kept, re-offered
  * later" half of the WOULD_BLOCK contract is xquic's xqc_path_send_packets
  * contract and is covered end to end by the e2e / GSO bench parity.
- * add_path == 0 creates NO slot. */
+ * add_path == 0 creates NO slot. The _cfg form takes the caller's config
+ * (server address set here) and frees it. */
 static mqvpn_client_t *
-make_connecting_client(fake_transport_t **out, fake_mode_t mode, int add_path)
+make_connecting_client_cfg(mqvpn_config_t *cfg, fake_transport_t **out, fake_mode_t mode,
+                           int add_path)
 {
     g_log_n = 0; /* every connect test starts with an empty log capture */
-    mqvpn_config_t *cfg = mqvpn_config_new();
     mqvpn_config_set_server(cfg, "127.0.0.1", 1);
     mqvpn_client_callbacks_t cbs = MQVPN_CLIENT_CALLBACKS_INIT;
     cbs.tun_output = dummy_tun_output;
@@ -4244,6 +4245,12 @@ make_connecting_client(fake_transport_t **out, fake_mode_t mode, int add_path)
         ASSERT_NE(h, (mqvpn_path_handle_t)-1);
     }
     return c;
+}
+
+static mqvpn_client_t *
+make_connecting_client(fake_transport_t **out, fake_mode_t mode, int add_path)
+{
+    return make_connecting_client_cfg(mqvpn_config_new(), out, mode, add_path);
 }
 
 TEST(send_accept_all_carries_initial_packet_and_bytes)
@@ -4450,26 +4457,10 @@ TEST(negotiated_unknown_before_tunnel)
 static mqvpn_client_t *
 tunnel_ready_client(int reorder_on, int echo)
 {
-    g_log_n = 0;
     mqvpn_config_t *cfg = mqvpn_config_new();
-    mqvpn_config_set_server(cfg, "127.0.0.1", 1);
     if (reorder_on) mqvpn_config_set_reorder_enabled(cfg, MQVPN_REORDER_ON);
-    mqvpn_client_callbacks_t cbs = MQVPN_CLIENT_CALLBACKS_INIT;
-    cbs.tun_output = dummy_tun_output;
-    cbs.tunnel_config_ready = dummy_config_ready;
-    cbs.log = mock_log;
-    mqvpn_client_t *c = mqvpn_client_new(cfg, &cbs, NULL);
-    mqvpn_config_free(cfg);
-    ASSERT_NOT_NULL(c);
-    fake_transport_t *t = next_fake();
-    t->mode = FAKE_ACCEPT_ALL;
-    struct sockaddr_in sa = {0};
-    sa.sin_family = AF_INET;
-    sa.sin_port = htons(1);
-    sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    mqvpn_client_set_server_addr(c, (struct sockaddr *)&sa, sizeof(sa));
-    ASSERT_NE(mqvpn_client_add_path(c, NULL, fake_path_ops(), t, NULL),
-              (mqvpn_path_handle_t)-1);
+    fake_transport_t *t;
+    mqvpn_client_t *c = make_connecting_client_cfg(cfg, &t, FAKE_ACCEPT_ALL, 1);
     ASSERT_EQ(mqvpn_client_connect(c), MQVPN_OK);
     const char *names[] = {":status", MQVPN_REORDER_HDR_NAME};
     const char *values[] = {"200", MQVPN_REORDER_HDR_VALUE};
