@@ -169,7 +169,7 @@ mgmt_obs_on_reconnect_scheduled(mgmt_obs_t *o, int delay_sec, uint64_t mono_ms,
 void
 mgmt_obs_on_path_event(mgmt_obs_t *o, mqvpn_path_handle_t handle,
                        mqvpn_path_status_t status, const char *iface_utf8,
-                       uint64_t wall_ms)
+                       const mgmt_path_error_t *err, uint64_t wall_ms)
 {
     const char *name = mgmt_path_state_name(status);
     if (!o->events) return;
@@ -178,9 +178,14 @@ mgmt_obs_on_path_event(mgmt_obs_t *o, mqvpn_path_handle_t handle,
     snprintf(msg, sizeof(msg), "Path state changed to %s", name);
     yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
     yyjson_mut_val *data = d ? yyjson_mut_obj(d) : NULL;
+    yyjson_mut_val *le;
     if (data && !(yyjson_mut_obj_add_sint(d, data, "handle", handle) &&
                   mgmt_add_str(d, data, "interface", iface_utf8 ? iface_utf8 : "") &&
-                  yyjson_mut_obj_add_str(d, data, "state", name)))
+                  yyjson_mut_obj_add_str(d, data, "state", name) &&
+                  (!err || !err->code ||
+                   ((le = yyjson_mut_obj_add_obj(d, data, "last_error")) &&
+                    yyjson_mut_obj_add_sint(d, le, "code", err->code) &&
+                    mgmt_add_str(d, le, "message", err->message)))))
         data = NULL;
     emit_with(o, wall_ms,
               status == MQVPN_PATH_DEGRADED || status == MQVPN_PATH_CLOSED

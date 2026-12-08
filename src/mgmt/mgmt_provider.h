@@ -29,6 +29,11 @@ typedef struct {
     int value;
 } mgmt_bool_field_t;
 
+typedef struct mgmt_path_error {
+    int code; /* CMP error code, 0 = none */
+    char message[96];
+} mgmt_path_error_t;
+
 #define MGMT_IFACE_UTF8_MAX 1024
 typedef struct {
     mqvpn_path_handle_t handle;
@@ -36,6 +41,7 @@ typedef struct {
      * named interface: windows.h defines that as a macro for struct. */
     char iface[MGMT_IFACE_UTF8_MAX];
     char local_address[64]; /* "a.b.c.d:port" or "[v6addr]:port", "" = unknown */
+    mgmt_path_error_t last_error;
 } mgmt_path_snapshot_t;
 
 typedef struct {

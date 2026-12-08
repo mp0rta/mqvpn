@@ -110,8 +110,14 @@ path_object(yyjson_mut_doc *d, const mqvpn_path_info_t *pi,
         yyjson_mut_obj_add_uint(d, o, "tx_bytes", st->bytes_tx) &&
         yyjson_mut_obj_add_uint(d, o, "pkt_sent", st->pkt_sent) &&
         yyjson_mut_obj_add_uint(d, o, "pkt_recv", st->pkt_recv) &&
-        yyjson_mut_obj_add_uint(d, o, "pkt_lost", st->pkt_lost) &&
-        yyjson_mut_obj_add_null(d, o, "last_error"));
+        yyjson_mut_obj_add_uint(d, o, "pkt_lost", st->pkt_lost));
+    if (!sp || !sp->last_error.code) {
+        OK_OR_NULL(yyjson_mut_obj_add_null(d, o, "last_error"));
+    } else {
+        yyjson_mut_val *le = yyjson_mut_obj_add_obj(d, o, "last_error");
+        OK_OR_NULL(le && yyjson_mut_obj_add_sint(d, le, "code", sp->last_error.code) &&
+                   mgmt_add_str(d, le, "message", sp->last_error.message));
+    }
     return o;
 }
 

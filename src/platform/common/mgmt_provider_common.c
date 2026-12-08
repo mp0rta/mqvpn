@@ -2,6 +2,7 @@
 // Copyright (c) 2026 mp0rta and mqvpn contributors
 
 #include "mgmt_provider_common.h"
+#include "cmp_error.h"
 #include "mqvpn_internal.h"
 #include "mqvpn_sched_names.h"
 
@@ -70,11 +71,78 @@ mgmt_prov_reorder_stats(mqvpn_client_t *client, mgmt_reorder_stats_t *out)
     return MGMT_PROV_OK;
 }
 
+/* {a path's message, the session message of a handshake that timed out on it} */
+#define PATH_MSG(m) m, "handshake timed out: " m
+static const char *const k_unusable[][2] = {
+    {PATH_MSG("could not send on this interface")},
+    {PATH_MSG("interface is down")},
+    {PATH_MSG("interface lost its link")},
+    {PATH_MSG("interface lost its address")},
+    {PATH_MSG("interface was removed")},
+    {PATH_MSG("interface is not usable")},
+};
+#undef PATH_MSG
+
+/* The k_unusable row of a SEND or DROPPED cause. */
+static const char *const *
+unusable_msgs(mqvpn_path_fail_t fail, mqvpn_platform_reason_t reason)
+{
+    if (fail == MQVPN_PATH_FAIL_SEND) return k_unusable[0];
+    switch (reason) {
+    case MQVPN_PLATFORM_REASON_ADMIN_DOWN: return k_unusable[1];
+    case MQVPN_PLATFORM_REASON_CARRIER_LOST: return k_unusable[2];
+    case MQVPN_PLATFORM_REASON_ADDR_REMOVED: return k_unusable[3];
+    case MQVPN_PLATFORM_REASON_RTM_DELLINK: return k_unusable[4];
+    default: return k_unusable[5];
+    }
+}
+
+void
+mgmt_prov_path_error_from(mqvpn_path_fail_t fail, mqvpn_platform_reason_t reason,
+                          mgmt_path_error_t *out)
+{
+    const char *msg = "";
+    out->code = 0;
+    if (fail == MQVPN_PATH_FAIL_NO_ANSWER) {
+        out->code = CMP_E_SERVER_UNREACHABLE;
+        msg = "no answer from the server on this path";
+    } else if (fail == MQVPN_PATH_FAIL_SEND || fail == MQVPN_PATH_FAIL_DROPPED) {
+        out->code = CMP_E_PATH_UNUSABLE;
+        msg = unusable_msgs(fail, reason)[0];
+    }
+    snprintf(out->message, sizeof(out->message), "%s", msg);
+}
+
+const char *
+mgmt_prov_timeout_text(mqvpn_path_fail_t fail, mqvpn_platform_reason_t reason)
+{
+    if (fail == MQVPN_PATH_FAIL_SEND || fail == MQVPN_PATH_FAIL_DROPPED)
+        return unusable_msgs(fail, reason)[1];
+    return "handshake timed out: no answer from the server";
+}
+
+void
+mgmt_prov_path_error(const mqvpn_client_t *client, mqvpn_path_handle_t h,
+                     mgmt_path_error_t *out, mqvpn_path_status_t *status)
+{
+    mqvpn_path_fail_t fail = MQVPN_PATH_FAIL_NONE;
+    mqvpn_platform_reason_t reason = MQVPN_PLATFORM_REASON_UNKNOWN;
+    mqvpn_path_status_t st;
+    if (mqvpn_client_get_path_fail(client, h, &fail, &reason, &st) == 0 && status)
+        *status = st;
+    mgmt_prov_path_error_from(fail, reason, out);
+}
+
 const char *
 mgmt_prov_timeout_message(const mqvpn_client_t *client)
 {
-    if (!mqvpn_client_handshake_timed_out(client, NULL)) return NULL;
-    return "handshake timed out: no answer from the server";
+    mqvpn_path_handle_t h = -1;
+    if (!mqvpn_client_handshake_timed_out(client, &h)) return NULL;
+    mqvpn_path_fail_t fail = MQVPN_PATH_FAIL_NONE;
+    mqvpn_platform_reason_t reason = MQVPN_PLATFORM_REASON_UNKNOWN;
+    mqvpn_path_status_t st;
+    mqvpn_client_get_path_fail(client, h, &fail, &reason, &st); /* -1: no answer */
+    return mgmt_prov_timeout_text(fail, reason);
 }
 
 void

@@ -320,6 +320,9 @@ set_path_state_with_log(mqvpn_client_t *c, path_entry_t *p, path_lifecycle_t new
     int real = (old_state != new_state) || (p->state_entered_at_us == 0);
 
     if (!real) return; /* self-loop: both fields already correct, skip timer+log */
+    /* a path that came up has no failure to report (before path.active fires) */
+    if (new_state == PATH_LC_ACTIVE || new_state == PATH_LC_STANDBY)
+        p->fail = MQVPN_PATH_FAIL_NONE;
     p->status = path_public_status_from_lifecycle(new_state);
     p->state = new_state;
     path_mark_state_entry(p, client_now_us(c));

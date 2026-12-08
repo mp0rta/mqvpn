@@ -145,6 +145,73 @@ test_ops_without_client(void)
     CHECK(mgmt_prov_reorder_stats(NULL, &rs) == MGMT_PROV_UNAVAILABLE);
     CHECK(mgmt_prov_timeout_message(NULL) == NULL);
     CHECK(n == -1);
+
+    mgmt_path_error_t e;
+    mqvpn_path_status_t ps_st = MQVPN_PATH_ACTIVE;
+    memset(&e, 0x55, sizeof(e));
+    mgmt_prov_path_error(NULL, 1, &e, &ps_st);
+    CHECK(e.code == 0 && e.message[0] == '\0');
+    CHECK(ps_st == MQVPN_PATH_ACTIVE); /* no path: no status */
+    memset(&e, 0x55, sizeof(e));
+    mgmt_prov_path_error(NULL, 1, &e, NULL);
+    CHECK(e.code == 0 && e.message[0] == '\0');
+}
+
+/* Every cause the library records, as a path's last_error. */
+static void
+test_path_error_from(void)
+{
+    static const struct {
+        mqvpn_path_fail_t fail;
+        mqvpn_platform_reason_t reason;
+        int code;
+        const char *message;
+    } rows[] = {
+        {MQVPN_PATH_FAIL_NONE, MQVPN_PLATFORM_REASON_UNKNOWN, 0, ""},
+        {MQVPN_PATH_FAIL_NO_ANSWER, MQVPN_PLATFORM_REASON_UNKNOWN, 1004,
+         "no answer from the server on this path"},
+        {MQVPN_PATH_FAIL_SEND, MQVPN_PLATFORM_REASON_UNKNOWN, 1016,
+         "could not send on this interface"},
+        {MQVPN_PATH_FAIL_DROPPED, MQVPN_PLATFORM_REASON_ADMIN_DOWN, 1016,
+         "interface is down"},
+        {MQVPN_PATH_FAIL_DROPPED, MQVPN_PLATFORM_REASON_CARRIER_LOST, 1016,
+         "interface lost its link"},
+        {MQVPN_PATH_FAIL_DROPPED, MQVPN_PLATFORM_REASON_ADDR_REMOVED, 1016,
+         "interface lost its address"},
+        {MQVPN_PATH_FAIL_DROPPED, MQVPN_PLATFORM_REASON_RTM_DELLINK, 1016,
+         "interface was removed"},
+        {MQVPN_PATH_FAIL_DROPPED, MQVPN_PLATFORM_REASON_UNKNOWN, 1016,
+         "interface is not usable"},
+        {MQVPN_PATH_FAIL_DROPPED, (mqvpn_platform_reason_t)99, 1016,
+         "interface is not usable"},
+    };
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        mgmt_path_error_t e;
+        memset(&e, 0x55, sizeof(e));
+        mgmt_prov_path_error_from(rows[i].fail, rows[i].reason, &e);
+        if (e.code != rows[i].code || strcmp(e.message, rows[i].message) != 0) {
+            fprintf(stderr, "FAIL row %zu: got %d \"%.96s\"\n", i, e.code, e.message);
+            g_failed++;
+        }
+    }
+}
+
+/* The session message of a handshake that stalled on a path with this cause. */
+static void
+test_timeout_text(void)
+{
+    CHECK(strcmp(mgmt_prov_timeout_text(MQVPN_PATH_FAIL_NO_ANSWER,
+                                        MQVPN_PLATFORM_REASON_UNKNOWN),
+                 "handshake timed out: no answer from the server") == 0);
+    CHECK(strcmp(
+              mgmt_prov_timeout_text(MQVPN_PATH_FAIL_NONE, MQVPN_PLATFORM_REASON_UNKNOWN),
+              "handshake timed out: no answer from the server") == 0);
+    CHECK(strcmp(
+              mgmt_prov_timeout_text(MQVPN_PATH_FAIL_SEND, MQVPN_PLATFORM_REASON_UNKNOWN),
+              "handshake timed out: could not send on this interface") == 0);
+    CHECK(strcmp(mgmt_prov_timeout_text(MQVPN_PATH_FAIL_DROPPED,
+                                        MQVPN_PLATFORM_REASON_CARRIER_LOST),
+                 "handshake timed out: interface lost its link") == 0);
 }
 
 int
@@ -155,6 +222,8 @@ main(void)
     test_fill_session_redundant_paused();
     test_set_flag();
     test_ops_without_client();
+    test_path_error_from();
+    test_timeout_text();
     if (g_failed) {
         fprintf(stderr, "%d check(s) failed\n", g_failed);
         return 1;

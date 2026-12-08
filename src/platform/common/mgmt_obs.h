@@ -19,6 +19,7 @@
 #include <stdint.h>
 
 struct mgmt_events;
+struct mgmt_path_error; /* mgmt_path_error_t, mgmt_provider.h */
 
 typedef struct { /* everything that belongs to one session */
     uint64_t connected_mono_ms, next_retry_mono_ms;
@@ -61,10 +62,11 @@ void mgmt_obs_on_closed(mgmt_obs_t *o, mqvpn_error_t reason);
 void mgmt_obs_on_handshake_timeout(mgmt_obs_t *o, const char *message);
 void mgmt_obs_on_reconnect_scheduled(mgmt_obs_t *o, int delay_sec, uint64_t mono_ms,
                                      uint64_t wall_ms);
-/* Path status change; iface_utf8 may be NULL or not valid UTF-8 (reported as ""). */
+/* Path status change; iface_utf8 may be NULL or not valid UTF-8 (reported as "").
+ * err: the path's last_error; NULL or code 0 = none (no data.last_error). */
 void mgmt_obs_on_path_event(mgmt_obs_t *o, mqvpn_path_handle_t handle,
                             mqvpn_path_status_t status, const char *iface_utf8,
-                            uint64_t wall_ms);
+                            const struct mgmt_path_error *err, uint64_t wall_ms);
 /* Redundant mode stopped (paused != 0) or resumed copies. Records a
  * multipath.redundant_paused / _resumed event when the value changes. */
 void mgmt_obs_on_redundant(mgmt_obs_t *o, int paused, uint64_t wall_ms);

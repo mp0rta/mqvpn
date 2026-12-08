@@ -4275,6 +4275,7 @@ TEST(handshake_timeout_flag)
     mqvpn_path_info_t info[1];
     int n = 0;
     ASSERT_EQ(mqvpn_client_get_paths(c, info, 1, &n), MQVPN_OK);
+    ASSERT_EQ(n, 1);
     mqvpn_path_handle_t h = -1;
     g_tunnel_closed_count = 0;
     ASSERT_EQ(mqvpn_client_connect(c), MQVPN_OK);
@@ -4297,6 +4298,156 @@ TEST(handshake_timeout_flag)
     mqvpn_client_tick(c);
     ASSERT_EQ(mqvpn_client_get_state(c), MQVPN_STATE_CONNECTING);
     ASSERT_EQ(mqvpn_client_handshake_timed_out(c, &h), 0);
+    mqvpn_client_destroy(c);
+}
+
+/* The cause the path carries, read with the platform's getter. */
+static mqvpn_path_fail_t
+path_fail_of(const mqvpn_client_t *c, mqvpn_path_handle_t h)
+{
+    mqvpn_path_fail_t fail = (mqvpn_path_fail_t)-1;
+    mqvpn_platform_reason_t reason;
+    mqvpn_path_status_t st;
+    ASSERT_EQ(mqvpn_client_get_path_fail(c, h, &fail, &reason, &st), 0);
+    return fail;
+}
+
+/* The connection the watchdog gave up on ran on the primary: that path got
+ * no answer, and still says so while the client retries. */
+TEST(path_fail_no_answer_on_stalled_primary)
+{
+    fake_transport_t *t;
+    mqvpn_client_t *c = make_clocked_connecting_client(&t, FAKE_ACCEPT_ALL);
+    mqvpn_path_info_t info[1];
+    int n = 0;
+    ASSERT_EQ(mqvpn_client_get_paths(c, info, 1, &n), MQVPN_OK);
+    ASSERT_EQ(n, 1);
+    mqvpn_path_handle_t h = info[0].handle;
+    ASSERT_EQ(mqvpn_client_connect(c), MQVPN_OK);
+    ASSERT_EQ(path_fail_of(c, h), MQVPN_PATH_FAIL_NONE);
+
+    g_recovery_fake_now_us += STALL_THRESHOLD_US;
+    mqvpn_client_tick(c);
+    ASSERT_EQ(mqvpn_client_handshake_timed_out(c, NULL), 1);
+    mqvpn_path_fail_t fail;
+    mqvpn_platform_reason_t reason;
+    mqvpn_path_status_t st;
+    ASSERT_EQ(mqvpn_client_get_path_fail(c, h, &fail, &reason, &st), 0);
+    ASSERT_EQ(fail, MQVPN_PATH_FAIL_NO_ANSWER);
+    ASSERT_EQ(st, MQVPN_PATH_PENDING);
+
+    g_recovery_fake_now_us += 10 * 1000000;
+    mqvpn_client_tick(c);
+    ASSERT_EQ(mqvpn_client_get_state(c), MQVPN_STATE_RECONNECTING);
+    ASSERT_EQ(path_fail_of(c, h), MQVPN_PATH_FAIL_NO_ANSWER);
+    g_recovery_fake_now_us += 60 * 1000000; /* the next attempt resets the path */
+    mqvpn_client_tick(c);
+    ASSERT_EQ(mqvpn_client_get_state(c), MQVPN_STATE_CONNECTING);
+    ASSERT_EQ(path_fail_of(c, h), MQVPN_PATH_FAIL_NO_ANSWER);
+
+    ASSERT_EQ(mqvpn_client_get_path_fail(c, h + 100, &fail, &reason, &st), -1);
+    ASSERT_EQ(mqvpn_client_get_path_fail(NULL, h, &fail, &reason, &st), -1);
+    mqvpn_client_destroy(c);
+}
+
+/* A path whose sends fail before it came up says so, and the watchdog keeps
+ * that cause rather than the vaguer "no answer". */
+TEST(path_fail_send_before_active)
+{
+    fake_transport_t *t;
+    mqvpn_client_t *c = make_clocked_connecting_client(&t, FAKE_FAILED);
+    mqvpn_path_info_t info[1];
+    int n = 0;
+    ASSERT_EQ(mqvpn_client_get_paths(c, info, 1, &n), MQVPN_OK);
+    ASSERT_EQ(n, 1);
+    mqvpn_path_handle_t h = info[0].handle;
+    ASSERT_EQ(path_fail_of(c, h), MQVPN_PATH_FAIL_NONE);
+    ASSERT_EQ(mqvpn_client_connect(c), MQVPN_OK); /* the Initial's send fails */
+    ASSERT_EQ(path_fail_of(c, h), MQVPN_PATH_FAIL_SEND);
+
+    g_recovery_fake_now_us += STALL_THRESHOLD_US;
+    mqvpn_client_tick(c);
+    ASSERT_EQ(mqvpn_client_handshake_timed_out(c, NULL), 1);
+    ASSERT_EQ(path_fail_of(c, h), MQVPN_PATH_FAIL_SEND);
+    mqvpn_client_destroy(c);
+}
+
+/* A send failure on a path that is up is no reason it did not come up. */
+TEST(send_failure_on_active_path_sets_nothing)
+{
+    fake_transport_t *t;
+    mqvpn_client_t *c = make_connecting_client(&t, FAKE_FAILED, 1);
+    mqvpn_path_info_t info[1];
+    int n = 0;
+    ASSERT_EQ(mqvpn_client_get_paths(c, info, 1, &n), MQVPN_OK);
+    ASSERT_EQ(n, 1);
+    mqvpn_path_handle_t h = info[0].handle;
+    ASSERT_EQ(mqvpn_client_test_force_validating(c, h, 0), 0);
+    mqvpn_client_test_validation_ok(c, h);
+    mqvpn_path_fail_t fail;
+    mqvpn_platform_reason_t reason;
+    mqvpn_path_status_t st;
+    ASSERT_EQ(mqvpn_client_get_path_fail(c, h, &fail, &reason, &st), 0);
+    ASSERT_EQ(st, MQVPN_PATH_ACTIVE);
+
+    uint8_t a[10] = {0};
+    mqvpn_datagram_t d = {a, sizeof(a)};
+    ASSERT_EQ(mqvpn_client_test_transport_send(c, h, &d, 1), MQVPN_TX_FAILED);
+    ASSERT_EQ(path_fail_of(c, h), MQVPN_PATH_FAIL_NONE);
+    mqvpn_client_destroy(c);
+}
+
+static mqvpn_client_t *g_fail_client;
+static int g_event_fail_rc;
+static mqvpn_path_fail_t g_event_fail;
+static mqvpn_platform_reason_t g_event_reason;
+static mqvpn_path_status_t g_event_status;
+
+/* A path_event callback that reads the cause, as the platform's does. */
+static void
+mock_path_event_reads_fail(mqvpn_path_handle_t h, mqvpn_path_status_t s, void *u)
+{
+    (void)s;
+    (void)u;
+    g_event_fail_rc = mqvpn_client_get_path_fail(g_fail_client, h, &g_event_fail,
+                                                 &g_event_reason, &g_event_status);
+}
+
+/* The path.closed of a platform drop already says why. */
+TEST(path_fail_dropped_is_set_before_the_event)
+{
+    mqvpn_config_t *cfg = mqvpn_config_new();
+    mqvpn_config_set_server(cfg, "1.2.3.4", 443);
+    mqvpn_client_callbacks_t cbs = MQVPN_CLIENT_CALLBACKS_INIT;
+    cbs.tun_output = dummy_tun_output;
+    cbs.tunnel_config_ready = dummy_config_ready;
+    cbs.path_event = mock_path_event_reads_fail;
+    mqvpn_client_t *c = mqvpn_client_new(cfg, &cbs, NULL);
+    mqvpn_config_free(cfg);
+    ASSERT_NOT_NULL(c);
+    g_fail_client = c;
+    mqvpn_path_handle_t h1 = add_fake_path(c, NULL, NULL);
+    mqvpn_path_handle_t h2 = add_fake_path(c, NULL, NULL);
+    ASSERT_NE(h1, (mqvpn_path_handle_t)-1);
+    ASSERT_NE(h2, (mqvpn_path_handle_t)-1);
+    ASSERT_EQ(g_event_fail_rc, 0);
+    ASSERT_EQ(g_event_fail, MQVPN_PATH_FAIL_NONE); /* path.adding carries nothing */
+
+    mqvpn_platform_path_event_info_t info = {
+        .iface = "eth0", .reason = MQVPN_PLATFORM_REASON_CARRIER_LOST};
+    g_event_fail_rc = -2;
+    ASSERT_EQ(mqvpn_client_on_platform_path_dropped(c, h1, &info), MQVPN_OK);
+    ASSERT_EQ(g_event_fail_rc, 0);
+    ASSERT_EQ(g_event_fail, MQVPN_PATH_FAIL_DROPPED);
+    ASSERT_EQ(g_event_reason, MQVPN_PLATFORM_REASON_CARRIER_LOST);
+    ASSERT_EQ(g_event_status, MQVPN_PATH_CLOSED);
+
+    g_event_fail_rc = -2;
+    ASSERT_EQ(mqvpn_client_drop_path(c, h2), MQVPN_OK); /* no reason given */
+    ASSERT_EQ(g_event_fail_rc, 0);
+    ASSERT_EQ(g_event_fail, MQVPN_PATH_FAIL_DROPPED);
+    ASSERT_EQ(g_event_reason, MQVPN_PLATFORM_REASON_UNKNOWN);
+    g_fail_client = NULL;
     mqvpn_client_destroy(c);
 }
 
@@ -6111,6 +6262,10 @@ main(void)
     run_no_attached_slot_maps_to_socket_error_and_closes();
     run_transport_send_mapping_partial_would_block_zero_bogus();
     run_handshake_timeout_flag();
+    run_path_fail_no_answer_on_stalled_primary();
+    run_path_fail_send_before_active();
+    run_send_failure_on_active_path_sets_nothing();
+    run_path_fail_dropped_is_set_before_the_event();
 
     run_redundant_send_every_path();
     run_redundant_send_eagain_all_paths();

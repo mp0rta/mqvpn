@@ -199,9 +199,9 @@ before a successful hello returns `handshake required` (-32001).
 ## 5. Error Codes
 
 Codes -32700 to -32600 and -32602, -32603 are the JSON-RPC 2.0 codes. Codes -32000 to -32006 are
-protocol errors of CMP. Codes 1000 to 1015 describe the state of the client; they
-are the codes used in `session.last_error` and in the domain errors of
-section 6.
+protocol errors of CMP. Codes 1000 to 1016 describe the state of the client; they
+are the codes used in `session.last_error`, in a path's `last_error` and in the
+domain errors of section 6.
 
 | Code   | Name (`data.name` is `MQVPN_CLIENT_` + this) | Default message |
 |--------|---------------------------|-----------------|
@@ -233,8 +233,9 @@ section 6.
 | 1013   | `PROTOCOL_UNSUPPORTED`    | protocol unsupported |
 | 1014   | `ENGINE_FAILED`           | engine failed |
 | 1015   | `SESSION_ACTIVE`          | session active |
+| 1016   | `PATH_UNUSABLE`           | path unusable |
 
-The table has 28 codes. An endpoint sends only some of them today:
+The table has 29 codes. An endpoint sends only some of them today:
 
 - **Protocol errors sent by the endpoint:** -32700, -32600, -32601, -32602,
   -32603, -32000 (a reply that would exceed 256 KiB is replaced by this error),
@@ -249,8 +250,10 @@ The table has 28 codes. An endpoint sends only some of them today:
   return **1000 and 1009** (section 6). The session methods return **1001,
   1002 and 1015** (section 6.14).
 - **1003, 1004, 1005, 1006, 1007, 1012, 1013, 1014** appear in
-  `session.last_error` of the current client (section 7). 1004 is sent for a
-  connection attempt the server never answered.
+  `session.last_error` of the current client (section 7). 1004 is sent when a
+  connection attempt's handshake does not finish in time.
+- **1004 and 1016** appear in a path's `last_error` (section 6.6). 1016
+  appears only there.
 - **1008, 1010, 1011** are defined and not sent by any current client.
 
 ---
@@ -584,7 +587,7 @@ or the client stops. An empty list is a valid result.
 | `cwnd_bytes`, `bytes_in_flight` | Congestion window and bytes sent but not yet acknowledged. |
 | `rx_bytes`, `tx_bytes` | Bytes received and sent on the path. |
 | `pkt_sent`, `pkt_recv`, `pkt_lost` | Packet counts of the path. |
-| `last_error` | Always `null`. Reserved for a per-path error. |
+| `last_error` | `null`, or `{"code": <number>, "message": "<text>"}`: the reason the path did not come up or was closed. 1004 `SERVER_UNREACHABLE` when the server did not answer on this path in time (message `no answer from the server on this path`), 1016 `PATH_UNUSABLE` when the path could not send or its interface went away (message `could not send on this interface`, `interface is down`, `interface lost its link`, `interface lost its address`, `interface was removed` or `interface is not usable`). Cleared when the path becomes `active` or `standby`. |
 
 The per-path counters and the session counters of `traffic` are counted
 separately; do not expect them to add up.
@@ -1075,8 +1078,8 @@ receives new events with `events.subscribe`.
 | `session.reconnecting` | `warning` | `state`, `previous_state`, `last_error` |
 | `session.closed` | `error` when `last_error` is not null, otherwise `info` (a close that was asked for) | `state`, `previous_state`, `last_error` |
 | `session.reconnect_scheduled` | `info` | `delay_seconds`, `next_retry_at` |
-| `path.adding`, `path.active`, `path.standby` | `info` | `handle`, `interface`, `state` |
-| `path.degraded`, `path.closed` | `warning` | `handle`, `interface`, `state` |
+| `path.adding`, `path.active`, `path.standby` | `info` | `handle`, `interface`, `state`, optional `last_error` |
+| `path.degraded`, `path.closed` | `warning` | `handle`, `interface`, `state`, optional `last_error` |
 | `multipath.redundant_paused` | `warning` | none |
 | `multipath.redundant_resumed` | `info` | none |
 
@@ -1100,7 +1103,15 @@ receives new events with `events.subscribe`.
   after `path.` is the new state, in the words of a path's `state` (section
   6.6). `handle` is the path's `handle`, `interface` the name of its network
   interface (`""` when it is not known or not valid UTF-8; on Windows it is
-  converted to UTF-8), and `state` the new state.
+  converted to UTF-8), and `state` the new state. `last_error` is the path's
+  `last_error` (section 6.6) at the time of the event; it is absent when that
+  is `null`.
+- When a connection ends with a failure (one that sets `session.last_error`),
+  a `path.*` event is also recorded, with no state change, for each path whose
+  `last_error` says the server did not answer on it or it could not send. Its
+  `state` is the path's current state and its `last_error` the reason. It is
+  recorded before the `session.reconnecting` or `session.closed` event of the
+  failure.
 - `multipath.redundant_paused` and `multipath.redundant_resumed` are recorded
   only in redundant mode, when `multipath.redundant_paused` in `status.get`
   (section 6.4) changes to `true` and back to `false`. When `session.state`
@@ -1120,6 +1131,10 @@ Example `data` members:
 
 ```json
 {"handle":2,"interface":"wlan0","state":"closed"}
+```
+
+```json
+{"handle":1,"interface":"eth0","state":"adding","last_error":{"code":1004,"message":"no answer from the server on this path"}}
 ```
 
 ### 8.3 Type patterns
@@ -1210,7 +1225,8 @@ Within one CMP major version (`1.x`):
   of existing members do not change.
 - Adding members to a result, adding methods and adding error codes are
   compatible changes. A client must ignore members it does not know. It must
-  treat a `session.last_error` code it does not know like 1014.
+  treat a `session.last_error` or path `last_error` code it does not know like
+  1014.
 - A new method is announced in `capabilities`.
 - Adding event types, adding members to an event's `data` and adding
   top-level members to an event record are compatible changes. A client must
@@ -1218,7 +1234,9 @@ Within one CMP major version (`1.x`):
   list of types in section 8.2 as complete.
 - A member added after 1.0 is detected by its presence. Added members do not
   change `schema_version`. Added so far: `residence_buckets` in
-  `stats.reorder` (section 6.10).
+  `stats.reorder` (section 6.10); `last_error` in the `data` of a `path.*`
+  event (section 8.2); a non-null `last_error` in a path object (section 6.6),
+  which was always `null` before.
 
 A change that breaks these rules uses a new major version. A client uses it
 only when it offers that version in `cmp_versions` (section 4); a client that

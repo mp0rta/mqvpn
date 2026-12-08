@@ -22,6 +22,7 @@
 #define MQVPN_PATH_ENTRY_INTERNAL_H
 
 #include "libmqvpn.h"
+#include "mqvpn_internal.h" /* mqvpn_path_fail_t */
 #include <stdint.h>
 #ifdef _WIN32
 #  include <winsock2.h>
@@ -82,6 +83,10 @@ typedef struct path_entry_s {
     uint64_t path_stable_since_us;
     uint64_t state_entered_at_us;       /* PR1 — Phase 1 observability */
     uint64_t last_residence_warn_at_us; /* PR1 — residence-warn debounce, used in B10 */
+    /* Why the path did not come up or was closed, for the management API.
+     * The client sets it; the FSM clears it on reaching ACTIVE/STANDBY. */
+    mqvpn_path_fail_t fail;
+    mqvpn_platform_reason_t drop_reason; /* meaningful when fail == DROPPED */
 } path_entry_t;
 
 #endif /* MQVPN_PATH_ENTRY_INTERNAL_H */

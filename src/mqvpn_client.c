@@ -1251,6 +1251,14 @@ path_send_dead_retcode(const mqvpn_client_t *c)
  * the meanings SWAPPED, so a bare `return k;` would turn a transient block
  * into a connection teardown. */
 static int
+path_send_failed(path_entry_t *p)
+{
+    /* on a path still coming up, the reason it does not; once up, not one */
+    if (p->status == MQVPN_PATH_PENDING) p->fail = MQVPN_PATH_FAIL_SEND;
+    return MQVPN_TX_FAILED;
+}
+
+static int
 path_transport_send(mqvpn_client_t *c, path_entry_t *p, const mqvpn_datagram_t *bufs,
                     unsigned n, const struct sockaddr *peer, socklen_t peerlen)
 {
@@ -1261,10 +1269,10 @@ path_transport_send(mqvpn_client_t *c, path_entry_t *p, const mqvpn_datagram_t *
             LOG_W(c,
                   "transport: send returned 0 (contract violation), treating as FAILED");
         }
-        return MQVPN_TX_FAILED;
+        return path_send_failed(p);
     }
     if (k < 0)
-        return (k == MQVPN_TX_WOULD_BLOCK) ? MQVPN_TX_WOULD_BLOCK : MQVPN_TX_FAILED;
+        return (k == MQVPN_TX_WOULD_BLOCK) ? MQVPN_TX_WOULD_BLOCK : path_send_failed(p);
     if ((unsigned)k > n) k = (int)n; /* defensive: never trust more than offered */
     uint64_t bytes = 0;
     for (int i = 0; i < k; i++)
@@ -3109,6 +3117,17 @@ mqvpn_client_test_force_validating(mqvpn_client_t *c, mqvpn_path_handle_t handle
     return 0;
 }
 
+MQVPN_INTERNAL
+void
+mqvpn_client_test_validation_ok(mqvpn_client_t *c, mqvpn_path_handle_t h)
+{
+    path_entry_t *p = c ? find_path_by_handle(c, h) : NULL;
+    if (!p) return;
+    path_event_ctx_t ctx = {.validated_target = PATH_LC_ACTIVE,
+                            .now_us = client_now_us(c)};
+    path_on_event(c, p, PATH_EVENT_VALIDATION_OK, &ctx);
+}
+
 /* PR3 test-only: seed a path slot's Stability-timer inputs
  * (path_stable_since_us + xquic_path_live) so the Stability-timer block in
  * mqvpn_client_get_interest can be exercised without a live xquic engine
@@ -4021,6 +4040,9 @@ mqvpn_client_on_platform_path_dropped(mqvpn_client_t *c, mqvpn_path_handle_t han
     if (path_xquic_abandon_due(p) && c->engine && c->conn)
         xqc_conn_close_path(c->engine, &c->conn->cid, p->xqc_path_id);
 
+    /* before the dispatch: its path_event reports why */
+    p->fail = MQVPN_PATH_FAIL_DROPPED;
+    p->drop_reason = info ? info->reason : MQVPN_PLATFORM_REASON_UNKNOWN;
     path_event_ctx_t ctx = {.now_us = client_now_us(c)};
     path_on_event(c, p, PATH_EVENT_PLATFORM_DROP, &ctx);
     return MQVPN_OK;
@@ -4930,8 +4952,11 @@ tick_handshake_watchdog(mqvpn_client_t *c)
     const char *iface = "?";
     c->handshake_stalled_path = -1;
     if (c->primary_path_idx >= 0 && c->primary_path_idx < c->n_paths) {
-        iface = c->paths[c->primary_path_idx].name;
-        c->handshake_stalled_path = c->paths[c->primary_path_idx].handle;
+        path_entry_t *pp = &c->paths[c->primary_path_idx];
+        iface = pp->name;
+        c->handshake_stalled_path = pp->handle;
+        /* a more specific cause (a failed send, a drop) says more */
+        if (pp->fail == MQVPN_PATH_FAIL_NONE) pp->fail = MQVPN_PATH_FAIL_NO_ANSWER;
     }
     LOG_W(c, "handshake stalled %dms on path[%d] (%s); aborting to rotate",
           HANDSHAKE_STALL_TIMEOUT_MS, c->primary_path_idx, iface);
@@ -4964,6 +4989,24 @@ mqvpn_client_handshake_timed_out(const mqvpn_client_t *c, mqvpn_path_handle_t *s
     if (!c || !c->handshake_timed_out) return 0;
     if (stalled) *stalled = c->handshake_stalled_path;
     return 1;
+}
+
+MQVPN_INTERNAL
+int
+mqvpn_client_get_path_fail(const mqvpn_client_t *c, mqvpn_path_handle_t h,
+                           mqvpn_path_fail_t *fail, mqvpn_platform_reason_t *reason,
+                           mqvpn_path_status_t *status)
+{
+    if (!c || !fail || !reason || !status) return -1;
+    for (int i = 0; i < c->n_paths; i++) {
+        const path_entry_t *p = &c->paths[i];
+        if (p->handle != h) continue;
+        *fail = p->fail;
+        *reason = p->drop_reason;
+        *status = p->status;
+        return 0;
+    }
+    return -1;
 }
 
 /* ─── Tick ─── */

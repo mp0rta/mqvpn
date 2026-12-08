@@ -429,14 +429,14 @@ test_path_events(void)
     mgmt_obs_t o;
     memset(&o, 0, sizeof(o));
     o.events = ev;
-    mgmt_obs_on_path_event(&o, 3, MQVPN_PATH_ACTIVE, "wlan0", 1000);
-    mgmt_obs_on_path_event(&o, 3, MQVPN_PATH_DEGRADED, "wlan0", 1000);
-    mgmt_obs_on_path_event(&o, 3, MQVPN_PATH_CLOSED, "wlan0", 1000);
+    mgmt_obs_on_path_event(&o, 3, MQVPN_PATH_ACTIVE, "wlan0", NULL, 1000);
+    mgmt_obs_on_path_event(&o, 3, MQVPN_PATH_DEGRADED, "wlan0", NULL, 1000);
+    mgmt_obs_on_path_event(&o, 3, MQVPN_PATH_CLOSED, "wlan0", NULL, 1000);
     mgmt_obs_on_path_event(&o, 4, MQVPN_PATH_ACTIVE,
                            "bad\xff"
                            "name",
-                           1000);
-    mgmt_obs_on_path_event(&o, 5, MQVPN_PATH_ACTIVE, NULL, 1000);
+                           NULL, 1000);
+    mgmt_obs_on_path_event(&o, 5, MQVPN_PATH_ACTIVE, NULL, NULL, 1000);
     yyjson_val *evs;
     yyjson_doc *d = read_events(ev, &evs);
     CHECK(d && yyjson_arr_size(evs) == 5);
@@ -462,6 +462,41 @@ test_path_events(void)
     mgmt_events_free(ev);
 }
 
+/* data.last_error is there only for an error with a code. */
+static void
+test_path_event_last_error(void)
+{
+    mgmt_events_t *ev = mgmt_events_new();
+    mgmt_obs_t o;
+    memset(&o, 0, sizeof(o));
+    o.events = ev;
+    const mgmt_path_error_t err = {1004, "no answer from the server on this path"};
+    const mgmt_path_error_t none = {0, ""};
+    mgmt_obs_on_path_event(&o, 3, MQVPN_PATH_PENDING, "wlan0", &err, 1000);
+    mgmt_obs_on_path_event(&o, 3, MQVPN_PATH_PENDING, "wlan0", &none, 1000);
+    mgmt_obs_on_path_event(&o, 3, MQVPN_PATH_ACTIVE, "wlan0", NULL, 1000);
+    yyjson_val *evs;
+    yyjson_doc *d = read_events(ev, &evs);
+    CHECK(d && yyjson_arr_size(evs) == 3);
+    if (d && yyjson_arr_size(evs) == 3) {
+        yyjson_val *d0 = yyjson_obj_get(yyjson_arr_get(evs, 0), "data");
+        yyjson_val *le = yyjson_obj_get(d0, "last_error");
+        CHECK(yyjson_obj_size(d0) == 4);
+        CHECK(yyjson_is_obj(le) && yyjson_obj_size(le) == 2);
+        CHECK(yyjson_get_sint(yyjson_obj_get(le, "code")) == 1004);
+        CHECK(yyjson_equals_str(yyjson_obj_get(le, "message"),
+                                "no answer from the server on this path"));
+        CHECK(strcmp(str_of(yyjson_arr_get(evs, 0), "type"), "path.adding") == 0);
+        for (size_t i = 1; i < 3; i++) {
+            yyjson_val *data = yyjson_obj_get(yyjson_arr_get(evs, i), "data");
+            CHECK(yyjson_obj_size(data) == 3);
+            CHECK(yyjson_obj_get(data, "last_error") == NULL);
+        }
+    }
+    yyjson_doc_free(d);
+    mgmt_events_free(ev);
+}
+
 static void
 test_no_ring(void)
 {
@@ -472,7 +507,7 @@ test_no_ring(void)
     mgmt_obs_on_closed(&o, MQVPN_ERR_CLOSED);
     mgmt_obs_on_state(&o, MQVPN_STATE_ESTABLISHED, MQVPN_STATE_RECONNECTING, 3, 1000);
     mgmt_obs_on_reconnect_scheduled(&o, 5, 3, 1000);
-    mgmt_obs_on_path_event(&o, 1, MQVPN_PATH_ACTIVE, "eth0", 1000);
+    mgmt_obs_on_path_event(&o, 1, MQVPN_PATH_ACTIVE, "eth0", NULL, 1000);
     mgmt_obs_on_state(&o, MQVPN_STATE_RECONNECTING, MQVPN_STATE_ESTABLISHED, 4, 1000);
     CHECK(o.s.reconnect_count == 1);
     CHECK(o.s.next_retry_wall_ms == 0);
@@ -585,6 +620,7 @@ main(void)
     test_reconnecting_carries_last_error();
     test_closed_severity();
     test_path_events();
+    test_path_event_last_error();
     test_no_ring();
     test_session_reset_clears_session_fields();
     test_on_closed_maps_at_record_time();

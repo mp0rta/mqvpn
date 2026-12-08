@@ -111,6 +111,7 @@ prov_snapshot(void *ctx, mgmt_snapshot_t *out)
         d->handle = s->handle;
         snprintf(d->iface, sizeof(d->iface), "%s", s->iface);
         fmt_local_address(s->fd, d->local_address, sizeof(d->local_address));
+        mgmt_prov_path_error(p->client, s->handle, &d->last_error, NULL);
     }
     return MGMT_PROV_OK;
 }

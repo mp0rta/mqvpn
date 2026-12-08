@@ -66,8 +66,10 @@
 #        (1e9 is sent as 1000000000.0): exit 2, code -32602, refused before
 #        sending
 #   C20  a server address that never answers: no reconnect, closed with
-#        last_error 1004; with reconnect, every session.reconnecting carries
-#        1004; the disconnect clears it
+#        last_error 1004, and the path that got no answer says so in a
+#        path.* event (last_error 1004) recorded before session.closed; with
+#        reconnect, every session.reconnecting carries 1004 and status.get's
+#        path has last_error 1004; the disconnect clears the session's
 #
 # Usage: sudo ./run_client_session_control_test.sh [path-to-mqvpn-binary]
 #        (mqvpnctl is looked up next to the binary)
@@ -816,12 +818,19 @@ check "C16 closed, no last_error" 10 "$CLOSED_CLEAN"
 echo ""
 echo "=== C20: a server address that never answers ==="
 # no ARP answer for .99: the handshake stalls until the watchdog gives up
+mark_events
 ctl --json connect --no-wait --config "$WORK_DIR/unreachable.json"
 N=$(py_file "$WORK_DIR/ctl.out" "r['session_generation']")
 wait_status 30 "r['session']['generation'] == $N and r['session']['state'] == 'closed'"
 echo "C20 no reconnect: status.get last_error: $(jq_status "r['session']['last_error']")"
 check "C20 no reconnect: closed with last_error 1004" 5 \
     "r['session']['state'] == 'closed' and r['session']['last_error'] is not None and r['session']['last_error']['code'] == 1004"
+# [type, last_error code] of each path.* event with a last_error, and of the
+# session.closed, in order
+FAILED_PATHS="[[e['type'], (e['data'].get('last_error') or {}).get('code')] for e in r if e['sequence'] > ${EV_MARK} and (e['type'] == 'session.closed' or (e['type'].startswith('path.') and e['data'].get('last_error')))]"
+echo "C20 no reconnect: path.* events with a last_error, and session.closed: $(events_get && py_file "$WORK_DIR/events.json" "$FAILED_PATHS")"
+check_events "C20 no reconnect: a path.* event with last_error 1004, then session.closed" \
+    "(lambda v: len(v) >= 2 and v[-1] == ['session.closed', 1004] and all(t.startswith('path.') and c == 1004 for t, c in v[:-1]))($FAILED_PATHS)" "True"
 
 mark_events
 ctl --json connect --no-wait --config "$WORK_DIR/unreachable_reconnect.json"
@@ -839,6 +848,9 @@ done
 echo "C20 reconnect: last_error of each session.reconnecting: $(py_file "$WORK_DIR/events.json" "$RECONNECTING")"
 check_events "C20 reconnect: two or more session.reconnecting, each with 1004" \
     "len($RECONNECTING) >= 2 and all(e is not None and e['code'] == 1004 for e in $RECONNECTING)" "True"
+check "C20 reconnect: status.get's path has last_error 1004" 5 \
+    "any(p['last_error'] is not None and p['last_error']['code'] == 1004 for p in r['paths'])"
+echo "C20 reconnect: status.get paths [state, last_error]: $(jq_status "[[p['state'], p['last_error']] for p in r['paths']]")"
 expect_ctl "C20 disconnect exits 0" 0 - disconnect
 check "C20 closed, no last_error after the disconnect" 10 "$CLOSED_CLEAN"
 echo "C20 after the disconnect: status.get last_error: $(jq_status "r['session']['last_error']")"
