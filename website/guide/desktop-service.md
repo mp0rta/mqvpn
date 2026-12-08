@@ -1,9 +1,5 @@
 # Desktop service
 
-::: info Planned for v0.22.0
-The desktop service is planned for mqvpn v0.22.0. It is not in a released version yet.
-:::
-
 A desktop app for mqvpn runs as an ordinary user, without administrator
 rights. To let it control the VPN, the client runs in the background as a
 system service, and the app talks to it through the management socket (see
