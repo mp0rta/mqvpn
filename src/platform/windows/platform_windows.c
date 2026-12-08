@@ -27,6 +27,7 @@
 #  include "mgmt_listen.h"
 #  include "cmp_endpoint.h"
 #  include "platform/path_line.h"
+#  include "utf8_trunc.h"
 #  include "mqvpn_internal.h" /* mqvpn_config_apply_hybrid (INI [Hybrid] bridge) */
 #  include "compat/socket_compat.h"
 
@@ -61,11 +62,8 @@ static evutil_socket_t g_wake_fd = (evutil_socket_t)-1;
  * order; IPV6_UNICAST_IF takes it in HOST byte order. This is asymmetric
  * by design, not a bug — be careful when refactoring.
  *
- * FriendlyName comes from argv; MSVC's CRT gives argv strings in the
- * system ANSI code page (CP_ACP), not UTF-8. CP_ACP also equals CP_UTF8
- * when "Use Unicode UTF-8 for worldwide language support" is enabled in
- * Region settings, so this works in both default JP/CN/etc systems and
- * UTF-8-enabled systems.
+ * FriendlyName is UTF-8, as every name inside the engine (main.c converts
+ * argv from the ANSI code page); it becomes UTF-16 only here.
  *
  * Internal log level is WRN; the caller decides whether failure is fatal.
  */
@@ -73,10 +71,10 @@ int
 win_pin_socket_to_iface(SOCKET sock, const char *friendly_name, ADDRESS_FAMILY af)
 {
     wchar_t wname[IF_MAX_STRING_SIZE + 1];
-    int wlen = MultiByteToWideChar(CP_ACP, 0, friendly_name, -1, wname,
-                                   (int)(sizeof(wname) / sizeof(wname[0])));
-    if (wlen <= 0) {
-        LOG_WRN("MultiByteToWideChar('%s') failed: %lu", friendly_name, GetLastError());
+    if (mgmt_win_utf8_to_wide(friendly_name, wname, sizeof(wname) / sizeof(wname[0])) <
+        0) {
+        LOG_WRN("adapter name '%s' is not UTF-8 or longer than %d characters",
+                friendly_name, IF_MAX_STRING_SIZE);
         return -1;
     }
 
@@ -196,7 +194,7 @@ platform_path_fill_desc(const platform_win_ctx_t *p, const platform_path_t *s,
 {
     memset(desc, 0, sizeof(*desc));
     desc->struct_size = sizeof(*desc);
-    snprintf(desc->iface, sizeof(desc->iface), "%s", s->iface);
+    mqvpn_utf8_copy_trunc(desc->iface, sizeof(desc->iface), s->iface);
     if (s->backup) desc->flags |= MQVPN_PATH_FLAG_BACKUP;
     struct sockaddr_storage ss;
     int len = wildcard_addr(p->server_addr.ss_family, &ss);
@@ -447,6 +445,10 @@ cb_state_changed(mqvpn_client_state_t old_state, mqvpn_client_state_t new_state,
     }
 }
 
+/* "path " + 20-character handle + " (" + ") -> " + "degraded" = 40 */
+_Static_assert(PLATFORM_PATH_LINE_MAX >= MQVPN_WIN_IFNAME_MAX + 40,
+               "a path line must hold the longest slot name");
+
 static void
 cb_path_event(mqvpn_path_handle_t path, mqvpn_path_status_t status, void *user_ctx)
 {
@@ -456,12 +458,8 @@ cb_path_event(mqvpn_path_handle_t path, mqvpn_path_status_t status, void *user_c
     char line[PLATFORM_PATH_LINE_MAX];
     platform_fmt_path_line(line, sizeof(line), path, iface, status);
     LOG_INF("%s", line);
-    if (p->obs.events) {
-        char iface_utf8[MGMT_IFACE_UTF8_MAX];
-        if (iface) mgmt_win_acp_to_utf8(iface, iface_utf8, sizeof(iface_utf8));
-        mgmt_obs_on_path_event(&p->obs, path, status, iface ? iface_utf8 : NULL,
-                               mgmt_obs_now_ms());
-    }
+    if (p->obs.events)
+        mgmt_obs_on_path_event(&p->obs, path, status, iface, mgmt_obs_now_ms());
 }
 
 static void
@@ -896,7 +894,8 @@ client_session_start(platform_win_ctx_t *ctx, const mqvpn_client_cfg_t *cfg)
         mqvpn_bind_winsock_opts_t bopts = {0};
         bopts.struct_size = sizeof(bopts);
         bopts.socket_buf_bytes = 0;
-        snprintf(bopts.tag, sizeof(bopts.tag), "%s", s->iface[0] ? s->iface : "path");
+        mqvpn_utf8_copy_trunc(bopts.tag, sizeof(bopts.tag),
+                              s->iface[0] ? s->iface : "path");
         bopts.dont_fragment = mqvpn_client_pmtud_enabled(ctx->client);
         void *tctx = NULL;
         if (mqvpn_bind_winsock_path_new(s->sock, &bopts, &tctx) != MQVPN_OK) {

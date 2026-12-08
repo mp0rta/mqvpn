@@ -904,13 +904,16 @@ configuration file or the command line, except:
 The object is checked as a configuration file is checked at startup. A key
 the client does not know is ignored, and some invalid values only produce a
 warning in the client log and keep their default. Strings are UTF-8. On
-Windows the interface names (`paths`, `backup_paths`, `tun_name`) are
-converted to the system code page; a name that cannot be represented in it,
-or is too long after the conversion, is refused.
+Windows the interface names (`paths`, `backup_paths`, `tun_name`) stay UTF-8
+end to end, in the log and in this API too: any name Windows allows for an
+adapter, up to 256 UTF-16 code units, can be given, whatever the system code
+page. A name with characters outside the system code page can be given here
+or in a configuration file, but not on the `mqvpn` command line.
 
 Each `dns` entry must be an IPv4 or IPv6 address. A host name, or an address
 with a zone such as `fe80::1%eth0`, is refused. On Windows a `tun_name` that
-contains `"` is refused.
+contains `"` is refused, and so is one longer than Wintun takes, 127 UTF-16
+code units (`tunnel name is too long`).
 
 The whole request line, `config` included, is at most 64 KiB (section 1).
 

@@ -43,6 +43,7 @@
 #  include "platform_internal_win.h"
 #  include "compat/socket_compat.h"
 #  include "platform/path_readd.h"
+#  include "utf8_trunc.h"
 #  include "log.h"
 #  include "session_ctl.h"
 
@@ -128,7 +129,7 @@ remove_path_by_slot(platform_win_ctx_t *p, platform_path_t *s,
      * Library transitions slot to CLOSED_DROPPED; the transport release is
      * reported by release_transport() below. */
     mqvpn_platform_path_event_info_t info = {0};
-    snprintf(info.iface, sizeof(info.iface), "%s", s->iface);
+    mqvpn_utf8_copy_trunc(info.iface, sizeof(info.iface), s->iface);
     info.reason = reason;
     mqvpn_client_on_platform_path_dropped(p->client, s->handle, &info);
 
@@ -157,7 +158,7 @@ drop_paths_by_ifname(platform_win_ctx_t *p, const char *ifname,
  * ================================================================ */
 
 /* Resolve a FriendlyName to a NET_LUID via the same conversion approach as
- * win_pin_socket_to_iface() in platform_windows.c: convert the char*
+ * win_pin_socket_to_iface() in platform_windows.c: convert the UTF-8
  * FriendlyName to wide chars first, then ConvertInterfaceAliasToLuid().
  * Returns NO_ERROR / *luid filled, or the failing API's error code.
  * ConvertInterfaceAliasToLuid's alias-not-found code is undocumented on
@@ -169,9 +170,8 @@ static DWORD
 resolve_iface_luid(const char *ifname, NET_LUID *luid)
 {
     wchar_t wname[IF_MAX_STRING_SIZE + 1];
-    int wlen = MultiByteToWideChar(CP_ACP, 0, ifname, -1, wname,
-                                   (int)(sizeof(wname) / sizeof(wname[0])));
-    if (wlen <= 0) return ERROR_INVALID_PARAMETER;
+    if (mgmt_win_utf8_to_wide(ifname, wname, sizeof(wname) / sizeof(wname[0])) < 0)
+        return ERROR_INVALID_PARAMETER;
 
     return ConvertInterfaceAliasToLuid(wname, luid);
 }
@@ -454,7 +454,7 @@ recovery_transport_create(platform_win_ctx_t *p, SOCKET sock, const char *ifname
     mqvpn_bind_winsock_opts_t bopts = {0};
     bopts.struct_size = sizeof(bopts);
     bopts.socket_buf_bytes = 0;
-    snprintf(bopts.tag, sizeof(bopts.tag), "%s", ifname);
+    mqvpn_utf8_copy_trunc(bopts.tag, sizeof(bopts.tag), ifname);
     bopts.dont_fragment = mqvpn_client_pmtud_enabled(p->client);
     void *ctx = NULL;
     if (mqvpn_bind_winsock_path_new(sock, &bopts, &ctx) != MQVPN_OK) {

@@ -13,6 +13,7 @@
 
 #  include "tun_wintun.h"
 #  include "log.h"
+#  include "mgmt_win_charset.h"
 #  include "wintun.h"
 
 #  include <stdio.h>
@@ -80,13 +81,16 @@ mqvpn_tun_win_create(mqvpn_tun_win_t *tun, const char *dev_name)
 
     if (mqvpn_wintun_load() < 0) return -1;
 
-    /* Convert adapter name to wide string */
+    /* The name is UTF-8; Wintun takes up to MAX_ADAPTER_NAME - 1 characters. */
     const char *name = dev_name ? dev_name : "mqvpn0";
     snprintf(tun->name, sizeof(tun->name), "%s", name);
 
-    WCHAR wname[256];
-    /* argv is in system ANSI code page (CP_ACP); see platform_windows.c. */
-    MultiByteToWideChar(CP_ACP, 0, name, -1, wname, 256);
+    WCHAR wname[MAX_ADAPTER_NAME];
+    if (mgmt_win_utf8_to_wide(name, wname, sizeof(wname) / sizeof(wname[0])) < 0) {
+        LOG_ERR("tunnel name '%s' is not UTF-8 or longer than %d characters", name,
+                MAX_ADAPTER_NAME - 1);
+        return -1;
+    }
 
     /* Create adapter */
     GUID guid;

@@ -23,6 +23,12 @@
 
 #  include <event2/util.h>
 
+#  include "config.h" /* MQVPN_CONFIG_IFNAME_MAX */
+
+/* An adapter name as the engine keeps it (UTF-8, NUL included): the path
+ * slots, the configured TUN name and the created TUN's name. */
+#  define MQVPN_WIN_IFNAME_MAX MQVPN_CONFIG_IFNAME_MAX
+
 /* Forward-declare Wintun opaque handle types (same as wintun.h) */
 typedef struct _WINTUN_ADAPTER *WINTUN_ADAPTER_HANDLE;
 typedef struct _TUN_SESSION *WINTUN_SESSION_HANDLE;
@@ -39,7 +45,7 @@ typedef struct {
     /* Adapter identification */
     NET_LUID luid;
     DWORD if_index;
-    char name[256];
+    char name[MQVPN_WIN_IFNAME_MAX];
     int mtu;
 
     /* Reader thread → libevent bridge (socketpair) */

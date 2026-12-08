@@ -31,12 +31,6 @@
 /* Maximum number of routes we install */
 #  define MAX_INSTALLED_ROUTES 8
 
-/* Adapter FriendlyName buffer (Windows has no IFNAMSIZ; IF_MAX_STRING_SIZE
- * is 256). */
-#  ifndef IFNAMSIZ
-#    define IFNAMSIZ 256
-#  endif
-
 typedef struct platform_win_ctx platform_win_ctx_t;
 struct mgmt_provider;
 struct session_ctl; /* session_ctl.h */
@@ -59,8 +53,9 @@ struct session_ctl; /* session_ctl.h */
  *               finalised it (path_released returned OK, or client_destroy).
  */
 typedef struct platform_path {
-    platform_win_ctx_t *p;      /* back pointer: the read event's arg is the slot */
-    char iface[IFNAMSIZ];       /* adapter FriendlyName, "" = any; kept across drops */
+    platform_win_ctx_t *p; /* back pointer: the read event's arg is the slot */
+    /* adapter FriendlyName (UTF-8), "" = any; kept across drops */
+    char iface[MQVPN_WIN_IFNAME_MAX];
     int backup;                 /* MQVPN_PATH_FLAG_BACKUP; kept across drops */
     SOCKET sock;                /* INVALID_SOCKET = the platform holds no open socket */
     struct event *ev;           /* read event; non-NULL implies a socket */
@@ -97,7 +92,7 @@ struct platform_win_ctx {
 
     /* TUN device (Wintun) */
     mqvpn_tun_win_t tun;
-    char tun_name_cfg[256];
+    char tun_name_cfg[MQVPN_WIN_IFNAME_MAX];
     int tun_up;
 
     /* Server address */

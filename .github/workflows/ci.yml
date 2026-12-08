@@ -1416,6 +1416,40 @@ jobs:
           python scripts/ci_transport_smoke.py --path "$lo" build/Release/mqvpn.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      # Adapter names are UTF-8 end to end: a path named with 40 Japanese
+      # characters in a UTF-8 config file (no BOM) is accepted whole and logged
+      # as UTF-8. No adapter has that name, so the client exits non-zero at the
+      # pin, before anything that needs Wintun or admin rights.
+      - name: UTF-8 adapter name (40 Japanese characters) in config and log
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          # "イーサネット" six times, then "イーサネ", from code points so the
+          # encoding of this script does not matter
+          $cp = @(0x30A4, 0x30FC, 0x30B5, 0x30CD, 0x30C3, 0x30C8) * 6 + @(0x30A4, 0x30FC, 0x30B5, 0x30CD)
+          $name = -join ($cp | ForEach-Object { [char]$_ })
+          if ($name.Length -ne 40) { throw "the name has $($name.Length) characters, not 40" }
+          $utf8 = New-Object System.Text.UTF8Encoding $false
+          $cfg = Join-Path $PWD 'utf8-iface.json'
+          $log = Join-Path $PWD 'utf8-iface.log'
+          [IO.File]::WriteAllText($cfg, "{`"server_addr`":`"127.0.0.1:4433`",`"auth_key`":`"ci-utf8-iface`",`"insecure`":true,`"paths`":[`"$name`"]}", $utf8)
+          & build/Release/mqvpn.exe --config $cfg --log-file $log
+          $rc = $LASTEXITCODE
+          Write-Host "exit code: $rc (want non-zero: no adapter has this name)"
+          if (-not (Test-Path $log)) { throw "no log file was written" }
+          $bytes = [IO.File]::ReadAllBytes($log)
+          $logHex = [BitConverter]::ToString($bytes)
+          $wantHex = [BitConverter]::ToString($utf8.GetBytes($name))
+          $refusedHex = [BitConverter]::ToString($utf8.GetBytes('interface name is too long'))
+          Write-Host "name as UTF-8: $wantHex"
+          Write-Host "---- client log (read as UTF-8) ----"
+          Write-Host $utf8.GetString($bytes)
+          if ($rc -eq 0) { throw "mqvpn.exe exited 0" }
+          if ($logHex.Contains($refusedHex)) { throw "the log says 'interface name is too long'" }
+          if (-not $logHex.Contains($wantHex)) { throw "the log does not contain the name's UTF-8 bytes" }
+          Write-Host "ok: the name was accepted and logged as UTF-8"
+          exit 0
+
       # For on-machine checks the runner cannot do (real certificate stores,
       # a real server). Needs wintun.dll next to it: take it from a release zip.
       - name: Upload mqvpn.exe
