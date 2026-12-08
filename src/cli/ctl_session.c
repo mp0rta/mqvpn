@@ -206,11 +206,33 @@ ctl_print_result_json(yyjson_val *result)
     return 0;
 }
 
-/* Scalars as text; null, absent, arrays and objects as "-". */
+static int
+is_num_arr(yyjson_val *v)
+{
+    size_t idx, max;
+    yyjson_val *e;
+    if (yyjson_arr_size(v) == 0) return 0;
+    yyjson_arr_foreach(v, idx, max, e)
+    {
+        if (!yyjson_is_num(e)) return 0;
+    }
+    return 1;
+}
+
+/* Scalars as text, a non-empty array of numbers as its values joined by ",";
+ * null, absent, other arrays and objects as "-". */
 static void
 print_scalar(yyjson_val *v)
 {
-    if (yyjson_is_str(v)) {
+    if (is_num_arr(v)) {
+        size_t idx, max;
+        yyjson_val *e;
+        yyjson_arr_foreach(v, idx, max, e)
+        {
+            if (idx) fputc(',', stdout);
+            print_scalar(e);
+        }
+    } else if (yyjson_is_str(v)) {
         fputs(yyjson_get_str(v), stdout);
     } else if (yyjson_is_bool(v)) {
         fputs(yyjson_get_bool(v) ? "true" : "false", stdout);

@@ -158,12 +158,14 @@ test_stats_reorder(void)
     f.reorder.residence_max_us = 4;
     f.reorder.buffered_p50_ms = 12.5;
     f.reorder.buffered_p99_ms = 80.0;
+    for (int i = 0; i < MQVPN_REORDER_LAT_BUCKETS; i++)
+        f.reorder.residence_bucket[i] = (uint64_t)i + 1;
     mgmt_core_t core = {.endpoint_version = "t", .provider = mgmt_fake_provider(&f)};
     yyjson_doc *d = call(&core, "stats.reorder");
     CHECK(d != NULL);
     if (!d) return;
     yyjson_val *r = result_of(d);
-    CHECK(yyjson_obj_size(r) == 17);
+    CHECK(yyjson_obj_size(r) == 18);
     static const char *const first15[] = {"delivered",
                                           "too_late_drop",
                                           "duplicate_drop",
@@ -184,6 +186,7 @@ test_stats_reorder(void)
     yyjson_obj_foreach(r, idx, max, key, val)
     {
         if (idx < 15) CHECK(strcmp(yyjson_get_str(key), first15[idx]) == 0);
+        if (idx == 17) CHECK(strcmp(yyjson_get_str(key), "residence_buckets") == 0);
     }
     yyjson_val *p50 = yyjson_obj_get(r, "buffered_p50_ms");
     yyjson_val *p99 = yyjson_obj_get(r, "buffered_p99_ms");
@@ -192,6 +195,24 @@ test_stats_reorder(void)
     CHECK(u(r, "delivered") == 1 && u(r, "too_late_drop") == 2);
     CHECK(u(r, "gap_timeout") == 3 && u(r, "residence_max_us") == 4);
     CHECK(yyjson_obj_get(r, "duplicate_drop") != NULL);
+    yyjson_val *b = yyjson_obj_get(r, "residence_buckets");
+    CHECK(yyjson_arr_size(b) == MQVPN_REORDER_LAT_BUCKETS);
+    for (size_t i = 0; i < MQVPN_REORDER_LAT_BUCKETS; i++)
+        CHECK(yyjson_is_uint(yyjson_arr_get(b, i)) &&
+              yyjson_get_uint(yyjson_arr_get(b, i)) == i + 1);
+    yyjson_doc_free(d);
+
+    /* a provider that leaves the buckets alone: twelve zeros */
+    fake_init(&f);
+    core.provider = mgmt_fake_provider(&f);
+    d = call(&core, "stats.reorder");
+    CHECK(d != NULL);
+    if (!d) return;
+    b = yyjson_obj_get(result_of(d), "residence_buckets");
+    CHECK(yyjson_arr_size(b) == MQVPN_REORDER_LAT_BUCKETS);
+    for (size_t i = 0; i < MQVPN_REORDER_LAT_BUCKETS; i++)
+        CHECK(yyjson_is_uint(yyjson_arr_get(b, i)) &&
+              yyjson_get_uint(yyjson_arr_get(b, i)) == 0);
     yyjson_doc_free(d);
 }
 

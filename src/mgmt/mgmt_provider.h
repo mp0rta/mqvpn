@@ -9,6 +9,7 @@
  * included for types only. Ops run on the event loop thread and must not block. */
 
 #include "libmqvpn.h"
+#include "reorder.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -71,11 +72,12 @@ typedef struct {
     int n_paths;
 } mgmt_snapshot_t; /* in-tree only: no struct_size */
 
-typedef struct { /* integers, then two percentiles */
+typedef struct { /* integers, two percentiles, then the bucket counts */
     uint64_t delivered, too_late_drop, duplicate_drop, per_flow_limit_drop, pool_drop,
         reset_discard, gap, gap_filled, gap_timeout, gap_overflow, gap_demote, gap_reset,
         ack_demote, window_slide, residence_max_us;
     double buffered_p50_ms, buffered_p99_ms; /* 0 when nothing was buffered */
+    uint64_t residence_bucket[MQVPN_REORDER_LAT_BUCKETS];
 } mgmt_reorder_stats_t;
 
 /* Every op returns MGMT_PROV_*. The caller zero-fills *out before each op, so a

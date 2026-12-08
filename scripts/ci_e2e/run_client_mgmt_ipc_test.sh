@@ -835,6 +835,13 @@ if start_host h24 "$FS" --fake-provider; then
             fail "T28 $args --json" "exit=$rc" "stdout: $out" "stderr: $(cat "$TMPD/err")"
         fi
     done
+    out=$("$CTL" --endpoint "$FS" stats reorder 2>"$TMPD/err")
+    rc=$?
+    if [ "$rc" -eq 0 ] && [[ $out == *'residence_buckets: 0,1,2,3,4,5,6,7,8,9,10,11'* ]]; then
+        pass "T28c stats reorder (text): exit 0, residence_buckets joined by ','"
+    else
+        fail "T28c stats reorder (text)" "exit=$rc" "stdout: $out" "stderr: $(cat "$TMPD/err")"
+    fi
     out=$("$CTL" --endpoint "$FS" stats bogus 2>&1)
     rc=$?
     if [ "$rc" -eq 2 ]; then pass "T28b stats bogus: exit 2"; else fail "T28b stats bogus" "exit=$rc" "output: $out"; fi

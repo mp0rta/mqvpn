@@ -86,6 +86,10 @@ mgmt_stats_reorder(mgmt_call_t *c, yyjson_mut_val **result)
     if (!yyjson_mut_obj_add_real(d, o, "buffered_p50_ms", rs.buffered_p50_ms) ||
         !yyjson_mut_obj_add_real(d, o, "buffered_p99_ms", rs.buffered_p99_ms))
         return CMP_E_INTERNAL_ERROR;
+    yyjson_mut_val *b =
+        yyjson_mut_arr_with_uint64(d, rs.residence_bucket, MQVPN_REORDER_LAT_BUCKETS);
+    if (!b || !yyjson_mut_obj_add_val(d, o, "residence_buckets", b))
+        return CMP_E_INTERNAL_ERROR;
     *result = o;
     return 0;
 }

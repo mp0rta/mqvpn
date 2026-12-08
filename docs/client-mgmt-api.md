@@ -668,7 +668,8 @@ buffer is not in use.
   "window_slide": 0,
   "residence_max_us": 0,
   "buffered_p50_ms": 0.0,
-  "buffered_p99_ms": 0.0
+  "buffered_p99_ms": 0.0,
+  "residence_buckets": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 }
 ```
 
@@ -680,6 +681,16 @@ order. The times come from a histogram: a value is the upper bound of its
 bucket (1, 2, 4, 8, 16, 32, 64, 128, 256 or 512 ms), or the longest wait
 (`residence_max_us` in milliseconds) above 512 ms. Both are 0 when no packet
 was held.
+
+`residence_buckets` is that histogram: an array of 12 integers, the number of
+delivered packets in each bucket. Each delivered packet is counted in exactly
+one bucket. Bucket 0 counts packets that passed without waiting. Buckets 1 to
+10 count packets that waited more than the previous bucket's bound and at most
+their own: 1, 2, 4, 8, 16, 32, 64, 128, 256 and 512 ms. Bucket 11 counts
+packets that waited more than 512 ms. The counts are cumulative for the
+current connection: they restart at 0 when the connection is established
+again (also within one session, see `session.reconnect_count`) and are 0
+while the reorder buffer is not in use. A client treats a decrease as a reset.
 
 ### 6.11 `events.list`
 
@@ -1205,7 +1216,8 @@ Within one CMP major version (`1.x`):
   ignore event types and members it does not know, and must not treat the
   list of types in section 8.2 as complete.
 - A member added after 1.0 is detected by its presence. Added members do not
-  change `schema_version`.
+  change `schema_version`. Added so far: `residence_buckets` in
+  `stats.reorder` (section 6.10).
 
 A change that breaks these rules uses a new major version. A client uses it
 only when it offers that version in `cmp_versions` (section 4); a client that
