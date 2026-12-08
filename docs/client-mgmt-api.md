@@ -587,7 +587,7 @@ or the client stops. An empty list is a valid result.
 | `cwnd_bytes`, `bytes_in_flight` | Congestion window and bytes sent but not yet acknowledged. |
 | `rx_bytes`, `tx_bytes` | Bytes received and sent on the path. |
 | `pkt_sent`, `pkt_recv`, `pkt_lost` | Packet counts of the path. |
-| `last_error` | `null`, or `{"code": <number>, "message": "<text>"}`: the reason the path did not come up or was closed. 1004 `SERVER_UNREACHABLE` when the server did not answer on this path in time (message `no answer from the server on this path`), 1016 `PATH_UNUSABLE` when the path could not send or its interface went away (message `could not send on this interface`, `interface is down`, `interface lost its link`, `interface lost its address`, `interface was removed` or `interface is not usable`). Cleared when the path becomes `active` or `standby`. |
+| `last_error` | `null`, or `{"code": <number>, "message": "<text>"}`: the reason the path did not come up or was closed. 1004 `SERVER_UNREACHABLE` when the server did not answer on this path in time (message `no answer from the server on this path`), 1016 `PATH_UNUSABLE` when the path could not send or its interface went away (message `could not send on this interface`, `interface is down`, `interface lost its link`, `interface lost its address`, `interface was removed` or `interface is not usable`). Cleared when the path becomes `active` or `standby`; `could not send on this interface` is also cleared when the next connection attempt starts. |
 
 The per-path counters and the session counters of `traffic` are counted
 separately; do not expect them to add up.

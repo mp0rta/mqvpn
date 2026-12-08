@@ -510,7 +510,8 @@ MQVPN_INTERNAL int mqvpn_client_handshake_timed_out(const mqvpn_client_t *c,
                                                     mqvpn_path_handle_t *stalled);
 
 /* Why a path did not come up or was closed. Kept until the path becomes
- * ACTIVE or STANDBY, or its slot is reused. */
+ * ACTIVE or STANDBY, or its slot is reused; a SEND only until the next
+ * connection attempt starts. */
 typedef enum {
     MQVPN_PATH_FAIL_NONE = 0,
     MQVPN_PATH_FAIL_NO_ANSWER, /* the handshake stalled with this path as primary */

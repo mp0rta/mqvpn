@@ -474,8 +474,9 @@ oracle_frame_eq(const path_entry_t *x, const path_entry_t *y)
 
 /* set_path_state_with_log clears the failure cause on a state change into
  * ACTIVE or STANDBY; nothing else within a dispatch writes it (the client
- * sets it outside the FSM). Valid for a recorded entry (Dom item 9), like
- * the residence-warn debounce below. */
+ * sets it, and drops a SEND when a connection attempt starts, outside any
+ * dispatch). Valid for a recorded entry (Dom item 9), like the
+ * residence-warn debounce below. */
 static inline mqvpn_path_fail_t
 oracle_expected_fail(const path_entry_t *pre, const path_entry_t *post)
 {

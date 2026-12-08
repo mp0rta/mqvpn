@@ -3126,6 +3126,7 @@ mqvpn_client_test_validation_ok(mqvpn_client_t *c, mqvpn_path_handle_t h)
     path_event_ctx_t ctx = {.validated_target = PATH_LC_ACTIVE,
                             .now_us = client_now_us(c)};
     path_on_event(c, p, PATH_EVENT_VALIDATION_OK, &ctx);
+    path_invariant_check(p);
 }
 
 /* PR3 test-only: seed a path slot's Stability-timer inputs
@@ -3310,7 +3311,10 @@ cli_start_connection(mqvpn_client_t *c)
         return -1;
     }
 
-    c->handshake_timed_out = 0; /* a new attempt */
+    c->handshake_timed_out = 0;          /* a new attempt */
+    for (int i = 0; i < c->n_paths; i++) /* a failed send names only its attempt */
+        if (c->paths[i].fail == MQVPN_PATH_FAIL_SEND)
+            c->paths[i].fail = MQVPN_PATH_FAIL_NONE;
     c->conn_id++;
     cli_conn_t *conn = calloc(1, sizeof(*conn));
     if (!conn) return -1;

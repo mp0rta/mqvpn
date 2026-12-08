@@ -4372,6 +4372,38 @@ TEST(path_fail_send_before_active)
     mqvpn_client_destroy(c);
 }
 
+/* A failed send names only the attempt it happened in: the next attempt,
+ * whose sends work, stalls with no answer. */
+TEST(send_failure_names_only_its_attempt)
+{
+    fake_transport_t *t;
+    mqvpn_client_t *c = make_clocked_connecting_client(&t, FAKE_FAILED);
+    mqvpn_path_info_t info[1];
+    int n = 0;
+    ASSERT_EQ(mqvpn_client_get_paths(c, info, 1, &n), MQVPN_OK);
+    ASSERT_EQ(n, 1);
+    mqvpn_path_handle_t h = info[0].handle;
+    ASSERT_EQ(mqvpn_client_connect(c), MQVPN_OK);
+    ASSERT_EQ(path_fail_of(c, h), MQVPN_PATH_FAIL_SEND);
+    g_recovery_fake_now_us += STALL_THRESHOLD_US;
+    mqvpn_client_tick(c); /* attempt 1 times out */
+    g_recovery_fake_now_us += 10 * 1000000;
+    mqvpn_client_tick(c);
+    ASSERT_EQ(mqvpn_client_get_state(c), MQVPN_STATE_RECONNECTING);
+    ASSERT_EQ(path_fail_of(c, h), MQVPN_PATH_FAIL_SEND);
+
+    t->mode = FAKE_ACCEPT_ALL;
+    g_recovery_fake_now_us += 60 * 1000000; /* past any reconnect delay */
+    mqvpn_client_tick(c);
+    ASSERT_EQ(mqvpn_client_get_state(c), MQVPN_STATE_CONNECTING);
+    ASSERT_EQ(path_fail_of(c, h), MQVPN_PATH_FAIL_NONE);
+    g_recovery_fake_now_us += STALL_THRESHOLD_US;
+    mqvpn_client_tick(c); /* attempt 2 times out */
+    ASSERT_EQ(mqvpn_client_handshake_timed_out(c, NULL), 1);
+    ASSERT_EQ(path_fail_of(c, h), MQVPN_PATH_FAIL_NO_ANSWER);
+    mqvpn_client_destroy(c);
+}
+
 /* A send failure on a path that is up is no reason it did not come up. */
 TEST(send_failure_on_active_path_sets_nothing)
 {
@@ -6264,6 +6296,7 @@ main(void)
     run_handshake_timeout_flag();
     run_path_fail_no_answer_on_stalled_primary();
     run_path_fail_send_before_active();
+    run_send_failure_names_only_its_attempt();
     run_send_failure_on_active_path_sets_nothing();
     run_path_fail_dropped_is_set_before_the_event();
 
