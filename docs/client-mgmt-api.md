@@ -159,7 +159,7 @@ one line.
 ```json
 {
   "endpoint_name": "mqvpn-client",
-  "endpoint_version": "0.21.0",
+  "endpoint_version": "0.22.0",
   "cmp_version": "1.0",
   "instance_id": "2e45eda62ea08b0d474623ed2d8bee05",
   "role": "user",
@@ -300,7 +300,7 @@ example `invalid params` for a `params` that is not an object, or
 ### 6.1 `system.version`
 
 ```json
-{"endpoint_name":"mqvpn-client","endpoint_version":"0.21.0","cmp_version":"1.0","instance_id":"2e45eda62ea08b0d474623ed2d8bee05"}
+{"endpoint_name":"mqvpn-client","endpoint_version":"0.22.0","cmp_version":"1.0","instance_id":"2e45eda62ea08b0d474623ed2d8bee05"}
 ```
 
 `cmp_version` is the version this endpoint implements. `instance_id` is the
@@ -329,7 +329,7 @@ No parameters. The result, taken from a client with two active paths:
   "schema_version": "1.0",
   "timestamp": "2026-12-04T15:39:58.515Z",
   "client_process": {
-    "version": "0.21.0",
+    "version": "0.22.0",
     "pid": 4242,
     "instance_id": "2e45eda62ea08b0d474623ed2d8bee05",
     "uptime_seconds": 3,
@@ -1374,10 +1374,10 @@ for a name.
 ```json
 {
   "schema_version": "1.0",
-  "client": {"name": "mqvpnctl", "version": "0.21.0"},
+  "client": {"name": "mqvpnctl", "version": "0.22.0"},
   "endpoint": {
     "name": "mqvpn-client",
-    "version": "0.21.0",
+    "version": "0.22.0",
     "cmp_version": "1.0",
     "role": "user",
     "capabilities": ["status", "paths", "stats", "events"]
