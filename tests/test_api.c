@@ -1619,6 +1619,50 @@ TEST(path_stats_after_recv)
     mqvpn_client_destroy(c);
 }
 
+/* The session counter is the socket's, like bytes_tx: it sees every lane. */
+TEST(session_rx_counts_wire_bytes)
+{
+    mqvpn_client_t *c = make_test_client();
+    mqvpn_path_handle_t h = add_fake_path(c, NULL, NULL);
+    ASSERT_NE(h, (mqvpn_path_handle_t)-1);
+
+    uint8_t pkt[100];
+    memset(pkt, 0xAB, sizeof(pkt));
+    mqvpn_client_on_socket_recv(c, h, pkt, sizeof(pkt), NULL, 0);
+
+    mqvpn_stats_t st;
+    ASSERT_EQ(mqvpn_client_get_stats(c, &st), MQVPN_OK);
+    ASSERT_EQ(st.bytes_rx, 100);
+
+    mqvpn_client_destroy(c);
+}
+
+/* Removing a path and adding another never takes bytes off the session total. */
+TEST(session_rx_survives_path_readd)
+{
+    mqvpn_client_t *c = make_test_client();
+    mqvpn_path_desc_t desc = {0};
+    desc.struct_size = sizeof(desc);
+    snprintf(desc.iface, sizeof(desc.iface), "eth0");
+    mqvpn_path_handle_t h = add_fake_path(c, &desc, NULL);
+    ASSERT_NE(h, (mqvpn_path_handle_t)-1);
+
+    uint8_t pkt[100];
+    memset(pkt, 0xAB, sizeof(pkt));
+    mqvpn_client_on_socket_recv(c, h, pkt, 100, NULL, 0);
+    ASSERT_EQ(mqvpn_client_remove_path(c, h), MQVPN_OK);
+
+    mqvpn_path_handle_t h2 = add_fake_path(c, &desc, NULL);
+    ASSERT_NE(h2, (mqvpn_path_handle_t)-1);
+    mqvpn_client_on_socket_recv(c, h2, pkt, 50, NULL, 0);
+
+    mqvpn_stats_t st;
+    ASSERT_EQ(mqvpn_client_get_stats(c, &st), MQVPN_OK);
+    ASSERT_EQ(st.bytes_rx, 150);
+
+    mqvpn_client_destroy(c);
+}
+
 TEST(get_paths_null_safety)
 {
     mqvpn_client_t *c = make_test_client();
@@ -5903,6 +5947,8 @@ main(void)
     run_client_add_path();
     run_path_initial_stats_zero();
     run_path_stats_after_recv();
+    run_session_rx_counts_wire_bytes();
+    run_session_rx_survives_path_readd();
     run_get_paths_null_safety();
     run_client_remove_path();
     run_get_paths_lifetime();

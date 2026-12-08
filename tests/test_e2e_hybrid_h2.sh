@@ -20,6 +20,9 @@
 #     - the client [STATUS] line additionally confirms the TCP lane was
 #       actually exercised (nonzero tcp counter), not merely that curl
 #       happened to work over some other path.
+#     - the session rx counter grew with the paths' rx counters: the 2 MiB
+#       download arrives on the TCP lane, which a delivery-side counter
+#       never sees.
 #   Test 7 (byte-identical regression), two phases:
 #     Phase A [Hybrid] Enabled=false:
 #       - inner ping + TCP transfer through the CONNECT-IP tunnel (as H1),
@@ -432,9 +435,9 @@ bench_add_server_host_routes "$N_PATHS"
 # client-side on-link subnet — see the addressing note above).
 ip netns exec "$NS_SERVER" ip addr add "${HTTP_TARGET_IP}/32" dev lo
 
-# Known-content docroot file (few KB, non-trivial content so a truncated or
-# zeroed relay would be caught).
-head -c 4096 /dev/urandom >"${HTTP_DOCROOT}/${HTTP_TESTFILE}"
+# Known-content docroot file (non-trivial content so a truncated or zeroed
+# relay would be caught; 2 MiB so the TCP lane dominates Test 1's rx bytes).
+head -c $((2 * 1024 * 1024)) /dev/urandom >"${HTTP_DOCROOT}/${HTTP_TESTFILE}"
 
 # Start the HTTP server bound to the target alias, inside NS_SERVER (same
 # netns the mqvpn server's egress connect() runs in — trivially reachable).
@@ -518,6 +521,32 @@ parse_flows() {
     FLOWS_ACT="${counts%%/*}"
     FLOWS_REJ="${counts##*/}"
     FLOWS_TOT="${counts#*/}"; FLOWS_TOT="${FLOWS_TOT%%/*}"
+    return 0
+}
+
+# Parse the LAST client [STATUS] block: the session line ("paths=N ... rx=")
+# and its N "pathI=... rx=" lines are separate log lines, so fail (return 1)
+# until the newest block is complete. Sets STATUS_RX (session) and
+# STATUS_PATH_RX (sum of the path lines).
+STATUS_RX=0; STATUS_PATH_RX=0
+parse_status_rx() {
+    local clog="$1"
+    local v
+    v="$(awk '
+        /\[STATUS\] state=/ {
+            out = ""; n = 0; seen = 0; sum = 0
+            if (match($0, /paths=[0-9]+/)) n = substr($0, RSTART + 6, RLENGTH - 6) + 0
+            if (match($0, / rx=[0-9]+/)) srx = substr($0, RSTART + 4, RLENGTH - 4)
+            next
+        }
+        /\[STATUS\] +path[0-9]+=/ && match($0, / rx=[0-9]+/) {
+            sum += substr($0, RSTART + 4, RLENGTH - 4); seen++
+            if (n > 0 && seen == n) out = sprintf("%s %.0f", srx, sum)
+        }
+        END { if (out != "") print out }' "$clog")"
+    [ -n "$v" ] || return 1
+    STATUS_RX="${v% *}"
+    STATUS_PATH_RX="${v#* }"
     return 0
 }
 
@@ -843,6 +872,22 @@ else
     parse_flows "$CLIENT_LOG_T1" \
         && echo "      last flows line: act=$FLOWS_ACT tot=$FLOWS_TOT rej=$FLOWS_REJ" \
         || echo "      (no flows line at all)"
+    fail=1
+fi
+
+# Session rx counts every lane at the socket, like the paths' rx (both wire
+# counters here), so the TCP-lane download above must show in both.
+status_ok=0
+for _ in $(seq 1 10); do
+    if parse_status_rx "$CLIENT_LOG_T1"; then status_ok=1; break; fi
+    sleep 0.5
+done
+if [ "$status_ok" -eq 1 ] && [ "$STATUS_PATH_RX" -gt 0 ] \
+        && [ $((STATUS_RX * 100)) -ge $((STATUS_PATH_RX * 95)) ]; then
+    echo "PASS: [STATUS] session rx follows the paths (session rx=$STATUS_RX, path rx sum=$STATUS_PATH_RX)"
+else
+    echo "FAIL: [STATUS] session rx < 0.95 x path rx sum, or no complete block" \
+        "(status_ok=$status_ok session rx=$STATUS_RX path rx sum=$STATUS_PATH_RX)"
     fail=1
 fi
 
