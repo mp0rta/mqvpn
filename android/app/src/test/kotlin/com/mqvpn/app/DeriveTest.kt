@@ -101,6 +101,7 @@ class DeriveTest {
         assertEquals(BannerView("Wi-Fi lost — traffic continues on Cellular.", Tone.WARN), b)
         assertEquals(b, failoverBanner(down, down, setOf(PathType.WIFI), true, b)) // no change keeps it
         assertNull(failoverBanner(down, up, setOf(PathType.WIFI), true, b))
+        assertNull(failoverBanner(down, emptyList(), setOf(PathType.WIFI), true, b)) // the backup went too
     }
 
     @Test fun backupComingAndGoingRaisesNothing() {

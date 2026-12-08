@@ -499,6 +499,7 @@ func runPureCases() -> Int {
         check(lostB == BannerView(text: "Wi-Fi lost — traffic continues on Cellular.", tone: .warn), "banner lost primary")
         check(failoverBanner(prev: wifiGone, next: wifiGone, wasActive: [.wifi], backup: true, current: lostB) == lostB, "banner kept")
         check(failoverBanner(prev: wifiGone, next: wifiUp, wasActive: [.wifi], backup: true, current: lostB) == nil, "banner cleared on return")
+        check(failoverBanner(prev: wifiGone, next: [p("en0", 4, .wifi), p("pdp_ip0", 4, .cellular)], wasActive: [.wifi], backup: true, current: lostB) == nil, "banner cleared when the backup goes too")
         check(failoverBanner(prev: wifiUp, next: [p("en0", 1, .wifi)], wasActive: [.wifi], backup: true, current: nil) == nil, "banner backup lost")
         let share = [p("en0", 1, .wifi), p("pdp_ip0", 1, .cellular)]
         let shareDown = [p("en0", 2, .wifi), p("pdp_ip0", 1, .cellular)]

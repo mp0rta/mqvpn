@@ -112,9 +112,9 @@ fun failoverBanner(
     val prevOk = types(prev, PATH_STATUS_ACTIVE)
     val nextOk = types(next, PATH_STATUS_ACTIVE)
     val lost = prevOk - nextOk
+    val remaining = types(next, PATH_STATUS_ACTIVE, PATH_STATUS_STANDBY)
+    if (remaining.isEmpty()) return null // nothing carries the traffic: the status line says the rest
     if (lost.isNotEmpty()) {
-        val remaining = types(next, PATH_STATUS_ACTIVE, PATH_STATUS_STANDBY)
-        if (remaining.isEmpty()) return null
         return BannerView("${lost.cardNames()} lost — traffic continues on ${remaining.cardNames()}.", Tone.WARN)
     }
     val back = (nextOk - prevOk) intersect wasActive

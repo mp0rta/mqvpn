@@ -168,7 +168,8 @@ class MqvpnViewModel(
             manager.paths.collect {
                 (latestState as? MqvpnState.Connected)?.let { s ->
                     val info = s.tunnelInfo
-                    val backup = (info.serverScheduler ?: info.requestedScheduler) == MqvpnConfig.Scheduler.FAILOVER
+                    // The client's own setting decides which of its paths idle, whatever the server applied.
+                    val backup = (info.requestedScheduler ?: info.serverScheduler) == MqvpnConfig.Scheduler.FAILOVER
                     setBanner(failoverBanner(latestPaths, it, wasActive, backup, _banner.value))
                 }
                 wasActive = wasActive + activeTypes(it)

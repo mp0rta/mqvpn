@@ -142,9 +142,9 @@ func failoverBanner(prev: [LivePath], next: [LivePath], wasActive: Set<Transport
                     current: BannerView?) -> BannerView? {
     let prevOk = kinds(prev, .active), nextOk = kinds(next, .active)
     let lost = prevOk.subtracting(nextOk)
+    let remaining = kinds(next, .active, .standby)
+    if remaining.isEmpty { return nil }   // nothing carries the traffic: the status line says the rest
     if !lost.isEmpty {
-        let remaining = kinds(next, .active, .standby)
-        if remaining.isEmpty { return nil }
         return BannerView(text: "\(names(lost)) lost — traffic continues on \(names(remaining)).", tone: .warn)
     }
     let back = nextOk.subtracting(prevOk).intersection(wasActive)

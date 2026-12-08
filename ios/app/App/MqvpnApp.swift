@@ -39,7 +39,7 @@ private struct RootView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            BannerBar(live: controller.live)
+            BannerBar(controller: controller, live: controller.live)
             TabView(selection: $tab) {
                 HomeTab(controller: controller, live: controller.live, availability: availability,
                         onManage: { tab = .paths }, onOpenSettings: { tab = .settings })

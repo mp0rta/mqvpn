@@ -23,10 +23,12 @@ import UIKit
 /// The failover notice, above every tab. Takes no room while there is none.
 struct BannerBar: View {
     @Environment(\.mq) private var mq
+    @ObservedObject var controller: TunnelController
     @ObservedObject var live: LiveSession
 
     var body: some View {
-        if let b = live.banner {
+        // Not while reconnecting: the snapshot that would clear the notice may never arrive.
+        if controller.viewState == .connected, let b = live.banner {
             Text(b.text).mqFont(12.5, .medium).foregroundColor(.white)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 14).padding(.vertical, 10)
