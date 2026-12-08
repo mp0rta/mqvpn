@@ -119,8 +119,8 @@ final class LiveSession: ObservableObject {
     private func updateBanner(_ snap: TunnelSnapshot) {
         guard snap.clientState != CoreClientState.reconnecting.rawValue else { return resetBanner() }
         let next = snap.paths.map { LivePath(iface: $0.name, status: $0.status, kind: $0.kind) }
-        // The client's own setting decides which of its paths idle, whatever the server applied.
-        let scheduler = snap.tunnel?.requestedScheduler ?? snap.tunnel?.serverScheduler
+        // The client's own setting decides which of its paths idle, whatever the server runs.
+        let scheduler = snap.tunnel?.requestedScheduler
         setBanner(failoverBanner(prev: bannerPaths, next: next, wasActive: wasActive,
                                  backup: scheduler == Scheduler.failover.rawValue, current: banner))
         wasActive.formUnion(activeKinds(next))
