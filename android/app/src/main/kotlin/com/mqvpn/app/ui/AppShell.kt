@@ -9,6 +9,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -122,12 +124,23 @@ private fun MainTabs(vm: MqvpnViewModel, settingsVm: SettingsViewModel, nav: Nav
             }
         },
     ) { pad ->
-        val m = Modifier.padding(pad)
-        when (tab) {
-            Tab.HOME -> HomeScreen(vm, settingsVm, { tab = Tab.PATHS }, { tab = Tab.SETTINGS }, m)
-            Tab.PATHS -> PathsScreen(vm, settingsVm, m)
-            Tab.STATS -> StatsScreen(vm, settingsVm, { tab = Tab.HOME }, m)
-            Tab.SETTINGS -> SettingsScreen(vm, settingsVm, { nav.navigate(it) }, { tab = Tab.PATHS }, m)
+        val banner by vm.banner.collectAsState()
+        Column(Modifier.padding(pad)) {
+            banner?.let { b ->
+                Text(
+                    b.text, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, lineHeight = 18.sp,
+                    modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 10.dp)
+                        .clip(RoundedCornerShape(10.dp)).background(if (b.tone == Tone.OK) c.green else c.orange)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                )
+            }
+            val m = Modifier.weight(1f)
+            when (tab) {
+                Tab.HOME -> HomeScreen(vm, settingsVm, { tab = Tab.PATHS }, { tab = Tab.SETTINGS }, m)
+                Tab.PATHS -> PathsScreen(vm, settingsVm, m)
+                Tab.STATS -> StatsScreen(vm, settingsVm, { tab = Tab.HOME }, m)
+                Tab.SETTINGS -> SettingsScreen(vm, settingsVm, { nav.navigate(it) }, { tab = Tab.PATHS }, m)
+            }
         }
     }
 }

@@ -61,6 +61,8 @@ struct PathCard: Equatable {
     var sub: String
     var available: Bool
     var active: Bool
+    /// Validated, so it can carry traffic: active, or a backup path (standby until the others fail).
+    var connected: Bool
     var rateBps: Int64            // download only (perPathDl), as on Android
     var barFraction: Double
     var name: String { kind.title }
@@ -76,6 +78,9 @@ func pathCards(paths: [LivePath], available: Set<TransportKind>, sample: Bandwid
         else { sub = mine.first?.iface ?? "Ready" }
         return PathCard(kind: k, sub: sub, available: avail,
                         active: mine.contains { $0.status == CorePathStatus.active.rawValue },
+                        connected: mine.contains {
+                            $0.status == CorePathStatus.active.rawValue || $0.status == CorePathStatus.standby.rawValue
+                        },
                         rateBps: mine.reduce(Int64(0)) { $0 + Int64(sample?.perPathDl[$1.iface] ?? 0) },
                         barFraction: 0)
     }
@@ -115,9 +120,43 @@ extension PathPolicy {
     }
 }
 
-/// Android HomeScreen: m = available && active cards, n = those moving > 1 Mbps.
+/// The notice above every tab. A warn one stays until the paths change again; an ok one goes away by itself.
+struct BannerView: Equatable { var text: String; var tone: Tone }
+
+private func kinds(_ paths: [LivePath], _ statuses: CorePathStatus...) -> Set<TransportKind> {
+    Set(paths.filter { p in statuses.contains { $0.rawValue == p.status } }.compactMap(\.kind))
+}
+
+private func names(_ set: Set<TransportKind>) -> String {
+    TransportKind.allCases.filter { set.contains($0) }.map(\.title).joined(separator: " and ")
+}
+
+/// The connection types with an active path, for `failoverBanner`'s wasActive.
+func activeKinds(_ paths: [LivePath]) -> Set<TransportKind> { kinds(paths, .active) }
+
+/// Android Derive.kt failoverBanner: the banner after the paths went from `prev` to `next`.
+/// A lost connection is announced while another one carries the traffic, and its return clears
+/// that (under Backup) or says so. A backup path is standby, never active, so only a primary is
+/// announced under Backup. `wasActive` holds the connection types that were active in this session.
+func failoverBanner(prev: [LivePath], next: [LivePath], wasActive: Set<TransportKind>, backup: Bool,
+                    current: BannerView?) -> BannerView? {
+    let prevOk = kinds(prev, .active), nextOk = kinds(next, .active)
+    let lost = prevOk.subtracting(nextOk)
+    if !lost.isEmpty {
+        let remaining = kinds(next, .active, .standby)
+        if remaining.isEmpty { return nil }
+        return BannerView(text: "\(names(lost)) lost — traffic continues on \(names(remaining)).", tone: .warn)
+    }
+    let back = nextOk.subtracting(prevOk).intersection(wasActive)
+    if back.isEmpty { return current }
+    if backup { return nil }   // nothing is shared under Backup: the primary's return only clears the notice
+    return BannerView(text: "\(names(back)) \(back.count > 1 ? "are" : "is") back — sharing traffic across both connections again.",
+                      tone: .ok)
+}
+
+/// Android HomeScreen: m = available && connected cards, n = those moving > 1 Mbps.
 func usingCounts(cards: [PathCard]) -> (n: Int, m: Int) {
-    let used = cards.filter { $0.available && $0.active }
+    let used = cards.filter { $0.available && $0.connected }
     return (used.filter { $0.rateBps > 1_000_000 }.count, used.count)
 }
 

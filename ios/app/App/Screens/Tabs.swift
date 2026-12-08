@@ -20,6 +20,22 @@ import UIKit
     return pathCards(paths: paths, available: available, sample: frame.bandwidth.last)
 }
 
+/// The failover notice, above every tab. Takes no room while there is none.
+struct BannerBar: View {
+    @Environment(\.mq) private var mq
+    @ObservedObject var live: LiveSession
+
+    var body: some View {
+        if let b = live.banner {
+            Text(b.text).mqFont(12.5, .medium).foregroundColor(.white)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .background(RoundedRectangle(cornerRadius: 10).fill(b.tone == .ok ? mq.green : mq.orange))
+                .padding(.horizontal, 14).padding(.top, 10)
+        }
+    }
+}
+
 struct HomeTab: View {
     @ObservedObject var controller: TunnelController
     @ObservedObject var live: LiveSession
@@ -35,7 +51,8 @@ struct HomeTab: View {
             model: HomeModel(
                 viewState: vs, elapsed: elapsedText(vs, frame.snapshot), canConnect: controller.isConnectable,
                 errors: errors, serverAddress: controller.settings.draft.addressText,
-                cards: transportCards(frame, available: availability.kinds).filter { $0.available && $0.active },
+                // A backup path stays standby even while it carries the traffic after a failover, so list it too.
+                cards: transportCards(frame, available: availability.kinds).filter { $0.available && $0.connected },
                 dlBps: last?.dlBps ?? 0, ulBps: last?.ulBps ?? 0,
                 tunnel: controller.facts?.tunnel, srttMs: frame.snapshot?.stats?.srttMs,
                 split: controller.settings.draft.split.choice),

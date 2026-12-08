@@ -479,6 +479,7 @@ func runPureCases() -> Int {
         let cards = pathCards(paths: [p("en0", 1, .wifi), p("pdp_ip0", 3, .cellular), p("utun9")], available: [.wifi, .cellular], sample: smp)
         check(cards.map { $0.kind } == [.wifi, .cellular] && cards.map { $0.name } == ["Wi-Fi", "Cellular"], "pc order/names")
         check(cards.map { $0.available } == [true, true] && cards.map { $0.active } == [true, false], "pc avail/active")
+        check(cards.map { $0.connected } == [true, true], "pc standby backup is connected")
         check(cards[0].rateBps == 40_000_000 && cards[0].barFraction == 1 && cards[1].barFraction == 0.25, "pc rate/bar")
         check(cards[0].sub == "en0" && cards[1].sub == "May use mobile data", "pc subs")
         let un = pathCards(paths: [], available: [.wifi], sample: nil)
@@ -486,7 +487,28 @@ func runPureCases() -> Int {
         check(un.allSatisfy { $0.rateBps == 0 && $0.barFraction == 0 }, "pc no sample")
         check(pathCards(paths: [], available: [.wifi], sample: nil)[0].sub == "Ready", "pc ready")
         let uc = usingCounts(cards: cards)
-        check(uc.n == 1 && uc.m == 1, "using counts \(uc)")
+        check(uc.n == 2 && uc.m == 2, "using counts \(uc)")
+        // Wi-Fi failed (degraded): the standby cellular backup carries the traffic and stays listed.
+        let failed = pathCards(paths: [p("en0", 2, .wifi), p("pdp_ip0", 3, .cellular)], available: [.wifi, .cellular], sample: smp)
+        let fc = usingCounts(cards: failed)
+        check(failed.map { $0.connected } == [false, true] && fc.n == 1 && fc.m == 1, "using counts after failover \(fc)")
+        // failoverBanner (Android DeriveTest)
+        let wifiUp = [p("en0", 1, .wifi), p("pdp_ip0", 3, .cellular)]
+        let wifiGone = [p("en0", 4, .wifi), p("pdp_ip0", 3, .cellular)]   // a removed path lingers as closed
+        let lostB = failoverBanner(prev: wifiUp, next: wifiGone, wasActive: [.wifi], backup: true, current: nil)
+        check(lostB == BannerView(text: "Wi-Fi lost — traffic continues on Cellular.", tone: .warn), "banner lost primary")
+        check(failoverBanner(prev: wifiGone, next: wifiGone, wasActive: [.wifi], backup: true, current: lostB) == lostB, "banner kept")
+        check(failoverBanner(prev: wifiGone, next: wifiUp, wasActive: [.wifi], backup: true, current: lostB) == nil, "banner cleared on return")
+        check(failoverBanner(prev: wifiUp, next: [p("en0", 1, .wifi)], wasActive: [.wifi], backup: true, current: nil) == nil, "banner backup lost")
+        let share = [p("en0", 1, .wifi), p("pdp_ip0", 1, .cellular)]
+        let shareDown = [p("en0", 2, .wifi), p("pdp_ip0", 1, .cellular)]
+        check(failoverBanner(prev: share, next: shareDown, wasActive: [.wifi, .cellular], backup: false, current: nil)?.tone == .warn, "banner lost sharing")
+        check(failoverBanner(prev: shareDown, next: share, wasActive: [.wifi, .cellular], backup: false, current: nil)
+            == BannerView(text: "Wi-Fi is back — sharing traffic across both connections again.", tone: .ok), "banner back")
+        check(failoverBanner(prev: [], next: share, wasActive: [.wifi, .cellular], backup: false, current: nil)?.text
+            == "Wi-Fi and Cellular are back — sharing traffic across both connections again.", "banner plural back")
+        check(failoverBanner(prev: share, next: [], wasActive: [.wifi, .cellular], backup: false, current: lostB) == nil, "banner none remaining")
+        check(failoverBanner(prev: [p("en0", 0, .wifi)], next: share, wasActive: [], backup: false, current: nil) == nil, "banner fresh connect")
         let both = PathPolicy(wifi: true, cellular: true)
         check(both.setting(.wifi, on: false) == PathPolicy(wifi: false, cellular: true), "policy wifi off")
         check(PathPolicy(wifi: false, cellular: true).setting(.cellular, on: false) == nil, "policy refuses last off")

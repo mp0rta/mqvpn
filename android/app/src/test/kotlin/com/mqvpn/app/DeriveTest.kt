@@ -4,7 +4,9 @@
 package com.mqvpn.app
 
 import com.mqvpn.app.ui.BandwidthSample
+import com.mqvpn.app.ui.BannerView
 import com.mqvpn.app.ui.Tone
+import com.mqvpn.app.ui.failoverBanner
 import com.mqvpn.app.ui.fmtElapsed
 import com.mqvpn.app.ui.fmtMbps
 import com.mqvpn.app.ui.pathCardViews
@@ -17,6 +19,7 @@ import com.mqvpn.sdk.core.model.TunnelInfo
 import com.mqvpn.sdk.network.PathType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -72,11 +75,63 @@ class DeriveTest {
         assertEquals(listOf("Wi-Fi", "Cellular", "Ethernet", "Bluetooth"), v.map { it.name })
         assertEquals(listOf(true, true, false, false), v.map { it.available })
         assertEquals(listOf(true, false, false, false), v.map { it.active })
+        assertEquals(listOf(true, true, false, false), v.map { it.connected }) // standby backup counts
         assertEquals(40_000_000L, v[0].rateBps) // download rate, as desktop Paths.svelte shows p.rate
         assertEquals(1f, v[0].barFraction, 0f)
         assertEquals(0.25f, v[1].barFraction, 0f)
         assertEquals("Not connected to a paired device", v[3].sub)
         assertEquals("No cable", v[2].sub)
+    }
+
+    @Test fun backupPathStaysListedAfterFailover() {
+        // Wi-Fi failed (degraded), the standby cellular backup carries the traffic.
+        val v = pathCardViews(
+            listOf(path("wifi-1", 2), path("cellular-2", 3)),
+            setOf(PathType.WIFI, PathType.CELLULAR), null,
+        )
+        assertEquals(listOf(false, true, false, false), v.map { it.connected })
+    }
+
+    private val wifiCell = setOf(PathType.WIFI, PathType.CELLULAR)
+
+    @Test fun lostPrimaryUnderBackupNamesTheBackupAndItsReturnClears() {
+        val up = listOf(path("wifi-1"), path("cellular-2", 3))
+        val down = listOf(path("cellular-2", 3)) // Android removes the lost network's path
+        val b = failoverBanner(up, down, setOf(PathType.WIFI), true, null)
+        assertEquals(BannerView("Wi-Fi lost — traffic continues on Cellular.", Tone.WARN), b)
+        assertEquals(b, failoverBanner(down, down, setOf(PathType.WIFI), true, b)) // no change keeps it
+        assertNull(failoverBanner(down, up, setOf(PathType.WIFI), true, b))
+    }
+
+    @Test fun backupComingAndGoingRaisesNothing() {
+        val both = listOf(path("wifi-1"), path("cellular-2", 3))
+        val wifiOnly = listOf(path("wifi-1"))
+        assertNull(failoverBanner(both, wifiOnly, setOf(PathType.WIFI), true, null))
+        assertNull(failoverBanner(wifiOnly, both, setOf(PathType.WIFI), true, null))
+    }
+
+    @Test fun lostAndBackWhenSharing() {
+        val both = listOf(path("wifi-1"), path("cellular-2"))
+        val cellOnly = listOf(path("cellular-2"), path("wifi-1", 2))
+        assertEquals(
+            BannerView("Wi-Fi lost — traffic continues on Cellular.", Tone.WARN),
+            failoverBanner(both, cellOnly, wifiCell, false, null),
+        )
+        assertEquals(
+            BannerView("Wi-Fi is back — sharing traffic across both connections again.", Tone.OK),
+            failoverBanner(cellOnly, both, wifiCell, false, null),
+        )
+        assertEquals(
+            "Wi-Fi and Cellular are back — sharing traffic across both connections again.",
+            failoverBanner(emptyList(), both, wifiCell, false, null)?.text,
+        )
+    }
+
+    @Test fun noRemainingPathClearsAndAFreshConnectRaisesNothing() {
+        val both = listOf(path("wifi-1"), path("cellular-2"))
+        val old = BannerView("x", Tone.WARN)
+        assertNull(failoverBanner(both, emptyList(), wifiCell, false, old))
+        assertNull(failoverBanner(listOf(path("wifi-1", 0), path("cellular-2", 0)), both, emptySet(), false, null))
     }
 
     @Test fun noSampleMeansZeroBars() {

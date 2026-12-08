@@ -29,6 +29,11 @@ struct SessionFacts: Equatable {
 @MainActor
 final class LiveSession: ObservableObject {
     @Published private(set) var frame = LiveFrame()
+    /// The failover notice (Derive.swift failoverBanner); nil = none.
+    @Published private(set) var banner: BannerView?
+    private var bannerPaths: [LivePath] = []
+    private var wasActive: Set<TransportKind> = []
+    private var bannerDismiss: Task<Void, Never>?
     /// Called with the new facts whenever they change (nil = no data).
     var onFacts: (SessionFacts?) -> Void = { _ in }
 
@@ -86,7 +91,39 @@ final class LiveSession: ObservableObject {
         ingestState.clear()
         clearHistories()
         eventLog.resetBaseline()
+        resetBanner()
         publish(snapshot: nil)
+    }
+
+    // Every banner write goes through here, so a pending dismiss never clears a newer banner.
+    private func setBanner(_ b: BannerView?) {
+        guard b != banner else { return }
+        bannerDismiss?.cancel()
+        bannerDismiss = nil
+        banner = b
+        if b?.tone == .ok {
+            bannerDismiss = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 3_500_000_000)
+                if !Task.isCancelled { self?.banner = nil }
+            }
+        }
+    }
+
+    private func resetBanner() {
+        setBanner(nil)
+        bannerPaths = []
+        wasActive = []
+    }
+
+    /// The failover notice belongs to a live session: a reconnect has its own status line.
+    private func updateBanner(_ snap: TunnelSnapshot) {
+        guard snap.clientState != CoreClientState.reconnecting.rawValue else { return resetBanner() }
+        let next = snap.paths.map { LivePath(iface: $0.name, status: $0.status, kind: $0.kind) }
+        let scheduler = snap.tunnel?.serverScheduler ?? snap.tunnel?.requestedScheduler
+        setBanner(failoverBanner(prev: bannerPaths, next: next, wasActive: wasActive,
+                                 backup: scheduler == Scheduler.failover.rawValue, current: banner))
+        wasActive.formUnion(activeKinds(next))
+        bannerPaths = next
     }
 
     private func clearHistories() {
@@ -139,6 +176,7 @@ final class LiveSession: ObservableObject {
             dgramLoss = dgramLossWindow.onTick(sent: s.dgramSent, lost: s.dgramLost, wallMs: wall)
         }
         eventLog.ingest(snap)
+        updateBanner(snap)
         publish(snapshot: snap)
     }
 
