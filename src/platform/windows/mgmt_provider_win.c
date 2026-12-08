@@ -85,6 +85,7 @@ prov_snapshot(void *ctx, mgmt_snapshot_t *out)
     out->pid = (int64_t)GetCurrentProcessId();
     mgmt_prov_fill_session(out, &p->obs, session_ctl_cfg(p->sctl), mgmt_obs_mono_ms(),
                            now_ms);
+    mgmt_prov_fill_negotiated(p->client, out);
     /* client_session_start() fills server_ip_str whether or not routes are managed */
     snprintf(out->server_resolved, sizeof(out->server_resolved), "%s", p->server_ip_str);
 

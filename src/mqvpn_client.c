@@ -93,6 +93,9 @@ static void cli_notify_conn_closed(mqvpn_client_t *c, cli_conn_t *conn);
 static void cli_connect_ip_scan_headers(cli_conn_t *conn,
                                         const xqc_http_headers_t *headers);
 static void cli_connect_ip_on_request_close(cli_conn_t *conn);
+#ifdef MQVPN_HYBRID_TCP_LANE_ENABLED
+static void cli_connect_tcp_note_status(mqvpn_client_t *c, cli_conn_t *conn, int status);
+#endif
 static void client_release_path_hold(mqvpn_client_t *c);
 
 /* Look up xquic per-path metrics by path_id in a stats snapshot.
@@ -195,6 +198,9 @@ struct cli_conn_s {
      * BEFORE lwip_ctx on teardown — tcp_lane will eventually own pcb aborts
      * against the still-live stack. */
     mqvpn_tcp_lane_t *tcp_lane;
+    /* A TCP-lane request on this connection was answered 501: the server does
+     * not serve the lane (status.get reports hybrid "refused"). */
+    int tcp_lane_refused;
 #endif
 };
 
@@ -812,6 +818,23 @@ mqvpn_client_test_scan_headers(mqvpn_client_t *c, const char **names, const char
     cli_connect_ip_scan_headers(c->conn, &hdrs);
     return 0;
 }
+
+#ifdef MQVPN_HYBRID_TCP_LANE_ENABLED
+MQVPN_INTERNAL
+void
+mqvpn_client_test_tcp_note_status(mqvpn_client_t *c, int status)
+{
+    if (c && c->conn) cli_connect_tcp_note_status(c, c->conn, status);
+}
+
+MQVPN_INTERNAL
+int
+mqvpn_client_test_conn_tcp_refused(const mqvpn_client_t *c)
+{
+    if (!c || !c->conn) return -1;
+    return c->conn->tcp_lane_refused;
+}
+#endif
 
 MQVPN_INTERNAL
 int
@@ -2515,6 +2538,19 @@ cli_connect_tcp_parse_status(xqc_http_headers_t *hdrs)
     return -1;
 }
 
+/* The status half of cli_connect_tcp_on_headers. A 501 is the server's answer
+ * to a protocol it does not serve, so a server without the lane refuses every
+ * flow with it: latched for status.get, logged once per connection. */
+static void
+cli_connect_tcp_note_status(mqvpn_client_t *c, cli_conn_t *conn, int status)
+{
+    if (status != 501) return;
+    if (!conn->tcp_lane_refused)
+        LOG_W(c, "server does not serve TCP boost (mqvpn-tcp answered 501); TCP "
+                 "connections through the tunnel are reset");
+    conn->tcp_lane_refused = 1;
+}
+
 /* mqvpn-tcp CONNECT stream: response headers gate the flow. A 2xx moves the
  * flow PENDING_STREAM -> ACTIVE (uplink may now flow); anything else is a
  * rejection routed to the lane (Task 12 does the real tcp_abort + removal;
@@ -2527,6 +2563,7 @@ cli_connect_tcp_on_headers(cli_stream_t *stream, xqc_h3_request_t *h3_request)
     if (!hdrs) return;
 
     int status = cli_connect_tcp_parse_status(hdrs);
+    cli_connect_tcp_note_status(stream->conn->client, stream->conn, status);
     if (status >= 200 && status < 300) {
         mqvpn_tcp_lane_on_stream_established(stream->conn->tcp_lane, stream);
     } else {
@@ -5102,6 +5139,26 @@ mqvpn_client_get_reorder_stats(const mqvpn_client_t *c, mqvpn_reorder_stats_t *o
     } else {
         memset(out, 0, sizeof(*out));
     }
+    return 0;
+}
+
+int
+mqvpn_client_get_negotiated(const mqvpn_client_t *c, mqvpn_negotiated_t *out)
+{
+    if (!c || !out) return -1;
+    memset(out, 0, sizeof(*out));
+    /* both states come after the deciding 200 and after the lane is created */
+    const cli_conn_t *conn = c->conn;
+    if (!conn ||
+        (c->state != MQVPN_STATE_TUNNEL_READY && c->state != MQVPN_STATE_ESTABLISHED))
+        return 0;
+    out->valid = 1;
+    if (mqvpn_reorder_should_advertise(c->config.reorder.mode, conn->reorder_rx))
+        out->reorder = conn->peer_reorder_supported ? MQVPN_NEG_ON : MQVPN_NEG_REFUSED;
+#ifdef MQVPN_HYBRID_TCP_LANE_ENABLED
+    if (conn->tcp_lane)
+        out->hybrid = conn->tcp_lane_refused ? MQVPN_NEG_REFUSED : MQVPN_NEG_ON;
+#endif
     return 0;
 }
 

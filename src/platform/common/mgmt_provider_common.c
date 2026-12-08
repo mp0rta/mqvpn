@@ -109,3 +109,25 @@ mgmt_prov_set_flag(mgmt_bool_field_t *f, int v)
     f->state = MGMT_FIELD_SET;
     f->value = v != 0;
 }
+
+const char *
+mgmt_prov_neg_name(int valid, mqvpn_neg_t v)
+{
+    if (!valid) return "";
+    switch (v) {
+    case MQVPN_NEG_ON: return "on";
+    case MQVPN_NEG_REFUSED: return "refused";
+    default: return "off";
+    }
+}
+
+void
+mgmt_prov_fill_negotiated(mqvpn_client_t *client, mgmt_snapshot_t *out)
+{
+    mqvpn_negotiated_t n;
+    if (mqvpn_client_get_negotiated(client, &n) < 0) return; /* no client */
+    snprintf(out->negotiated_reorder, sizeof(out->negotiated_reorder), "%s",
+             mgmt_prov_neg_name(n.valid, n.reorder));
+    snprintf(out->negotiated_hybrid, sizeof(out->negotiated_hybrid), "%s",
+             mgmt_prov_neg_name(n.valid, n.hybrid));
+}
