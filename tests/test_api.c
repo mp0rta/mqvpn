@@ -4218,9 +4218,11 @@ TEST(destroy_finalises_every_attached_ctx_once)
  * — so tests must not assert a retry on tick; the "packet kept, re-offered
  * later" half of the WOULD_BLOCK contract is xquic's xqc_path_send_packets
  * contract and is covered end to end by the e2e / GSO bench parity.
- * add_path == 0 creates NO slot. */
+ * add_path == 0 creates NO slot. clocked: run on recovery_fake_clock from a
+ * non-zero base (0 reads as "not started" in the handshake stall watchdog)
+ * and count tunnel_closed. */
 static mqvpn_client_t *
-make_connecting_client(fake_transport_t **out, fake_mode_t mode, int add_path)
+connecting_client(fake_transport_t **out, fake_mode_t mode, int add_path, int clocked)
 {
     g_log_n = 0; /* every connect test starts with an empty log capture */
     mqvpn_config_t *cfg = mqvpn_config_new();
@@ -4229,6 +4231,11 @@ make_connecting_client(fake_transport_t **out, fake_mode_t mode, int add_path)
     cbs.tun_output = dummy_tun_output;
     cbs.tunnel_config_ready = dummy_config_ready;
     cbs.log = mock_log; /* the "socket exception" / contract-violation checks read this */
+    if (clocked) {
+        g_recovery_fake_now_us = 1000000;
+        mqvpn_config_set_clock(cfg, recovery_fake_clock, NULL);
+        cbs.tunnel_closed = mock_tunnel_closed;
+    }
     mqvpn_client_t *c = mqvpn_client_new(cfg, &cbs, NULL);
     mqvpn_config_free(cfg);
     fake_transport_t *t = next_fake();
@@ -4244,6 +4251,53 @@ make_connecting_client(fake_transport_t **out, fake_mode_t mode, int add_path)
         ASSERT_NE(h, (mqvpn_path_handle_t)-1);
     }
     return c;
+}
+
+static mqvpn_client_t *
+make_connecting_client(fake_transport_t **out, fake_mode_t mode, int add_path)
+{
+    return connecting_client(out, mode, add_path, 0);
+}
+
+static mqvpn_client_t *
+make_clocked_connecting_client(fake_transport_t **out, fake_mode_t mode)
+{
+    return connecting_client(out, mode, 1, 1);
+}
+
+/* A server that never answers: the watchdog's close is reported as the
+ * usual MQVPN_ERR_CLOSED (mobile reconnects only on that reason), and the
+ * timeout is readable beside it until the next attempt starts. */
+TEST(handshake_timeout_flag)
+{
+    fake_transport_t *t;
+    mqvpn_client_t *c = make_clocked_connecting_client(&t, FAKE_ACCEPT_ALL);
+    mqvpn_path_info_t info[1];
+    int n = 0;
+    ASSERT_EQ(mqvpn_client_get_paths(c, info, 1, &n), MQVPN_OK);
+    mqvpn_path_handle_t h = -1;
+    g_tunnel_closed_count = 0;
+    ASSERT_EQ(mqvpn_client_connect(c), MQVPN_OK);
+    ASSERT_EQ(mqvpn_client_handshake_timed_out(c, &h), 0);
+
+    g_recovery_fake_now_us += STALL_THRESHOLD_US;
+    mqvpn_client_tick(c); /* the watchdog closes the connection */
+    ASSERT_EQ(mqvpn_client_handshake_timed_out(c, &h), 1);
+    ASSERT_EQ(h, info[0].handle);
+    ASSERT_EQ(g_tunnel_closed_count, 0); /* xquic still drains the close */
+
+    g_recovery_fake_now_us += 10 * 1000000;
+    mqvpn_client_tick(c);
+    ASSERT_EQ(g_tunnel_closed_count, 1);
+    ASSERT_EQ(g_last_tunnel_closed_reason, MQVPN_ERR_CLOSED);
+    ASSERT_EQ(mqvpn_client_get_state(c), MQVPN_STATE_RECONNECTING);
+    ASSERT_EQ(mqvpn_client_handshake_timed_out(c, NULL), 1);
+
+    g_recovery_fake_now_us += 60 * 1000000; /* past any reconnect delay */
+    mqvpn_client_tick(c);
+    ASSERT_EQ(mqvpn_client_get_state(c), MQVPN_STATE_CONNECTING);
+    ASSERT_EQ(mqvpn_client_handshake_timed_out(c, &h), 0);
+    mqvpn_client_destroy(c);
 }
 
 TEST(send_accept_all_carries_initial_packet_and_bytes)
@@ -6056,6 +6110,7 @@ main(void)
     run_failed_on_sole_attached_slot_is_downgraded_to_eagain();
     run_no_attached_slot_maps_to_socket_error_and_closes();
     run_transport_send_mapping_partial_would_block_zero_bogus();
+    run_handshake_timeout_flag();
 
     run_redundant_send_every_path();
     run_redundant_send_eagain_all_paths();

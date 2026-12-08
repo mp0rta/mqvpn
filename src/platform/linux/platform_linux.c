@@ -18,6 +18,7 @@
 #include "control_socket.h"
 #include "mgmt_runtime.h"
 #include "session_ctl.h"
+#include "mgmt_provider_common.h"
 #include "log.h"
 #include "compat/socket_compat.h"
 #include "platform/path_line.h"
@@ -210,7 +211,7 @@ fail:
     p->shutting_down = 1;
     /* Record it now: the disconnect reaches CLOSED at once, but tunnel_closed
      * fires only when the client is destroyed. */
-    session_ctl_on_tunnel_closed(p->sctl, MQVPN_ERR_CLOSED, 1);
+    session_ctl_on_tunnel_closed(p->sctl, MQVPN_ERR_CLOSED, 1, NULL);
     mqvpn_client_disconnect(p->client);
 }
 
@@ -219,7 +220,8 @@ cb_tunnel_closed(mqvpn_error_t reason, void *user_ctx)
 {
     platform_ctx_t *p = (platform_ctx_t *)user_ctx;
     session_ctl_on_tunnel_closed(p->sctl, reason,
-                                 p->fatal_error == PLATFORM_FATAL_TUNNEL_SETUP);
+                                 p->fatal_error == PLATFORM_FATAL_TUNNEL_SETUP,
+                                 mgmt_prov_timeout_message(p->client));
     LOG_INF("tunnel closed: %s", mqvpn_error_string(reason));
 }
 

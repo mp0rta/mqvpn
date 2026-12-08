@@ -557,7 +557,7 @@ start_resets_session_values(void)
 static void
 close_hook_tunnel_closed(fake_t *f)
 {
-    session_ctl_on_tunnel_closed(f->sc, MQVPN_ERR_CLOSED, 0);
+    session_ctl_on_tunnel_closed(f->sc, MQVPN_ERR_CLOSED, 0, NULL);
 }
 
 static void
@@ -575,8 +575,52 @@ requested_close_records_nothing(void)
     fx_init(&x, 1);
     CHECK(do_connect(&x, JSON_A, NULL, NULL) == 0);
     flush(&x);
-    session_ctl_on_tunnel_closed(x.sc, MQVPN_ERR_CLOSED, 0);
+    session_ctl_on_tunnel_closed(x.sc, MQVPN_ERR_CLOSED, 0, NULL);
     CHECK(x.obs.s.last_error_code == 1012);
+    fx_free(&x);
+}
+
+#define TIMEOUT_MSG "handshake timed out: no answer from the server"
+
+static void
+handshake_timeout_is_1004(void)
+{
+    fx_t x;
+    fx_init(&x, 1);
+    CHECK(do_connect(&x, JSON_A, NULL, NULL) == 0);
+    flush(&x);
+    CHECK(session_ctl_on_tunnel_closed(x.sc, MQVPN_ERR_CLOSED, 0, TIMEOUT_MSG) == 1);
+    CHECK(x.obs.s.last_error_code == CMP_E_SERVER_UNREACHABLE);
+    CHECK(strcmp(x.obs.s.last_error_msg, TIMEOUT_MSG) == 0);
+    /* only the CLOSED reason reads as the timeout */
+    CHECK(session_ctl_on_tunnel_closed(x.sc, MQVPN_ERR_AUTH, 0, TIMEOUT_MSG) == 1);
+    CHECK(x.obs.s.last_error_code == CMP_E_AUTH_FAILED);
+    fx_free(&x);
+}
+
+static void
+closed_without_timeout_stays_1012(void)
+{
+    fx_t x;
+    fx_init(&x, 1);
+    CHECK(do_connect(&x, JSON_A, NULL, NULL) == 0);
+    flush(&x);
+    CHECK(session_ctl_on_tunnel_closed(x.sc, MQVPN_ERR_CLOSED, 0, NULL) == 1);
+    CHECK(x.obs.s.last_error_code == CMP_E_CONNECTION_CLOSED);
+    CHECK(strcmp(x.obs.s.last_error_msg, "connection closed") == 0);
+    fx_free(&x);
+}
+
+static void
+requested_close_returns_0(void)
+{
+    fx_t x;
+    fx_init(&x, 1);
+    x.f.session = 1;
+    CHECK(x.ctl->disconnect(x.ctl->ctx) == 0);
+    flush(&x);
+    CHECK(session_ctl_on_tunnel_closed(x.sc, MQVPN_ERR_CLOSED, 0, TIMEOUT_MSG) == 0);
+    CHECK(x.obs.s.last_error_code == 0);
     fx_free(&x);
 }
 
@@ -595,7 +639,7 @@ disconnect_while_reconnecting_clears_error(void)
     CHECK(do_connect(&x, JSON_A, NULL, NULL) == 0);
     flush(&x);
     session_ctl_on_state(x.sc, MQVPN_STATE_IDLE, MQVPN_STATE_CONNECTING);
-    session_ctl_on_tunnel_closed(x.sc, MQVPN_ERR_AUTH, 0);
+    session_ctl_on_tunnel_closed(x.sc, MQVPN_ERR_AUTH, 0, NULL);
     session_ctl_on_state(x.sc, MQVPN_STATE_CONNECTING, MQVPN_STATE_RECONNECTING);
     session_ctl_on_reconnect_scheduled(x.sc, 5);
     CHECK(x.obs.s.last_error_code == CMP_E_AUTH_FAILED);
@@ -621,7 +665,7 @@ setup_failure_is_1003(void)
 {
     fx_t x;
     fx_init(&x, 1);
-    session_ctl_on_tunnel_closed(x.sc, MQVPN_ERR_CLOSED, 1);
+    session_ctl_on_tunnel_closed(x.sc, MQVPN_ERR_CLOSED, 1, NULL);
     CHECK(x.obs.s.last_error_code == CMP_E_TUN_UNAVAILABLE);
     CHECK(strcmp(x.obs.s.last_error_msg, "tunnel setup failed") == 0);
     fx_free(&x);
@@ -631,7 +675,7 @@ setup_failure_is_1003(void)
     x.f.session = 1;
     CHECK(x.ctl->disconnect(x.ctl->ctx) == 0);
     flush(&x);
-    session_ctl_on_tunnel_closed(x.sc, MQVPN_ERR_CLOSED, 1);
+    session_ctl_on_tunnel_closed(x.sc, MQVPN_ERR_CLOSED, 1, NULL);
     CHECK(x.obs.s.last_error_code == CMP_E_TUN_UNAVAILABLE);
     fx_free(&x);
 
@@ -641,7 +685,7 @@ setup_failure_is_1003(void)
     CHECK(do_connect(&x, JSON_A, NULL, NULL) == 0);
     flush(&x);
     session_ctl_on_state(x.sc, MQVPN_STATE_IDLE, MQVPN_STATE_CONNECTING);
-    session_ctl_on_tunnel_closed(x.sc, MQVPN_ERR_CLOSED, 1);
+    session_ctl_on_tunnel_closed(x.sc, MQVPN_ERR_CLOSED, 1, NULL);
     session_ctl_on_state(x.sc, MQVPN_STATE_CONNECTING, MQVPN_STATE_CLOSED);
     char type[64], sev[16];
     last_event_str(&x, 0, "type", type, sizeof(type));
@@ -657,7 +701,7 @@ setup_failure_is_1003(void)
     yyjson_doc_free(d);
     size_t before = n_events(&x);
     flush(&x); /* the scheduled stop; its destroy reports tunnel_closed again */
-    session_ctl_on_tunnel_closed(x.sc, MQVPN_ERR_CLOSED, 1);
+    session_ctl_on_tunnel_closed(x.sc, MQVPN_ERR_CLOSED, 1, NULL);
     CHECK(n_events(&x) == before);
     CHECK(x.obs.s.last_error_code == CMP_E_TUN_UNAVAILABLE);
     fx_free(&x);
@@ -966,6 +1010,9 @@ main(void)
     default_mode_start_failure();
     start_resets_session_values();
     requested_close_records_nothing();
+    handshake_timeout_is_1004();
+    closed_without_timeout_stays_1012();
+    requested_close_returns_0();
     disconnect_while_reconnecting_clears_error();
     setup_failure_is_1003();
     on_state_records();

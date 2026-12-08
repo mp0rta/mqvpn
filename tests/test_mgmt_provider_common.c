@@ -143,6 +143,7 @@ test_ops_without_client(void)
     CHECK(mgmt_prov_paths(NULL, pi, 2, &n) == MGMT_PROV_UNAVAILABLE);
     CHECK(mgmt_prov_path_stats(NULL, ps, sizeof(ps[0]), 2, &n) == MGMT_PROV_UNAVAILABLE);
     CHECK(mgmt_prov_reorder_stats(NULL, &rs) == MGMT_PROV_UNAVAILABLE);
+    CHECK(mgmt_prov_timeout_message(NULL) == NULL);
     CHECK(n == -1);
 }
 

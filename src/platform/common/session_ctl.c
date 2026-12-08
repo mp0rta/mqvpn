@@ -287,16 +287,22 @@ session_ctl_on_state(session_ctl_t *sc, mqvpn_client_state_t old_s,
         schedule(sc, SC_STOP_CLOSED);
 }
 
-void
-session_ctl_on_tunnel_closed(session_ctl_t *sc, mqvpn_error_t reason, int setup_failed)
+int
+session_ctl_on_tunnel_closed(session_ctl_t *sc, mqvpn_error_t reason, int setup_failed,
+                             const char *timeout_msg)
 {
     if (setup_failed) { /* the real reason, whatever was recorded before */
         mgmt_obs_clear_error(sc->obs);
         mgmt_obs_on_start_failed(sc->obs, CMP_E_TUN_UNAVAILABLE, "tunnel setup failed", 0,
                                  mgmt_obs_now_ms());
-    } else if (!sc->requested_close) {
-        mgmt_obs_on_closed(sc->obs, reason);
+        return 1;
     }
+    if (sc->requested_close || reason == MQVPN_OK) return 0;
+    if (reason == MQVPN_ERR_CLOSED && timeout_msg)
+        mgmt_obs_on_handshake_timeout(sc->obs, timeout_msg);
+    else
+        mgmt_obs_on_closed(sc->obs, reason);
+    return 1;
 }
 
 void

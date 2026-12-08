@@ -248,9 +248,9 @@ The table has 28 codes. An endpoint sends only some of them today:
 - **1000** is the only domain error of the event methods. The read methods
   return **1000 and 1009** (section 6). The session methods return **1001,
   1002 and 1015** (section 6.14).
-- **1003, 1005, 1006, 1007, 1012, 1013, 1014** appear in `session.last_error`
-  of the current client (section 7). **1004** is reserved for it: the current
-  client does not set it, and a client of this API must still handle it.
+- **1003, 1004, 1005, 1006, 1007, 1012, 1013, 1014** appear in
+  `session.last_error` of the current client (section 7). 1004 is sent for a
+  connection attempt the server never answered.
 - **1008, 1010, 1011** are defined and not sent by any current client.
 
 ---
@@ -1018,18 +1018,19 @@ failure, even with reconnection enabled.
 | Code | Cause |
 |------|-------|
 | 1003 `TUN_UNAVAILABLE` | The tunnel could not be set up on this machine (message `tunnel setup failed`). |
+| 1004 `SERVER_UNREACHABLE` | A connection attempt ended because its connection handshake did not finish in time, for example because nothing answers at the server address or no path reaches it (message `handshake timed out: no answer from the server`). With reconnect on, each attempt that ends this way reports it in the `session.reconnecting` that follows. |
 | 1005 `DNS_RESOLUTION_FAILED` | A session start could not resolve the server address (message `could not resolve the server address`). |
 | 1006 `TLS_HANDSHAKE_FAILED` | The server certificate was rejected (the TLS handshake failed). |
 | 1007 `AUTH_FAILED` | The client received the server's 401 or 403 answer to the tunnel request. |
-| 1012 `CONNECTION_CLOSED` | The connection closed with no tunnel request failing first: the server is gone or unreachable, or the handshake never completed. |
+| 1012 `CONNECTION_CLOSED` | The connection closed with no tunnel request failing first: the server is gone or unreachable. |
 | 1013 `PROTOCOL_UNSUPPORTED` | The tunnel request failed with another answer from the server, or the connection closed before the client read the answer. A pre-shared key the server rejects usually ends here: the server closes the connection before the client reads its 401 or 403 answer. |
 | 1014 `ENGINE_FAILED` | Any other failure. For example, the server assigns an IPv6 address and the inner MTU is below 1280 (message `invalid argument`); every library error outside the cases above also reads 1014. A session start that fails for any reason other than an unresolvable server address, before or after the client is created, reads 1014 with the message `session setup failed`: for example the library refuses a configuration value, memory runs out, or an interface in `paths` does not exist. |
 
 - 1003, 1005 and the `session setup failed` case of 1014 are readable in
   persistent mode (section 6.14). In the default mode such a failure ends the
   client process.
-- **Reserved, not set by the current client:** 1004 `SERVER_UNREACHABLE` (the
-  client never reports a timeout; an unreachable server gives 1012).
+- An earlier client reports the case of 1004 as 1012. A client of this API
+  shows 1004 like 1012.
 - A client must treat a code it does not know like 1014, and must not rely on
   1007 to detect a wrong key. New codes can be added in a later release.
 

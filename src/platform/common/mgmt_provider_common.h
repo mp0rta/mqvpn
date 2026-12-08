@@ -24,6 +24,9 @@ int mgmt_prov_paths(mqvpn_client_t *client, mqvpn_path_info_t *out, int max, int
 int mgmt_prov_path_stats(mqvpn_client_t *client, mqvpn_client_path_stats_t *out,
                          size_t stride, int max, int *n);
 int mgmt_prov_reorder_stats(mqvpn_client_t *client, mgmt_reorder_stats_t *out);
+/* NULL when the attempt did not time out, else the session message (client
+ * may be NULL). Only reads the client, so tunnel_closed may call it. */
+const char *mgmt_prov_timeout_message(const mqvpn_client_t *client);
 /* The session, scheduler and server part of a snapshot, from obs and cfg. */
 void mgmt_prov_fill_session(mgmt_snapshot_t *out, mgmt_obs_t *obs,
                             const mqvpn_client_cfg_t *cfg, uint64_t mono_ms,

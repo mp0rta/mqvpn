@@ -498,6 +498,13 @@ MQVPN_INTERNAL int mqvpn_server_get_reorder_stats(const mqvpn_server_t *s,
 MQVPN_INTERNAL int mqvpn_client_get_reorder_stats(const mqvpn_client_t *c,
                                                   mqvpn_reorder_stats_t *out);
 
+/* 1 from the handshake watchdog firing until the next connection attempt
+ * starts or the tunnel is established; *stalled (may be NULL) is then the
+ * handle of the path the handshake ran on. Reads fields only and drives
+ * nothing, so it is safe to call from a callback. */
+MQVPN_INTERNAL int mqvpn_client_handshake_timed_out(const mqvpn_client_t *c,
+                                                    mqvpn_path_handle_t *stalled);
+
 /* Per-client snapshot of per-path reinjection TX byte counters
  * (xqc_path_metrics_t.path_send_reinject_bytes). INTERNAL — not in public
  * libmqvpn.h. mqvpn_path_stats_t (the public per-path struct embedded in

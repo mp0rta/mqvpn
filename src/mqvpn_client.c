@@ -354,6 +354,10 @@ struct mqvpn_client_s {
      * exit transition. Used to abort a CONNECTING that is making no progress
      * (typically a dead primary path) before xquic's 120s idle_time_out. */
     uint64_t handshake_started_us;
+    /* Set when the watchdog gives up on a handshake, with the path it ran on;
+     * cleared when the next attempt starts or the tunnel is established. */
+    int handshake_timed_out;
+    mqvpn_path_handle_t handshake_stalled_path;
 
     /* ICMP rate limits: Packet Too Big has its own bucket, so packets that
      * expire here (err_bucket) cannot starve path MTU discovery */
@@ -508,6 +512,7 @@ client_set_state(mqvpn_client_t *c, mqvpn_client_state_t new_state)
     } else if (old == MQVPN_STATE_CONNECTING) {
         c->handshake_started_us = 0;
     }
+    if (new_state == MQVPN_STATE_ESTABLISHED) c->handshake_timed_out = 0;
     c->state = new_state;
     if (c->cbs.state_changed) c->cbs.state_changed(old, new_state, c->user_ctx);
 }
@@ -3286,6 +3291,7 @@ cli_start_connection(mqvpn_client_t *c)
         return -1;
     }
 
+    c->handshake_timed_out = 0; /* a new attempt */
     c->conn_id++;
     cli_conn_t *conn = calloc(1, sizeof(*conn));
     if (!conn) return -1;
@@ -4922,8 +4928,10 @@ tick_handshake_watchdog(mqvpn_client_t *c)
     if (!client_handshake_stalled(c, client_now_us(c))) return;
 
     const char *iface = "?";
+    c->handshake_stalled_path = -1;
     if (c->primary_path_idx >= 0 && c->primary_path_idx < c->n_paths) {
         iface = c->paths[c->primary_path_idx].name;
+        c->handshake_stalled_path = c->paths[c->primary_path_idx].handle;
     }
     LOG_W(c, "handshake stalled %dms on path[%d] (%s); aborting to rotate",
           HANDSHAKE_STALL_TIMEOUT_MS, c->primary_path_idx, iface);
@@ -4931,6 +4939,7 @@ tick_handshake_watchdog(mqvpn_client_t *c)
     /* Clear immediately so xqc_engine_main_logic running below can fire
      * cb_h3_conn_close synchronously without the watchdog re-firing. */
     c->handshake_started_us = 0;
+    c->handshake_timed_out = 1;
 
     if (c->engine && c->conn) {
         /* xqc_h3_conn_close marks the conn for close. Engine drains it on
@@ -4946,6 +4955,15 @@ tick_handshake_watchdog(mqvpn_client_t *c)
         client_arm_reconnect_timer(c);
         client_set_state(c, MQVPN_STATE_RECONNECTING);
     }
+}
+
+MQVPN_INTERNAL
+int
+mqvpn_client_handshake_timed_out(const mqvpn_client_t *c, mqvpn_path_handle_t *stalled)
+{
+    if (!c || !c->handshake_timed_out) return 0;
+    if (stalled) *stalled = c->handshake_stalled_path;
+    return 1;
 }
 
 /* ─── Tick ─── */

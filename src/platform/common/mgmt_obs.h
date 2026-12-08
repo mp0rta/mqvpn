@@ -57,6 +57,8 @@ void mgmt_obs_on_state(mgmt_obs_t *o, mqvpn_client_state_t old_s,
                        mqvpn_client_state_t new_s, uint64_t mono_ms, uint64_t wall_ms);
 /* Records a non-OK reason as its CMP code and libmqvpn's text for it. */
 void mgmt_obs_on_closed(mgmt_obs_t *o, mqvpn_error_t reason);
+/* The server never answered the handshake: records 1004 with message. */
+void mgmt_obs_on_handshake_timeout(mgmt_obs_t *o, const char *message);
 void mgmt_obs_on_reconnect_scheduled(mgmt_obs_t *o, int delay_sec, uint64_t mono_ms,
                                      uint64_t wall_ms);
 /* Path status change; iface_utf8 may be NULL or not valid UTF-8 (reported as ""). */

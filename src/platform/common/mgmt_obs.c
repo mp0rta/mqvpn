@@ -115,6 +115,12 @@ mgmt_obs_on_closed(mgmt_obs_t *o, mqvpn_error_t reason)
 }
 
 void
+mgmt_obs_on_handshake_timeout(mgmt_obs_t *o, const char *message)
+{
+    set_error(o, CMP_E_SERVER_UNREACHABLE, message);
+}
+
+void
 mgmt_obs_session_reset(mgmt_obs_t *o)
 {
     o->s = (mgmt_obs_session_t){0};

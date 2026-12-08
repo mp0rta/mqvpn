@@ -70,6 +70,13 @@ mgmt_prov_reorder_stats(mqvpn_client_t *client, mgmt_reorder_stats_t *out)
     return MGMT_PROV_OK;
 }
 
+const char *
+mgmt_prov_timeout_message(const mqvpn_client_t *client)
+{
+    if (!mqvpn_client_handshake_timed_out(client, NULL)) return NULL;
+    return "handshake timed out: no answer from the server";
+}
+
 void
 mgmt_prov_fill_session(mgmt_snapshot_t *out, mgmt_obs_t *obs,
                        const mqvpn_client_cfg_t *cfg, uint64_t mono_ms, uint64_t wall_ms)
