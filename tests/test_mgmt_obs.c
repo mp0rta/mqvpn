@@ -429,14 +429,14 @@ test_path_events(void)
     mgmt_obs_t o;
     memset(&o, 0, sizeof(o));
     o.events = ev;
-    mgmt_obs_on_path_event(&o, 3, MQVPN_PATH_ACTIVE, "wlan0", NULL, 1000);
-    mgmt_obs_on_path_event(&o, 3, MQVPN_PATH_DEGRADED, "wlan0", NULL, 1000);
-    mgmt_obs_on_path_event(&o, 3, MQVPN_PATH_CLOSED, "wlan0", NULL, 1000);
-    mgmt_obs_on_path_event(&o, 4, MQVPN_PATH_ACTIVE,
+    mgmt_obs_on_path_event(&o, 3, MQVPN_PATH_ACTIVE, 1, "wlan0", NULL, 1000);
+    mgmt_obs_on_path_event(&o, 3, MQVPN_PATH_DEGRADED, 1, "wlan0", NULL, 1000);
+    mgmt_obs_on_path_event(&o, 3, MQVPN_PATH_CLOSED, 1, "wlan0", NULL, 1000);
+    mgmt_obs_on_path_event(&o, 4, MQVPN_PATH_ACTIVE, 1,
                            "bad\xff"
                            "name",
                            NULL, 1000);
-    mgmt_obs_on_path_event(&o, 5, MQVPN_PATH_ACTIVE, NULL, NULL, 1000);
+    mgmt_obs_on_path_event(&o, 5, MQVPN_PATH_ACTIVE, 1, NULL, NULL, 1000);
     yyjson_val *evs;
     yyjson_doc *d = read_events(ev, &evs);
     CHECK(d && yyjson_arr_size(evs) == 5);
@@ -472,9 +472,9 @@ test_path_event_last_error(void)
     o.events = ev;
     const mgmt_path_error_t err = {1004, "no answer from the server on this path"};
     const mgmt_path_error_t none = {0, ""};
-    mgmt_obs_on_path_event(&o, 3, MQVPN_PATH_PENDING, "wlan0", &err, 1000);
-    mgmt_obs_on_path_event(&o, 3, MQVPN_PATH_PENDING, "wlan0", &none, 1000);
-    mgmt_obs_on_path_event(&o, 3, MQVPN_PATH_ACTIVE, "wlan0", NULL, 1000);
+    mgmt_obs_on_path_event(&o, 3, MQVPN_PATH_PENDING, 1, "wlan0", &err, 1000);
+    mgmt_obs_on_path_event(&o, 3, MQVPN_PATH_PENDING, 1, "wlan0", &none, 1000);
+    mgmt_obs_on_path_event(&o, 3, MQVPN_PATH_ACTIVE, 1, "wlan0", NULL, 1000);
     yyjson_val *evs;
     yyjson_doc *d = read_events(ev, &evs);
     CHECK(d && yyjson_arr_size(evs) == 3);
@@ -497,6 +497,39 @@ test_path_event_last_error(void)
     mgmt_events_free(ev);
 }
 
+/* A failed attempt's report (no state change) does not say the state changed;
+ * a change says so, with or without an error. The reason stays in
+ * data.last_error: a consumer shows it after the message. */
+static void
+test_path_event_message(void)
+{
+    mgmt_events_t *ev = mgmt_events_new();
+    mgmt_obs_t o;
+    memset(&o, 0, sizeof(o));
+    o.events = ev;
+    const mgmt_path_error_t err = {1004, "no answer from the server on this path"};
+    mgmt_obs_on_path_event(&o, 3, MQVPN_PATH_PENDING, 0, "wlan0", &err, 1000);
+    mgmt_obs_on_path_event(&o, 3, MQVPN_PATH_PENDING, 1, "wlan0", &err, 1000);
+    mgmt_obs_on_path_event(&o, 3, MQVPN_PATH_CLOSED, 1, "wlan0", &err, 1000);
+    mgmt_obs_on_path_event(&o, 3, MQVPN_PATH_ACTIVE, 1, "wlan0", NULL, 1000);
+    static const char *const want[] = {
+        "Path did not come up", "Path state changed to adding",
+        "Path state changed to closed", "Path state changed to active"};
+    yyjson_val *evs;
+    yyjson_doc *d = read_events(ev, &evs);
+    CHECK(d && yyjson_arr_size(evs) == 4);
+    if (d && yyjson_arr_size(evs) == 4) {
+        for (size_t i = 0; i < 4; i++)
+            CHECK(strcmp(str_of(yyjson_arr_get(evs, i), "message"), want[i]) == 0);
+        yyjson_val *e0 = yyjson_arr_get(evs, 0);
+        CHECK(strcmp(str_of(e0, "type"), "path.adding") == 0);
+        CHECK(strcmp(str_of(e0, "severity"), "info") == 0);
+        CHECK(yyjson_obj_get(yyjson_obj_get(e0, "data"), "last_error") != NULL);
+    }
+    yyjson_doc_free(d);
+    mgmt_events_free(ev);
+}
+
 static void
 test_no_ring(void)
 {
@@ -507,7 +540,7 @@ test_no_ring(void)
     mgmt_obs_on_closed(&o, MQVPN_ERR_CLOSED);
     mgmt_obs_on_state(&o, MQVPN_STATE_ESTABLISHED, MQVPN_STATE_RECONNECTING, 3, 1000);
     mgmt_obs_on_reconnect_scheduled(&o, 5, 3, 1000);
-    mgmt_obs_on_path_event(&o, 1, MQVPN_PATH_ACTIVE, "eth0", NULL, 1000);
+    mgmt_obs_on_path_event(&o, 1, MQVPN_PATH_ACTIVE, 1, "eth0", NULL, 1000);
     mgmt_obs_on_state(&o, MQVPN_STATE_RECONNECTING, MQVPN_STATE_ESTABLISHED, 4, 1000);
     CHECK(o.s.reconnect_count == 1);
     CHECK(o.s.next_retry_wall_ms == 0);
@@ -621,6 +654,7 @@ main(void)
     test_closed_severity();
     test_path_events();
     test_path_event_last_error();
+    test_path_event_message();
     test_no_ring();
     test_session_reset_clears_session_fields();
     test_on_closed_maps_at_record_time();

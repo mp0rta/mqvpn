@@ -168,14 +168,18 @@ mgmt_obs_on_reconnect_scheduled(mgmt_obs_t *o, int delay_sec, uint64_t mono_ms,
 
 void
 mgmt_obs_on_path_event(mgmt_obs_t *o, mqvpn_path_handle_t handle,
-                       mqvpn_path_status_t status, const char *iface_utf8,
+                       mqvpn_path_status_t status, int changed, const char *iface_utf8,
                        const mgmt_path_error_t *err, uint64_t wall_ms)
 {
     const char *name = mgmt_path_state_name(status);
     if (!o->events) return;
     char type[MGMT_EVENT_TYPE_MAX], msg[MGMT_EVENT_MSG_MAX];
     snprintf(type, sizeof(type), "path.%s", name);
-    snprintf(msg, sizeof(msg), "Path state changed to %s", name);
+    /* never the reason: consumers append data.last_error.message themselves */
+    if (changed)
+        snprintf(msg, sizeof(msg), "Path state changed to %s", name);
+    else
+        snprintf(msg, sizeof(msg), "Path did not come up");
     yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
     yyjson_mut_val *data = d ? yyjson_mut_obj(d) : NULL;
     yyjson_mut_val *le;

@@ -11,7 +11,7 @@
  *   mgmt_endpoint_host <path> [--mode 0660] [--group NAME] [--version STR]
  *       [--budget N] [--handshake-ms N] [--max-conn N] [--silent] [--no-accept]
  *       [--stop-file PATH] [--fake-provider[=noclient]]
- *       [--events N] [--event-interval-ms M]
+ *       [--events N] [--event-interval-ms M] [--failed-attempt]
  */
 #include "cmp_error.h"
 #include "mgmt_conn.h"
@@ -72,6 +72,41 @@ emit_tick(void)
     snprintf(msg, sizeof(msg), "tick %lu", ++g_tick_no);
     mgmt_events_emit(g_ring, (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000,
                      MGMT_SEV_INFO, "test.tick", msg, NULL, NULL);
+}
+
+/* --failed-attempt: the events a failed connection attempt records, with
+ * fixed values (iface NULL: a session event; why NULL: last_error is null). */
+static void
+emit_failed_attempt(void)
+{
+    static const struct {
+        mgmt_severity_t sev;
+        const char *type, *msg, *iface, *why;
+    } e[] = {
+        {MGMT_SEV_INFO, "path.adding", "Path did not come up", "eth0",
+         "no answer from the server on this path"},
+        {MGMT_SEV_WARNING, "session.reconnecting",
+         "Session state changed to reconnecting", NULL,
+         "handshake timed out: no answer from the server"},
+        {MGMT_SEV_INFO, "session.closed", "Session state changed to closed", NULL, NULL},
+    };
+    struct timespec ts;
+    timespec_get(&ts, TIME_UTC);
+    for (size_t i = 0; i < sizeof(e) / sizeof(e[0]); i++) {
+        yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
+        yyjson_mut_val *data = d ? yyjson_mut_obj(d) : NULL, *le;
+        if (data && e[i].iface) yyjson_mut_obj_add_str(d, data, "interface", e[i].iface);
+        if (data && e[i].why && (le = yyjson_mut_obj_add_obj(d, data, "last_error"))) {
+            yyjson_mut_obj_add_sint(d, le, "code", CMP_E_SERVER_UNREACHABLE);
+            yyjson_mut_obj_add_str(d, le, "message", e[i].why);
+        } else if (data) {
+            yyjson_mut_obj_add_null(d, data, "last_error");
+        }
+        mgmt_events_emit(g_ring,
+                         (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000,
+                         e[i].sev, e[i].type, e[i].msg, d, data);
+        yyjson_mut_doc_free(d);
+    }
 }
 
 static void
@@ -159,7 +194,7 @@ usage(void)
             "usage: mgmt_endpoint_host <path> [--mode M] [--group G] [--version V]\n"
             "       [--budget N] [--handshake-ms N] [--max-conn N] [--silent]\n"
             "       [--no-accept] [--stop-file PATH] [--fake-provider[=noclient]]\n"
-            "       [--events N] [--event-interval-ms M]\n");
+            "       [--events N] [--event-interval-ms M] [--failed-attempt]\n");
     return 1;
 }
 
@@ -168,7 +203,7 @@ main(int argc, char **argv)
 {
     const char *path = NULL, *mode_s = NULL, *group = NULL, *version = "test";
     long budget = -1, hs_ms = -1, max_conn = -1, n_events = 0, event_ms = 0;
-    int silent = 0, no_accept = 0, fake = 0, fake_noclient = 0;
+    int silent = 0, no_accept = 0, fake = 0, fake_noclient = 0, failed_attempt = 0;
 
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
@@ -181,6 +216,8 @@ main(int argc, char **argv)
             fake = fake_noclient = 1;
         } else if (!strcmp(a, "--no-accept")) {
             no_accept = 1;
+        } else if (!strcmp(a, "--failed-attempt")) {
+            failed_attempt = 1;
         } else if (!strcmp(a, "--mode") && has_val) {
             mode_s = argv[++i];
         } else if (!strcmp(a, "--group") && has_val) {
@@ -248,7 +285,7 @@ main(int argc, char **argv)
         fake_fill(&fk, fake_noclient);
         core.provider = mgmt_fake_provider(&fk);
     }
-    if (n_events > 0 || event_ms > 0) {
+    if (n_events > 0 || event_ms > 0 || failed_attempt) {
         g_ring = mgmt_events_new();
         if (!g_ring) {
             fprintf(stderr, "mgmt_endpoint_host: cannot create the event ring\n");
@@ -259,6 +296,7 @@ main(int argc, char **argv)
         if (fake) mgmt_events_set_generation(g_ring, fk.snap.session_generation);
         for (long i = 0; i < n_events; i++)
             emit_tick();
+        if (failed_attempt) emit_failed_attempt();
     }
     mgmt_endpoint_t *ep = NULL;
     struct event *lev = NULL;

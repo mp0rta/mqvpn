@@ -1109,7 +1109,10 @@ receives new events with `events.subscribe`.
 - When a connection ends with a failure (one that sets `session.last_error`),
   a `path.*` event is also recorded, with no state change, for each path whose
   `last_error` says the server did not answer on it or it could not send. Its
-  `state` is the path's current state and its `last_error` the reason. It is
+  `state` is the path's current state and its `last_error` the reason. Its
+  `message` says that the path did not come up, not that its state changed;
+  like every `message` it is for display only (section 8.1), and the reason is
+  in `last_error`, not in `message`. It is
   recorded before the `session.reconnecting` or `session.closed` event of the
   failure. None is recorded when the tunnel setup failed (1003): that is no
   path's doing.
@@ -1294,7 +1297,8 @@ the connection. The others:
   prints each notification until the endpoint closes the connection
   (exit code 1). `--follow` has no time limit.
   Without `--json`, each event is one line,
-  `TIMESTAMP SEVERITY TYPE MESSAGE`, followed by ` (INTERFACE)` for a path
+  `TIMESTAMP SEVERITY TYPE MESSAGE`, followed by `: ` and the `message` of
+  `data.last_error` when the event has one, then by ` (INTERFACE)` for a path
   event that has an interface name, and a `stream.overflow` prints `mqvpnctl: N events were dropped` on
   stderr.
 - `connect`, `disconnect` and `reconnect` need a client in persistent mode

@@ -73,7 +73,9 @@ write_failed(const ctl_opts_t *o)
     return 1;
 }
 
-/* Text: "TIMESTAMP SEVERITY TYPE MESSAGE", plus " (INTERFACE)" for path events.
+/* Text: "TIMESTAMP SEVERITY TYPE MESSAGE", plus ": " and data.last_error.message
+ * when the event has one (the desktop app shows an event the same way), plus
+ * " (INTERFACE)" for path events.
  * json: the record itself. One line, flushed. 0 = ok, 1 = stdout failed. */
 static int
 print_event(const ctl_opts_t *o, yyjson_val *ev)
@@ -91,9 +93,12 @@ print_event(const ctl_opts_t *o, yyjson_val *ev)
             f[i] = yyjson_get_str(yyjson_obj_get(ev, keys[i]));
             if (!f[i]) f[i] = "-";
         }
-        const char *ifc =
-            yyjson_get_str(yyjson_obj_get(yyjson_obj_get(ev, "data"), "interface"));
+        yyjson_val *data = yyjson_obj_get(ev, "data");
+        const char *ifc = yyjson_get_str(yyjson_obj_get(data, "interface"));
+        const char *why =
+            yyjson_get_str(yyjson_obj_get(yyjson_obj_get(data, "last_error"), "message"));
         bad = fprintf(stdout, "%s %s %s %s", f[0], f[1], f[2], f[3]) < 0;
+        if (!bad && why) bad = fprintf(stdout, ": %s", why) < 0;
         if (!bad && ifc && *ifc && strncmp(f[2], "path.", 5) == 0)
             bad = fprintf(stdout, " (%s)", ifc) < 0;
         if (!bad) bad = fputc('\n', stdout) == EOF;
