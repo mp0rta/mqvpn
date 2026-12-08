@@ -1,0 +1,4 @@
+- A notice appears when a connection such as Wi-Fi is lost and traffic continues on another one. Home keeps listing a backup connection that is in use.
+- Redundant mode: the server can now pass each packet on once, not one copy per network. Needs server 0.22.0 or later with RedundantDedup left on.
+- Reorder now works only with server 0.22.0 or later. With an older server the VPN connects, but packets are not put back in order.
+- Fix Reorder stopping a busy download for about 30 seconds.
