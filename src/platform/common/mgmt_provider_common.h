@@ -37,11 +37,22 @@ void mgmt_prov_path_error_from(mqvpn_path_fail_t fail, mqvpn_platform_reason_t r
  * cause: names a SEND or DROPPED cause, else says no answer came. */
 const char *mgmt_prov_timeout_text(mqvpn_path_fail_t fail,
                                    mqvpn_platform_reason_t reason);
-/* The last_error of path h (code 0 when client is NULL or h is unknown) and,
- * when status is not NULL, its current status (left alone when unknown).
+/* The last_error of path h (code 0 when client is NULL or h is unknown).
  * Only reads the client, so a callback may call it. */
 void mgmt_prov_path_error(const mqvpn_client_t *client, mqvpn_path_handle_t h,
-                          mgmt_path_error_t *out, mqvpn_path_status_t *status);
+                          mgmt_path_error_t *out);
+/* 1 when a path with this cause reports a connection that failed by itself
+ * (session_ctl_on_tunnel_closed returned 1): NO_ANSWER or SEND (a DROPPED
+ * path said so when it closed), and not a tunnel setup the platform aborted
+ * (setup_failed: 1003, no path's doing, and session.closed is already
+ * recorded). */
+int mgmt_prov_fail_reported(mqvpn_path_fail_t fail, int setup_failed);
+/* mgmt_prov_fail_reported for path h, with its current status in *st (0 when
+ * client is NULL or h is unknown). The platforms record a path event, with
+ * no state change, for each path this is 1 for. Only reads the client, so
+ * tunnel_closed may call it. */
+int mgmt_prov_path_attempt_failed(const mqvpn_client_t *client, mqvpn_path_handle_t h,
+                                  int setup_failed, mqvpn_path_status_t *st);
 /* The session, scheduler and server part of a snapshot, from obs and cfg. */
 void mgmt_prov_fill_session(mgmt_snapshot_t *out, mgmt_obs_t *obs,
                             const mqvpn_client_cfg_t *cfg, uint64_t mono_ms,

@@ -123,14 +123,30 @@ mgmt_prov_timeout_text(mqvpn_path_fail_t fail, mqvpn_platform_reason_t reason)
 
 void
 mgmt_prov_path_error(const mqvpn_client_t *client, mqvpn_path_handle_t h,
-                     mgmt_path_error_t *out, mqvpn_path_status_t *status)
+                     mgmt_path_error_t *out)
 {
     mqvpn_path_fail_t fail = MQVPN_PATH_FAIL_NONE;
     mqvpn_platform_reason_t reason = MQVPN_PLATFORM_REASON_UNKNOWN;
     mqvpn_path_status_t st;
-    if (mqvpn_client_get_path_fail(client, h, &fail, &reason, &st) == 0 && status)
-        *status = st;
+    mqvpn_client_get_path_fail(client, h, &fail, &reason, &st); /* -1: none */
     mgmt_prov_path_error_from(fail, reason, out);
+}
+
+int
+mgmt_prov_fail_reported(mqvpn_path_fail_t fail, int setup_failed)
+{
+    return !setup_failed &&
+           (fail == MQVPN_PATH_FAIL_NO_ANSWER || fail == MQVPN_PATH_FAIL_SEND);
+}
+
+int
+mgmt_prov_path_attempt_failed(const mqvpn_client_t *client, mqvpn_path_handle_t h,
+                              int setup_failed, mqvpn_path_status_t *st)
+{
+    mqvpn_path_fail_t fail;
+    mqvpn_platform_reason_t reason;
+    return mqvpn_client_get_path_fail(client, h, &fail, &reason, st) == 0 &&
+           mgmt_prov_fail_reported(fail, setup_failed);
 }
 
 const char *

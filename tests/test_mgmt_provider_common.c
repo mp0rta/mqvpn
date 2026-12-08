@@ -147,14 +147,35 @@ test_ops_without_client(void)
     CHECK(n == -1);
 
     mgmt_path_error_t e;
-    mqvpn_path_status_t ps_st = MQVPN_PATH_ACTIVE;
+    mqvpn_path_status_t ps_st;
     memset(&e, 0x55, sizeof(e));
-    mgmt_prov_path_error(NULL, 1, &e, &ps_st);
+    mgmt_prov_path_error(NULL, 1, &e);
     CHECK(e.code == 0 && e.message[0] == '\0');
-    CHECK(ps_st == MQVPN_PATH_ACTIVE); /* no path: no status */
-    memset(&e, 0x55, sizeof(e));
-    mgmt_prov_path_error(NULL, 1, &e, NULL);
-    CHECK(e.code == 0 && e.message[0] == '\0');
+    CHECK(mgmt_prov_path_attempt_failed(NULL, 1, 0, &ps_st) == 0);
+}
+
+/* Which paths report a failed connection: one the server did not answer on
+ * or that could not send (a dropped one said so when it closed), never when
+ * the platform aborted the tunnel setup (1003, no path's doing). */
+static void
+test_fail_reported(void)
+{
+    static const struct {
+        mqvpn_path_fail_t fail;
+        int setup_failed, want;
+    } rows[] = {
+        {MQVPN_PATH_FAIL_NONE, 0, 0}, {MQVPN_PATH_FAIL_NO_ANSWER, 0, 1},
+        {MQVPN_PATH_FAIL_SEND, 0, 1}, {MQVPN_PATH_FAIL_DROPPED, 0, 0},
+        {MQVPN_PATH_FAIL_NONE, 1, 0}, {MQVPN_PATH_FAIL_NO_ANSWER, 1, 0},
+        {MQVPN_PATH_FAIL_SEND, 1, 0}, {MQVPN_PATH_FAIL_DROPPED, 1, 0},
+    };
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        int got = mgmt_prov_fail_reported(rows[i].fail, rows[i].setup_failed);
+        if (got != rows[i].want) {
+            fprintf(stderr, "FAIL fail_reported row %zu: got %d\n", i, got);
+            g_failed++;
+        }
+    }
 }
 
 /* Every cause the library records, as a path's last_error. */
@@ -224,6 +245,7 @@ main(void)
     test_ops_without_client();
     test_path_error_from();
     test_timeout_text();
+    test_fail_reported();
     if (g_failed) {
         fprintf(stderr, "%d check(s) failed\n", g_failed);
         return 1;

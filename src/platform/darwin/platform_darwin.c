@@ -252,7 +252,7 @@ record_path_event(platform_ctx_t *p, mqvpn_path_handle_t path, mqvpn_path_status
 {
     if (!p->obs.events) return;
     mgmt_path_error_t err;
-    mgmt_prov_path_error(p->client, path, &err, NULL);
+    mgmt_prov_path_error(p->client, path, &err);
     mgmt_obs_on_path_event(&p->obs, path, status, iface, &err, mgmt_obs_now_ms());
 }
 
@@ -260,21 +260,14 @@ static void
 cb_tunnel_closed(mqvpn_error_t reason, void *user_ctx)
 {
     platform_ctx_t *p = (platform_ctx_t *)user_ctx;
-    if (session_ctl_on_tunnel_closed(p->sctl, reason,
-                                     p->fatal_error == PLATFORM_FATAL_TUNNEL_SETUP,
-                                     mgmt_prov_timeout_message(p->client))) {
-        /* a failure: each path that got no answer or could not send says
-         * so, in its current state (no state change reports it) */
-        for (int i = 0; i < p->n_paths; i++) {
-            mqvpn_path_fail_t fail;
-            mqvpn_platform_reason_t why;
-            mqvpn_path_status_t st;
-            if (mqvpn_client_get_path_fail(p->client, p->paths[i].handle, &fail, &why,
-                                           &st) == 0 &&
-                (fail == MQVPN_PATH_FAIL_NO_ANSWER || fail == MQVPN_PATH_FAIL_SEND))
+    int setup_failed = p->fatal_error == PLATFORM_FATAL_TUNNEL_SETUP;
+    mqvpn_path_status_t st;
+    if (session_ctl_on_tunnel_closed(p->sctl, reason, setup_failed,
+                                     mgmt_prov_timeout_message(p->client)))
+        for (int i = 0; i < p->n_paths; i++) /* no state change reports these */
+            if (mgmt_prov_path_attempt_failed(p->client, p->paths[i].handle, setup_failed,
+                                              &st))
                 record_path_event(p, p->paths[i].handle, st, p->paths[i].iface);
-        }
-    }
     LOG_INF("tunnel closed: %s", mqvpn_error_string(reason));
 }
 

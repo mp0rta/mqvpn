@@ -1111,7 +1111,8 @@ receives new events with `events.subscribe`.
   `last_error` says the server did not answer on it or it could not send. Its
   `state` is the path's current state and its `last_error` the reason. It is
   recorded before the `session.reconnecting` or `session.closed` event of the
-  failure.
+  failure. None is recorded when the tunnel setup failed (1003): that is no
+  path's doing.
 - `multipath.redundant_paused` and `multipath.redundant_resumed` are recorded
   only in redundant mode, when `multipath.redundant_paused` in `status.get`
   (section 6.4) changes to `true` and back to `false`. When `session.state`
