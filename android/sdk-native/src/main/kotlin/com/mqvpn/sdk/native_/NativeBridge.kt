@@ -122,6 +122,12 @@ object NativeBridge {
      */
     external fun getReorderStats(client: Long): LongArray?
 
+    /**
+     * mqvpn_client_get_negotiated(client) → IntArray: [valid, reorder, hybrid];
+     * reorder and hybrid are mqvpn_neg_t (0 OFF, 1 ON, 2 REFUSED).
+     */
+    external fun getNegotiated(client: Long): IntArray?
+
     // ---- Client lifecycle ----
 
     /**

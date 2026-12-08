@@ -1516,6 +1516,24 @@ JNI_FN(getReorderStats)(JNIEnv *env, jobject thiz, jlong client)
     return arr;
 }
 
+/*
+ * getNegotiated(client) → IntArray: [valid, reorder, hybrid]
+ * (reorder and hybrid are mqvpn_neg_t values)
+ */
+JNIEXPORT jintArray JNICALL
+JNI_FN(getNegotiated)(JNIEnv *env, jobject thiz, jlong client)
+{
+    (void)thiz;
+    mqvpn_negotiated_t n;
+    if (mqvpn_client_get_negotiated((const mqvpn_client_t *)(intptr_t)client, &n) != 0)
+        return NULL;
+
+    jint values[3] = {n.valid, (jint)n.reorder, (jint)n.hybrid};
+    jintArray arr = (*env)->NewIntArray(env, 3);
+    if (arr) (*env)->SetIntArrayRegion(env, arr, 0, 3, values);
+    return arr;
+}
+
 /* ════════════════════════════════════════════════════════════════════════════
  *  Utility
  * ════════════════════════════════════════════════════════════════════════════ */

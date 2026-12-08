@@ -541,4 +541,14 @@ final class MqvpnEngine: NSObject {
                 mqvpn_shim_reorder_bucket(&st, $0)
             })
     }
+
+    /// Tick-thread only. Both nil while not known (no tunnel, or the client
+    /// is gone).
+    func negotiated() -> (reorder: Negotiation?, hybrid: Negotiation?) {
+        guard let c = client else { return (nil, nil) }
+        var n = mqvpn_negotiated_t()
+        guard mqvpn_client_get_negotiated(c, &n) == 0, n.valid != 0 else { return (nil, nil) }
+        return (Negotiation(rawValue: Int32(n.reorder.rawValue)),
+                Negotiation(rawValue: Int32(n.hybrid.rawValue)))
+    }
 }

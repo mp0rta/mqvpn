@@ -9,6 +9,8 @@ import com.mqvpn.sdk.core.internal.TunnelCallbacks
 import com.mqvpn.sdk.core.internal.planReorder
 import com.mqvpn.sdk.core.internal.planRedundant
 import com.mqvpn.sdk.core.model.MqvpnConfig
+import com.mqvpn.sdk.core.model.Negotiated
+import com.mqvpn.sdk.core.model.Negotiation
 import com.mqvpn.sdk.core.model.PathInfo
 import com.mqvpn.sdk.core.model.ReorderStats
 import com.mqvpn.sdk.core.model.VpnStats
@@ -97,6 +99,11 @@ class MqvpnTunnel internal constructor(
         if (!reorderEnabled) return ReorderStats()
         val a = live(null) { NativeBridge.getReorderStats(it) } ?: return ReorderStats()
         return decodeReorderStats(a)
+    }
+
+    fun getNegotiated(): Negotiated {
+        val a = live(null) { NativeBridge.getNegotiated(it) } ?: return Negotiated()
+        return decodeNegotiated(a)
     }
 
     fun getStats(): VpnStats {
@@ -247,4 +254,10 @@ class MqvpnTunnel internal constructor(
 internal fun decodeReorderStats(a: LongArray): ReorderStats {
     if (a.size < MqvpnTunnel.REORDER_STATS_FIELDS) return ReorderStats()
     return ReorderStats(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a.copyOfRange(7, 19).toList())
+}
+
+/** Native layout: [valid, reorder, hybrid]; the last two are mqvpn_neg_t values. */
+internal fun decodeNegotiated(raw: IntArray): Negotiated {
+    if (raw.size < 3 || raw[0] == 0) return Negotiated()
+    return Negotiated(Negotiation.entries.getOrNull(raw[1]), Negotiation.entries.getOrNull(raw[2]))
 }

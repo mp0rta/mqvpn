@@ -24,6 +24,16 @@ void mqvpn_log_set_sink(mqvpn_log_fn fn, void *user_ctx);
 #include "reorder.h"
 int mqvpn_client_get_reorder_stats(const mqvpn_client_t *c, mqvpn_reorder_stats_t *out);
 
+// Internal negotiation result, the same way: these two types are copied from
+// src/mqvpn_internal.h (which this header does not pull in); keep them equal.
+typedef enum { MQVPN_NEG_OFF = 0, MQVPN_NEG_ON = 1, MQVPN_NEG_REFUSED = 2 } mqvpn_neg_t;
+typedef struct {
+    int valid; /* 1 while the client state is TUNNEL_READY or ESTABLISHED */
+    mqvpn_neg_t reorder;
+    mqvpn_neg_t hybrid;
+} mqvpn_negotiated_t;
+int mqvpn_client_get_negotiated(const mqvpn_client_t *c, mqvpn_negotiated_t *out);
+
 // Extension-side layout fingerprint (reorder_layout_shim.c).
 uint64_t mqvpn_ext_reorder_layout_id(void);
 // Residence-histogram bucket i (0 when out of range); reorder_layout_shim.c.
