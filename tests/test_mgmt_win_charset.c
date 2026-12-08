@@ -58,6 +58,12 @@ main(void)
     longname[MGMT_WIN_NAME_MAX] = '\0';
     CHECK(mgmt_win_utf8_to_acp(longname, acp, sizeof(acp)) == -1);
 
+    /* a command-line name of 256 characters, the longest adapter name, gets through */
+    char longutf8[IF_MAX_STRING_SIZE + 1];
+    longname[IF_MAX_STRING_SIZE] = '\0';
+    mgmt_win_acp_to_utf8(longname, longutf8, sizeof(longutf8));
+    CHECK(strlen(longutf8) == IF_MAX_STRING_SIZE);
+
     /* UTF-8 to UTF-16, what a Windows API that takes a name is given */
     wchar_t w[IF_MAX_STRING_SIZE + 1];
     char back[3 * IF_MAX_STRING_SIZE + 1];

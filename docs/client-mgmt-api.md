@@ -576,7 +576,7 @@ or the client stops. An empty list is a valid result.
 |--------|-------------|
 | `handle` | Number that identifies the path slot in this client. Use it for `path.get`. |
 | `path_id` | The path ID inside the QUIC connection. It is also 0 when the connection has no live path for the slot. |
-| `interface` | Name of the network interface the path is bound to. On Windows the name is converted to UTF-8. |
+| `interface` | Name of the network interface the path is bound to. `""` when it is not valid UTF-8. |
 | `state` | `adding`, `active`, `degraded`, `standby`, `closed` or `unknown`. |
 | `local_address` | The address the path's socket is bound to, as `a.b.c.d:port` or `[v6]:port`. For a path bound to an interface this is the wildcard address (`0.0.0.0:56218`), not the address of the interface. `null` when unknown. |
 | `remote_address` | The server address the client resolved, with the port. `null` until resolved. |
@@ -908,12 +908,14 @@ Windows the interface names (`paths`, `backup_paths`, `tun_name`) stay UTF-8
 end to end, in the log and in this API too: any name Windows allows for an
 adapter, up to 256 UTF-16 code units, can be given, whatever the system code
 page. A name with characters outside the system code page can be given here
-or in a configuration file, but not on the `mqvpn` command line.
+or in a configuration file, but not on the `mqvpn` command line. A name in
+`paths` or `backup_paths` that is longer is not refused here: the start then
+fails with 1014, as for an interface that does not exist (see below).
 
 Each `dns` entry must be an IPv4 or IPv6 address. A host name, or an address
 with a zone such as `fe80::1%eth0`, is refused. On Windows a `tun_name` that
 contains `"` is refused, and so is one longer than Wintun takes, 127 UTF-16
-code units (`tunnel name is too long`).
+code units (`the TUN name cannot be longer than 127 characters on Windows`).
 
 The whole request line, `config` included, is at most 64 KiB (section 1).
 
@@ -1101,8 +1103,8 @@ receives new events with `events.subscribe`.
 - A `path.*` event is recorded when the state of a path changes. The part
   after `path.` is the new state, in the words of a path's `state` (section
   6.6). `handle` is the path's `handle`, `interface` the name of its network
-  interface (`""` when it is not known or not valid UTF-8; on Windows it is
-  converted to UTF-8), and `state` the new state.
+  interface (`""` when it is not known or not valid UTF-8), and `state` the
+  new state.
 - `multipath.redundant_paused` and `multipath.redundant_resumed` are recorded
   only in redundant mode, when `multipath.redundant_paused` in `status.get`
   (section 6.4) changes to `true` and back to `false`. When `session.state`

@@ -254,13 +254,16 @@ cli_args_init(struct cli_args *cli)
 
 #ifdef _WIN32
 /* *name, from argv in the ANSI code page, as UTF-8 in buf, and *name pointed
- * at buf. -1 after printing the error when it is longer than an adapter name. */
+ * at buf. -1 after printing the error when it is longer than an adapter name or
+ * not valid in the code page (the converter does not say which). */
 static int
 win_name_arg(const char **name, char *buf, size_t len, const char *what)
 {
     mgmt_win_acp_to_utf8(*name, buf, len);
     if ((*name)[0] && !buf[0]) {
-        fprintf(stderr, "error: %s name is too long\n", what);
+        fprintf(stderr,
+                "error: %s name is too long or is not valid in the system code page\n",
+                what);
         return -1;
     }
     *name = buf;
@@ -969,11 +972,24 @@ check_client_settings(const mqvpn_file_config_t *f, const struct eff_settings *e
         snprintf(err, errlen, "the TUN name cannot contain '\"' on Windows");
         return -1;
     }
-    wchar_t wtun[MAX_ADAPTER_NAME];
-    if (eff->tun_name &&
-        mgmt_win_utf8_to_wide(eff->tun_name, wtun, sizeof(wtun) / sizeof(wtun[0])) < 0) {
-        snprintf(err, errlen, "tunnel name is too long");
-        return -1;
+    /* The name is under MQVPN_CONFIG_IFNAME_MAX bytes and UTF-8 never has fewer
+     * bytes than UTF-16 units, so only invalid UTF-8 (an INI file saved in the
+     * code page; JSON is checked by the parser) fails to convert here. */
+    wchar_t wtun[MQVPN_CONFIG_IFNAME_MAX];
+    if (eff->tun_name) {
+        if (mgmt_win_utf8_to_wide(eff->tun_name, wtun, sizeof(wtun) / sizeof(wtun[0])) <
+            0) {
+            snprintf(err, errlen,
+                     "the TUN name is not valid UTF-8: save the configuration file as "
+                     "UTF-8");
+            return -1;
+        }
+        if (wcslen(wtun) >= MAX_ADAPTER_NAME) {
+            snprintf(err, errlen,
+                     "the TUN name cannot be longer than %d characters on Windows",
+                     MAX_ADAPTER_NAME - 1);
+            return -1;
+        }
     }
 #endif
     return 0;

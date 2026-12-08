@@ -1417,9 +1417,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       # Adapter names are UTF-8 end to end: a path named with 40 Japanese
-      # characters in a UTF-8 config file (no BOM) is accepted whole and logged
-      # as UTF-8. No adapter has that name, so the client exits non-zero at the
-      # pin, before anything that needs Wintun or admin rights.
+      # characters in a UTF-8 config file (no BOM) reaches the adapter lookup
+      # whole. No adapter has that name, so the lookup fails and the client
+      # exits 1 at session start, before anything that needs Wintun or admin
+      # rights.
       - name: UTF-8 adapter name (40 Japanese characters) in config and log
         shell: pwsh
         timeout-minutes: 2
@@ -1435,19 +1436,21 @@ jobs:
           [IO.File]::WriteAllText($cfg, "{`"server_addr`":`"127.0.0.1:4433`",`"auth_key`":`"ci-utf8-iface`",`"insecure`":true,`"paths`":[`"$name`"]}", $utf8)
           & build/Release/mqvpn.exe --config $cfg --log-file $log
           $rc = $LASTEXITCODE
-          Write-Host "exit code: $rc (want non-zero: no adapter has this name)"
+          Write-Host "exit code: $rc (want 1: the session start fails; a crash is another code)"
           if (-not (Test-Path $log)) { throw "no log file was written" }
           $bytes = [IO.File]::ReadAllBytes($log)
-          $logHex = [BitConverter]::ToString($bytes)
-          $wantHex = [BitConverter]::ToString($utf8.GetBytes($name))
-          $refusedHex = [BitConverter]::ToString($utf8.GetBytes('interface name is too long'))
-          Write-Host "name as UTF-8: $wantHex"
+          # logged by win_pin_socket_to_iface only after the name converted to
+          # UTF-16; the closing quote right after it shows the name is whole
+          $want = "ConvertInterfaceAliasToLuid('$name') failed"
+          $wantHex = [BitConverter]::ToString($utf8.GetBytes($want))
+          Write-Host "want in the log, as UTF-8: $wantHex"
           Write-Host "---- client log (read as UTF-8) ----"
           Write-Host $utf8.GetString($bytes)
-          if ($rc -eq 0) { throw "mqvpn.exe exited 0" }
-          if ($logHex.Contains($refusedHex)) { throw "the log says 'interface name is too long'" }
-          if (-not $logHex.Contains($wantHex)) { throw "the log does not contain the name's UTF-8 bytes" }
-          Write-Host "ok: the name was accepted and logged as UTF-8"
+          if ($rc -ne 1) { throw "mqvpn.exe exited $rc, not 1" }
+          if (-not [BitConverter]::ToString($bytes).Contains($wantHex)) {
+            throw "the log does not contain the lookup line with the whole name"
+          }
+          Write-Host "ok: the whole name reached the adapter lookup and was logged as UTF-8"
           exit 0
 
       # For on-machine checks the runner cannot do (real certificate stores,
