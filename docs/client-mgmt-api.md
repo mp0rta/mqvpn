@@ -1021,7 +1021,7 @@ failure, even with reconnection enabled.
 | Code | Cause |
 |------|-------|
 | 1003 `TUN_UNAVAILABLE` | The tunnel could not be set up on this machine (message `tunnel setup failed`). |
-| 1004 `SERVER_UNREACHABLE` | A connection attempt ended because its connection handshake did not finish in time, for example because nothing answers at the server address or no path reaches it (message `handshake timed out: no answer from the server`). With reconnect on, each attempt that ends this way reports it in the `session.reconnecting` that follows. |
+| 1004 `SERVER_UNREACHABLE` | A connection attempt ended because its connection handshake did not finish in time, for example because nothing answers at the server address or no path reaches it (message `handshake timed out: no answer from the server`). When the path the handshake was on could not send or its interface went away, the message is instead `handshake timed out: ` followed by that path's `last_error` message (section 6.6), for example `handshake timed out: interface is down`. With reconnect on, each attempt that ends this way reports it in the `session.reconnecting` that follows. |
 | 1005 `DNS_RESOLUTION_FAILED` | A session start could not resolve the server address (message `could not resolve the server address`). |
 | 1006 `TLS_HANDSHAKE_FAILED` | The server certificate was rejected (the TLS handshake failed). |
 | 1007 `AUTH_FAILED` | The client received the server's 401 or 403 answer to the tunnel request. |
@@ -1237,7 +1237,9 @@ Within one CMP major version (`1.x`):
   change `schema_version`. Added so far: `residence_buckets` in
   `stats.reorder` (section 6.10); `last_error` in the `data` of a `path.*`
   event (section 8.2); a non-null `last_error` in a path object (section 6.6),
-  which was always `null` before.
+  which was always `null` before; a `path.*` event recorded with no state
+  change, at the end of a failed connection, carrying the path's `last_error`
+  (section 8.2).
 
 A change that breaks these rules uses a new major version. A client uses it
 only when it offers that version in `cmp_versions` (section 4); a client that
