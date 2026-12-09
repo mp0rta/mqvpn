@@ -4365,6 +4365,8 @@ TEST(path_fail_send_before_active)
     ASSERT_EQ(mqvpn_client_connect(c), MQVPN_OK); /* the Initial's send fails */
     ASSERT_EQ(path_fail_of(c, h), MQVPN_PATH_FAIL_SEND);
 
+    /* the watchdog's CLOSE goes out, so only the watchdog can change the cause */
+    t->mode = FAKE_ACCEPT_ALL;
     g_recovery_fake_now_us += STALL_THRESHOLD_US;
     mqvpn_client_tick(c);
     ASSERT_EQ(mqvpn_client_handshake_timed_out(c, NULL), 1);
