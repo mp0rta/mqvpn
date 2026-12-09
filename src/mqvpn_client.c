@@ -2673,7 +2673,6 @@ forward_inner_ip(cli_conn_t *conn, const uint8_t *pkt, size_t len)
     mqvpn_ip_dec_ttl(fwd_pkt, ip_ver);
 
     c->dgram_recv++;
-    c->bytes_rx += len;
     c->cbs.tun_output(fwd_pkt, len, c->user_ctx);
     if (fwd_pkt != stack_buf) free(fwd_pkt);
 }
@@ -4752,6 +4751,7 @@ mqvpn_client_on_socket_recv(mqvpn_client_t *c, mqvpn_path_handle_t path,
     path_entry_t *pe = find_path_by_handle(c, path);
     if (pe) {
         pe->bytes_rx += len;
+        c->bytes_rx += len;
         if (pe->local_addr_len > 0) {
             memcpy(&local_addr, &pe->local_addr, pe->local_addr_len);
             local_len = pe->local_addr_len;
