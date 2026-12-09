@@ -908,7 +908,7 @@ Windows the interface names (`paths`, `backup_paths`, `tun_name`) stay UTF-8
 end to end: any name Windows allows for an adapter, up to 256 UTF-16 code
 units, can be given, whatever the system code page. This API, its events and
 the client log carry the whole name, except the engine's own log lines (those
-that start with `[lib]`, such as `handshake stalled … on path[N] (…)`), which
+marked `[lib]`, such as `handshake stalled … on path[N] (…)`), which
 show at most its first 15 bytes, cut at a character boundary. A name with
 characters outside the system code page can be given here or in a
 configuration file, but not on the `mqvpn` command line. A name in
