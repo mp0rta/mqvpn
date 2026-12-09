@@ -53,6 +53,12 @@ int mgmt_prov_fail_reported(mqvpn_path_fail_t fail, int setup_failed);
  * tunnel_closed may call it. */
 int mgmt_prov_path_attempt_failed(const mqvpn_client_t *client, mqvpn_path_handle_t h,
                                   int setup_failed, mqvpn_path_status_t *st);
+/* Records the management event of path h with its last_error (changed = 0:
+ * no state change, at the end of a failed attempt). Callbacks may call it: it
+ * reads the client only through a field getter. */
+void mgmt_prov_record_path_event(mgmt_obs_t *obs, const mqvpn_client_t *client,
+                                 mqvpn_path_handle_t h, mqvpn_path_status_t status,
+                                 int changed, const char *iface_utf8);
 /* The session, scheduler and server part of a snapshot, from obs and cfg. */
 void mgmt_prov_fill_session(mgmt_snapshot_t *out, mgmt_obs_t *obs,
                             const mqvpn_client_cfg_t *cfg, uint64_t mono_ms,

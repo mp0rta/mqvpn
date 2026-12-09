@@ -383,20 +383,16 @@ fail:
     mqvpn_client_disconnect(p->client);
 }
 
-/* The management event of a path, with its last_error (changed = 0: no state
- * change); iface is in the ANSI code page. Callbacks may call it: it reads the
- * client only through a field getter. */
+/* mgmt_prov_record_path_event with iface, which is in the ANSI code page,
+ * converted to UTF-8. */
 static void
 record_path_event(platform_win_ctx_t *p, mqvpn_path_handle_t path,
                   mqvpn_path_status_t status, int changed, const char *iface)
 {
-    if (!p->obs.events) return;
     char iface_utf8[MGMT_IFACE_UTF8_MAX];
     if (iface) mgmt_win_acp_to_utf8(iface, iface_utf8, sizeof(iface_utf8));
-    mgmt_path_error_t err;
-    mgmt_prov_path_error(p->client, path, &err);
-    mgmt_obs_on_path_event(&p->obs, path, status, changed, iface ? iface_utf8 : NULL,
-                           &err, mgmt_obs_now_ms());
+    mgmt_prov_record_path_event(&p->obs, p->client, path, status, changed,
+                                iface ? iface_utf8 : NULL);
 }
 
 static void

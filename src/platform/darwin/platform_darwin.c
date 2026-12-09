@@ -244,20 +244,6 @@ fail:
     mqvpn_client_disconnect(p->client);
 }
 
-/* The management event of a path, with its last_error (changed = 0: no state
- * change). Callbacks may call it: it reads the client only through a field
- * getter. */
-static void
-record_path_event(platform_ctx_t *p, mqvpn_path_handle_t path, mqvpn_path_status_t status,
-                  int changed, const char *iface)
-{
-    if (!p->obs.events) return;
-    mgmt_path_error_t err;
-    mgmt_prov_path_error(p->client, path, &err);
-    mgmt_obs_on_path_event(&p->obs, path, status, changed, iface, &err,
-                           mgmt_obs_now_ms());
-}
-
 static void
 cb_tunnel_closed(mqvpn_error_t reason, void *user_ctx)
 {
@@ -269,7 +255,8 @@ cb_tunnel_closed(mqvpn_error_t reason, void *user_ctx)
         for (int i = 0; i < p->n_paths; i++) /* no state change reports these */
             if (mgmt_prov_path_attempt_failed(p->client, p->paths[i].handle, setup_failed,
                                               &st))
-                record_path_event(p, p->paths[i].handle, st, 0, p->paths[i].iface);
+                mgmt_prov_record_path_event(&p->obs, p->client, p->paths[i].handle, st, 0,
+                                            p->paths[i].iface);
     LOG_INF("tunnel closed: %s", mqvpn_error_string(reason));
 }
 
@@ -336,7 +323,7 @@ cb_path_event(mqvpn_path_handle_t path, mqvpn_path_status_t status, void *user_c
     char line[PLATFORM_PATH_LINE_MAX];
     platform_fmt_path_line(line, sizeof(line), path, iface, status);
     LOG_INF("%s", line);
-    record_path_event(p, path, status, 1, iface);
+    mgmt_prov_record_path_event(&p->obs, p->client, path, status, 1, iface);
 }
 
 static void

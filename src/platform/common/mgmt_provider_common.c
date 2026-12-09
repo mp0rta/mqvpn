@@ -164,6 +164,17 @@ mgmt_prov_path_attempt_failed(const mqvpn_client_t *client, mqvpn_path_handle_t 
            mgmt_prov_fail_reported(fail, setup_failed);
 }
 
+void
+mgmt_prov_record_path_event(mgmt_obs_t *obs, const mqvpn_client_t *client,
+                            mqvpn_path_handle_t h, mqvpn_path_status_t status,
+                            int changed, const char *iface_utf8)
+{
+    if (!obs->events) return;
+    mgmt_path_error_t err;
+    mgmt_prov_path_error(client, h, &err);
+    mgmt_obs_on_path_event(obs, h, status, changed, iface_utf8, &err, mgmt_obs_now_ms());
+}
+
 const char *
 mgmt_prov_timeout_message(const mqvpn_client_t *client)
 {
