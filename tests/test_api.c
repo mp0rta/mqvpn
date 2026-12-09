@@ -1178,14 +1178,17 @@ mock_path_event(mqvpn_path_handle_t h, mqvpn_path_status_t s, void *u)
 /* 1024 lines: the connect tests emit a few dozen at the default level; a
  * capture overflow would silently undercount, so keep generous headroom. */
 static char g_log_lines[1024][256];
+static mqvpn_log_level_t g_log_levels[1024];
 static int g_log_n;
 
 static void
 mock_log(mqvpn_log_level_t level, const char *msg, void *user_ctx)
 {
-    (void)level;
     (void)user_ctx;
-    if (g_log_n < 1024) snprintf(g_log_lines[g_log_n++], 256, "%s", msg);
+    if (g_log_n < 1024) {
+        g_log_levels[g_log_n] = level;
+        snprintf(g_log_lines[g_log_n++], 256, "%s", msg);
+    }
 }
 
 static int
@@ -4508,6 +4511,14 @@ TEST(xquic_send_error_lines_are_not_forwarded)
     ASSERT_EQ(mock_log_count_containing("error send mmsg") +
                   mock_log_count_containing("write_socket error"),
               0);
+    /* Nor any other xquic ERROR line: a reworded one in a newer xquic would
+     * pass the two strstr checks above and flood the log again. */
+    int xquic_errors = 0;
+    for (int i = 0; i < g_log_n; i++)
+        if (g_log_levels[i] == MQVPN_LOG_ERROR &&
+            strncmp(g_log_lines[i], "[xquic]", 7) == 0)
+            xquic_errors++;
+    ASSERT_EQ(xquic_errors, 0);
     ASSERT_NE(mock_log_count_containing("send failed"), 0); /* still visible */
     mqvpn_client_destroy(c);
 }
