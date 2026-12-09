@@ -4372,6 +4372,39 @@ TEST(path_fail_send_before_active)
     mqvpn_client_destroy(c);
 }
 
+/* A failure already reported for the connection is its cause: a rejected
+ * certificate whose close still drains at the watchdog's mark is no timeout
+ * and no "no answer" on the path. The watchdog still aborts. */
+TEST(stall_after_reported_failure_is_no_timeout)
+{
+    fake_transport_t *t;
+    mqvpn_client_t *c = make_clocked_connecting_client(&t, FAKE_ACCEPT_ALL);
+    mqvpn_path_info_t info[1];
+    int n = 0;
+    ASSERT_EQ(mqvpn_client_get_paths(c, info, 1, &n), MQVPN_OK);
+    ASSERT_EQ(n, 1);
+    mqvpn_path_handle_t h = info[0].handle;
+    g_tunnel_closed_count = 0;
+    ASSERT_EQ(mqvpn_client_connect(c), MQVPN_OK);
+    /* what cb_cert_verify does on a rejected certificate */
+    ASSERT_EQ(mqvpn_client_test_signal_connect_fail(c, MQVPN_ERR_TLS, 0), 0);
+    ASSERT_EQ(g_tunnel_closed_count, 1);
+
+    g_recovery_fake_now_us += STALL_THRESHOLD_US;
+    mqvpn_client_tick(c);
+    ASSERT_EQ(mock_log_count_containing("handshake stalled"), 1); /* it fired */
+    ASSERT_EQ(mqvpn_client_handshake_timed_out(c, NULL), 0);
+    ASSERT_EQ(path_fail_of(c, h), MQVPN_PATH_FAIL_NONE);
+
+    g_recovery_fake_now_us += 10 * 1000000;
+    mqvpn_client_tick(c); /* its close drained; no retry after a TLS failure */
+    ASSERT_EQ(mqvpn_client_get_state(c), MQVPN_STATE_CLOSED);
+    ASSERT_EQ(g_tunnel_closed_count, 1);
+    ASSERT_EQ(g_last_tunnel_closed_reason, MQVPN_ERR_TLS);
+    ASSERT_EQ(path_fail_of(c, h), MQVPN_PATH_FAIL_NONE);
+    mqvpn_client_destroy(c);
+}
+
 /* A failed send names only the attempt it happened in: the next attempt,
  * whose sends work, stalls with no answer. */
 TEST(send_failure_names_only_its_attempt)
@@ -6296,6 +6329,7 @@ main(void)
     run_handshake_timeout_flag();
     run_path_fail_no_answer_on_stalled_primary();
     run_path_fail_send_before_active();
+    run_stall_after_reported_failure_is_no_timeout();
     run_send_failure_names_only_its_attempt();
     run_send_failure_on_active_path_sets_nothing();
     run_path_fail_dropped_is_set_before_the_event();

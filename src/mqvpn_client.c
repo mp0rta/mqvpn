@@ -4954,13 +4954,19 @@ tick_handshake_watchdog(mqvpn_client_t *c)
     if (!client_handshake_stalled(c, client_now_us(c))) return;
 
     const char *iface = "?";
-    c->handshake_stalled_path = -1;
+    path_entry_t *pp = NULL;
     if (c->primary_path_idx >= 0 && c->primary_path_idx < c->n_paths) {
-        path_entry_t *pp = &c->paths[c->primary_path_idx];
+        pp = &c->paths[c->primary_path_idx];
         iface = pp->name;
-        c->handshake_stalled_path = pp->handle;
+    }
+    /* A failure already reported for this connection (a rejected certificate
+     * whose close still drains) is its cause: the stall is no timeout, and no
+     * "no answer" on the path. */
+    if (!(c->conn && c->conn->tunnel_notified)) {
+        c->handshake_timed_out = 1;
+        c->handshake_stalled_path = pp ? pp->handle : -1;
         /* a more specific cause (a failed send, a drop) says more */
-        if (pp->fail == MQVPN_PATH_FAIL_NONE) pp->fail = MQVPN_PATH_FAIL_NO_ANSWER;
+        if (pp && pp->fail == MQVPN_PATH_FAIL_NONE) pp->fail = MQVPN_PATH_FAIL_NO_ANSWER;
     }
     LOG_W(c, "handshake stalled %dms on path[%d] (%s); aborting to rotate",
           HANDSHAKE_STALL_TIMEOUT_MS, c->primary_path_idx, iface);
@@ -4968,7 +4974,6 @@ tick_handshake_watchdog(mqvpn_client_t *c)
     /* Clear immediately so xqc_engine_main_logic running below can fire
      * cb_h3_conn_close synchronously without the watchdog re-firing. */
     c->handshake_started_us = 0;
-    c->handshake_timed_out = 1;
 
     if (c->engine && c->conn) {
         /* xqc_h3_conn_close marks the conn for close. Engine drains it on
