@@ -92,6 +92,7 @@ final class SnapshotCache {
         seq &+= 1
         let stats = engine.stats()
         let reorder = engine.reorderStats()
+        let negotiated = engine.negotiated()
         let sample = TunnelSample(
             seq: seq, wallMs: UInt64(now * 1000),
             monoMs: UInt64(mqvpn_ios_clock_us(nil) / 1000),
@@ -106,7 +107,8 @@ final class SnapshotCache {
                                   connectedSince: connectedSince, paths: paths,
                                   seq: seq, reorderConfigured: engine.reorderConfigured,
                                   reorder: reorder, tunnel: engine.tunnelInfo, stats: stats,
-                                  bootId: bootId)
+                                  bootId: bootId, negotiatedReorder: negotiated.reorder,
+                                  negotiatedHybrid: negotiated.hybrid)
         lock.lock()
         ring.append(sample)
         latest = snap

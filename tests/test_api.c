@@ -4265,14 +4265,15 @@ TEST(destroy_finalises_every_attached_ctx_once)
  * — so tests must not assert a retry on tick; the "packet kept, re-offered
  * later" half of the WOULD_BLOCK contract is xquic's xqc_path_send_packets
  * contract and is covered end to end by the e2e / GSO bench parity.
- * add_path == 0 creates NO slot. clocked: run on recovery_fake_clock from a
- * non-zero base (0 reads as "never reported" in the per-path send-failure log
- * guard) and count tunnel_closed. */
+ * add_path == 0 creates NO slot. The fixture takes the caller's config
+ * (server address set here) and frees it. clocked: run on recovery_fake_clock
+ * from a non-zero base (0 reads as "never reported" in the per-path
+ * send-failure log guard) and count tunnel_closed. */
 static mqvpn_client_t *
-connecting_client(fake_transport_t **out, fake_mode_t mode, int add_path, int clocked)
+connecting_client(mqvpn_config_t *cfg, fake_transport_t **out, fake_mode_t mode,
+                  int add_path, int clocked)
 {
     g_log_n = 0; /* every connect test starts with an empty log capture */
-    mqvpn_config_t *cfg = mqvpn_config_new();
     mqvpn_config_set_server(cfg, "127.0.0.1", 1);
     mqvpn_client_callbacks_t cbs = MQVPN_CLIENT_CALLBACKS_INIT;
     cbs.tun_output = dummy_tun_output;
@@ -4303,13 +4304,20 @@ connecting_client(fake_transport_t **out, fake_mode_t mode, int add_path, int cl
 static mqvpn_client_t *
 make_connecting_client(fake_transport_t **out, fake_mode_t mode, int add_path)
 {
-    return connecting_client(out, mode, add_path, 0);
+    return connecting_client(mqvpn_config_new(), out, mode, add_path, 0);
+}
+
+static mqvpn_client_t *
+make_connecting_client_cfg(mqvpn_config_t *cfg, fake_transport_t **out, fake_mode_t mode,
+                           int add_path)
+{
+    return connecting_client(cfg, out, mode, add_path, 0);
 }
 
 static mqvpn_client_t *
 make_clocked_connecting_client(fake_transport_t **out, fake_mode_t mode)
 {
-    return connecting_client(out, mode, 1, 1);
+    return connecting_client(mqvpn_config_new(), out, mode, 1, 1);
 }
 
 TEST(send_accept_all_carries_initial_packet_and_bytes)
@@ -4494,6 +4502,93 @@ TEST(transport_send_mapping_partial_would_block_zero_bogus)
     ASSERT_EQ(t->send_calls, calls);
     mqvpn_client_destroy(c);
 }
+
+/* ── What status.get reports as negotiated (mqvpn_client_get_negotiated) ── */
+
+TEST(negotiated_unknown_before_tunnel)
+{
+    fake_transport_t *t;
+    mqvpn_client_t *c = make_connecting_client(&t, FAKE_ACCEPT_ALL, 1);
+    ASSERT_EQ(mqvpn_client_connect(c), MQVPN_OK);
+    mqvpn_negotiated_t n;
+    memset(&n, 0xAB, sizeof(n));
+    ASSERT_EQ(mqvpn_client_get_negotiated(c, &n), 0);
+    ASSERT_EQ(n.valid, 0);
+    ASSERT_EQ(mqvpn_client_get_negotiated(NULL, &n), -1);
+    ASSERT_EQ(mqvpn_client_get_negotiated(c, NULL), -1);
+    mqvpn_client_destroy(c);
+}
+
+/* A client through a real connect() (it holds the Reorder engine only when
+ * reorder_on), its deciding 200 scanned with or without the mqvpn-reorder
+ * echo, then moved to TUNNEL_READY by way of AUTHENTICATING
+ * (CONNECTING -> TUNNEL_READY is not a valid transition). */
+static mqvpn_client_t *
+tunnel_ready_client(int reorder_on, int echo)
+{
+    mqvpn_config_t *cfg = mqvpn_config_new();
+    if (reorder_on) mqvpn_config_set_reorder_enabled(cfg, MQVPN_REORDER_ON);
+    fake_transport_t *t;
+    mqvpn_client_t *c = make_connecting_client_cfg(cfg, &t, FAKE_ACCEPT_ALL, 1);
+    ASSERT_EQ(mqvpn_client_connect(c), MQVPN_OK);
+    const char *names[] = {":status", MQVPN_REORDER_HDR_NAME};
+    const char *values[] = {"200", MQVPN_REORDER_HDR_VALUE};
+    ASSERT_EQ(mqvpn_client_test_scan_headers(c, names, values, echo ? 2 : 1), 0);
+    ASSERT_EQ(mqvpn_client_test_force_state(c, MQVPN_STATE_AUTHENTICATING), 0);
+    ASSERT_EQ(mqvpn_client_test_force_state(c, MQVPN_STATE_TUNNEL_READY), 0);
+    return c;
+}
+
+TEST(negotiated_reorder_refused)
+{
+    mqvpn_client_t *c = tunnel_ready_client(1, 0);
+    mqvpn_negotiated_t n;
+    ASSERT_EQ(mqvpn_client_get_negotiated(c, &n), 0);
+    ASSERT_EQ(n.valid, 1);
+    ASSERT_EQ(n.reorder, MQVPN_NEG_REFUSED);
+    ASSERT_EQ(n.hybrid, MQVPN_NEG_OFF); /* no [Hybrid]: no lane */
+    mqvpn_client_destroy(c);
+}
+
+TEST(negotiated_reorder_on)
+{
+    mqvpn_client_t *c = tunnel_ready_client(1, 1);
+    mqvpn_negotiated_t n;
+    ASSERT_EQ(mqvpn_client_get_negotiated(c, &n), 0);
+    ASSERT_EQ(n.valid, 1);
+    ASSERT_EQ(n.reorder, MQVPN_NEG_ON);
+    mqvpn_client_destroy(c);
+}
+
+TEST(negotiated_reorder_off_when_not_requested)
+{
+    mqvpn_client_t *c = tunnel_ready_client(0, 0);
+    mqvpn_negotiated_t n;
+    ASSERT_EQ(mqvpn_client_get_negotiated(c, &n), 0);
+    ASSERT_EQ(n.valid, 1);
+    ASSERT_EQ(n.reorder, MQVPN_NEG_OFF);
+    mqvpn_client_destroy(c);
+}
+
+#ifdef MQVPN_HYBRID_TCP_LANE_ENABLED
+TEST(tcp_501_latches_refused)
+{
+    fake_transport_t *t;
+    mqvpn_client_t *c = make_connecting_client(&t, FAKE_ACCEPT_ALL, 1);
+    ASSERT_EQ(mqvpn_client_connect(c), MQVPN_OK);
+    /* a flow refused for another reason says nothing about the server */
+    mqvpn_client_test_tcp_note_status(c, 403);
+    mqvpn_client_test_tcp_note_status(c, 503);
+    ASSERT_EQ(mqvpn_client_test_conn_tcp_refused(c), 0);
+    ASSERT_EQ(mock_log_count_containing("does not serve TCP boost"), 0);
+    mqvpn_client_test_tcp_note_status(c, 501);
+    ASSERT_EQ(mqvpn_client_test_conn_tcp_refused(c), 1);
+    mqvpn_client_test_tcp_note_status(c, 501);
+    ASSERT_EQ(mqvpn_client_test_conn_tcp_refused(c), 1);
+    ASSERT_EQ(mock_log_count_containing("does not serve TCP boost"), 1);
+    mqvpn_client_destroy(c);
+}
+#endif
 
 /* A failing path does not flood the log: path_transport_send reports a
  * failure, then only counts until PATH_SEND_FAIL_LOG_INTERVAL_US (10 s) has
@@ -6205,6 +6300,13 @@ main(void)
     run_failed_on_sole_attached_slot_is_downgraded_to_eagain();
     run_no_attached_slot_maps_to_socket_error_and_closes();
     run_transport_send_mapping_partial_would_block_zero_bogus();
+    run_negotiated_unknown_before_tunnel();
+    run_negotiated_reorder_refused();
+    run_negotiated_reorder_on();
+    run_negotiated_reorder_off_when_not_requested();
+#ifdef MQVPN_HYBRID_TCP_LANE_ENABLED
+    run_tcp_501_latches_refused();
+#endif
     run_send_failures_log_is_bounded();
     run_send_failure_is_reported_again_after_the_interval();
     run_xquic_send_error_lines_are_not_forwarded();

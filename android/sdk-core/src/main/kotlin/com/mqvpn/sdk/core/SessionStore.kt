@@ -4,6 +4,7 @@
 package com.mqvpn.sdk.core
 
 import com.mqvpn.sdk.core.model.MqvpnState
+import com.mqvpn.sdk.core.model.Negotiated
 import com.mqvpn.sdk.core.model.PathInfo
 import com.mqvpn.sdk.core.model.ReorderStats
 import com.mqvpn.sdk.core.model.VpnStats
@@ -27,6 +28,7 @@ internal object SessionStore {
     val stats = MutableStateFlow(VpnStats())
     val paths = MutableStateFlow<List<PathInfo>>(emptyList())
     val reorderStats = MutableStateFlow(ReorderStats())
+    val negotiated = MutableStateFlow(Negotiated())
 
     /** The created service instance, for [MqvpnManager.disconnect]; main thread only. */
     var service: MqvpnVpnService? = null
@@ -61,5 +63,6 @@ internal object SessionStore {
         stats.value = VpnStats()
         paths.value = emptyList()
         reorderStats.value = ReorderStats()
+        negotiated.value = Negotiated()
     }
 }

@@ -13,6 +13,7 @@
 #include "libmqvpn.h"
 #include "reorder.h"           /* mqvpn_reorder_config_t embedded in the builder config */
 #include "hybrid/classifier.h" /* mqvpn_hybrid_config_t embedded in the builder config */
+#include "mqvpn_negotiated.h" /* mqvpn_negotiated_t, shared with the iOS bridging header */
 #include <stdbool.h>
 
 /* ─── Constants ─── */
@@ -392,6 +393,13 @@ MQVPN_INTERNAL int mqvpn_client_test_conn_tunnel_ok(const mqvpn_client_t *c);
 MQVPN_INTERNAL int mqvpn_client_test_set_shutting_down(mqvpn_client_t *c, int v);
 MQVPN_INTERNAL int mqvpn_client_test_scan_headers(mqvpn_client_t *c, const char **names,
                                                   const char **values, int n);
+#ifdef MQVPN_HYBRID_TCP_LANE_ENABLED
+/* The :status of one mqvpn-tcp response, as the TCP lane's header handler
+ * notes it, on the test connection; whether a 501 was seen on it (-1 without
+ * a connection). */
+MQVPN_INTERNAL void mqvpn_client_test_tcp_note_status(mqvpn_client_t *c, int status);
+MQVPN_INTERNAL int mqvpn_client_test_conn_tcp_refused(const mqvpn_client_t *c);
+#endif
 MQVPN_INTERNAL int mqvpn_client_test_conn_peer_reorder(const mqvpn_client_t *c);
 MQVPN_INTERNAL int mqvpn_client_test_conn_peer_dedup(const mqvpn_client_t *c);
 MQVPN_INTERNAL int mqvpn_client_test_set_dedup_advertised(mqvpn_client_t *c, int v);
@@ -497,6 +505,12 @@ MQVPN_INTERNAL int mqvpn_server_get_reorder_stats(const mqvpn_server_t *s,
                                                   mqvpn_reorder_stats_t *out);
 MQVPN_INTERNAL int mqvpn_client_get_reorder_stats(const mqvpn_client_t *c,
                                                   mqvpn_reorder_stats_t *out);
+
+/* Whether reorder and the TCP lane (hybrid) are in effect on the current
+ * connection; the types and their meaning are in mqvpn_negotiated.h. Read by
+ * status.get. 0: *out filled (valid may be 0). -1: NULL argument. */
+MQVPN_INTERNAL int mqvpn_client_get_negotiated(const mqvpn_client_t *c,
+                                               mqvpn_negotiated_t *out);
 
 /* Per-client snapshot of per-path reinjection TX byte counters
  * (xqc_path_metrics_t.path_send_reinject_bytes). INTERNAL — not in public

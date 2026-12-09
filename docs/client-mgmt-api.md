@@ -389,6 +389,10 @@ No parameters. The result, taken from a client with two active paths:
     "standby_path_count": 0,
     "redundant_paused": null
   },
+  "negotiated": {
+    "reorder": "off",
+    "hybrid": "off"
+  },
   "paths": [
     {
       "handle": 1,
@@ -452,6 +456,7 @@ Members:
 | `multipath.congestion_control` | Configured congestion controller name. |
 | `multipath.configured_path_count`, `active_path_count`, `standby_path_count` | Number of entries in `paths`, and how many of them are `active` and `standby`. |
 | `multipath.redundant_paused` | `null` when redundant mode (`[Multipath] Redundant`) is off. Otherwise `true` while the client sends each packet once because no path can carry the traffic alone, and `false` while it sends copies on every path. When `session.state` changes to or from `connected`, it returns to `false` with no event (section 8.2). |
+| `negotiated` | `reorder` (the reorder buffer, `[Reorder]`) and `hybrid` (the hybrid TCP lane, `[Hybrid]`) on the current connection, each `"on"`, `"refused"` or `"off"`. `reorder` is `off` when the client did not ask for it, `refused` when it asked and the server did not accept (reorder off on the server, or a server that speaks another version of it), and `on` when the server accepted. `hybrid` is `off` when the connection has no TCP lane: `[Hybrid]` is off, `Tcp = raw`, or the client was built without the lane or could not create it. The TCP lane is not negotiated: `on` means only that the server has not refused it so far. Against a server that does not serve TCP boost, each TCP connection through the lane is reset (the server answers its request with status 501), and `hybrid` reads `refused` from the first one until the connection ends. Both members are `null` unless `session.state` is `tunnel_ready` or `connected`. |
 | `paths` | The same objects as `path.list` (section 6.5). Empty when there is no client. |
 
 A name that is not valid UTF-8 (`server.host`, `tunnel.name`, a path's `interface`) is reported as `""`.
@@ -968,8 +973,9 @@ Each session start has a number, its generation. `session.generation` in
 Each start, by `session.connect` or `session.reconnect`, begins a new session:
 
 - `session.last_error`, `session.reconnect_count`, `session.connected_at`,
-  `session.uptime_seconds`, `session.next_retry_at` and
-  `multipath.scheduler.applied` start again from their empty values.
+  `session.uptime_seconds`, `session.next_retry_at`,
+  `multipath.scheduler.applied` and `negotiated` start again from their empty
+  values.
 - `client_process.uptime_seconds` and the event log (section 8), with its
   `sequence` numbers, carry on.
 
@@ -1224,7 +1230,7 @@ Within one CMP major version (`1.x`):
   list of types in section 8.2 as complete.
 - A member added after 1.0 is detected by its presence. Added members do not
   change `schema_version`. Added so far: `residence_buckets` in
-  `stats.reorder` (section 6.10).
+  `stats.reorder` (section 6.10); `negotiated` in `status.get` (section 6.4).
 
 A change that breaks these rules uses a new major version. A client uses it
 only when it offers that version in `cmp_versions` (section 4); a client that
