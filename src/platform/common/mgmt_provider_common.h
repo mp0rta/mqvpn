@@ -11,7 +11,7 @@
 
 #include "mgmt_provider.h"
 #include "mgmt_obs.h"
-#include "mqvpn_internal.h" /* mqvpn_path_fail_t */
+#include "mqvpn_internal.h" /* mqvpn_negotiated_t, mqvpn_path_fail_t */
 #include "vpn_client.h"
 
 #include <stddef.h>
@@ -64,5 +64,9 @@ void mgmt_prov_fill_session(mgmt_snapshot_t *out, mgmt_obs_t *obs,
                             const mqvpn_client_cfg_t *cfg, uint64_t mono_ms,
                             uint64_t wall_ms);
 void mgmt_prov_set_flag(mgmt_bool_field_t *f, int v);
+/* "on" / "refused" / "off", "" when !valid (status.get reports null). */
+const char *mgmt_prov_neg_name(int valid, mqvpn_neg_t v);
+/* The negotiated part of a snapshot; client may be NULL (both stay ""). */
+void mgmt_prov_fill_negotiated(mqvpn_client_t *client, mgmt_snapshot_t *out);
 
 #endif /* MQVPN_MGMT_PROVIDER_COMMON_H */

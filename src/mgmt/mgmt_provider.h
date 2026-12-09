@@ -74,6 +74,9 @@ typedef struct {
     mgmt_bool_field_t dns_managed, dns_applied;
     mgmt_bool_field_t killswitch_enabled, killswitch_active;
     mgmt_bool_field_t redundant_paused; /* UNAVAILABLE (null) outside redundant mode */
+    /* "on" / "refused" / "off"; "" = unknown (tunnel not ready, no client) -> null */
+    char negotiated_reorder[8];
+    char negotiated_hybrid[8];
     mgmt_path_snapshot_t paths[MQVPN_MAX_PATHS];
     int n_paths;
 } mgmt_snapshot_t; /* in-tree only: no struct_size */

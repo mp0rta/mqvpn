@@ -22,6 +22,8 @@ struct TunnelSnapshot: Codable {
     let stats: StatsSnapshot?
     var samples: [TunnelSample]        // ring replay, filled per request (see SampleRing)
     let bootId: UInt64                 // random per provider start
+    let negotiatedReorder: Negotiation? // nil = not known yet (no tunnel)
+    let negotiatedHybrid: Negotiation?  // nil = not known yet; .on = no refusal so far
 
     // The producer (SnapshotCache) passes every field; the defaults keep test fixtures short.
     init(timestamp: Double, clientState: Int32, connectedSince: Double?,
@@ -29,14 +31,22 @@ struct TunnelSnapshot: Codable {
          seq: UInt64 = 0, reorderConfigured: Bool = false,
          reorder: ReorderStatsSnapshot? = nil,
          tunnel: TunnelInfoSnapshot? = nil, stats: StatsSnapshot? = nil,
-         samples: [TunnelSample] = [], bootId: UInt64 = 0) {
+         samples: [TunnelSample] = [], bootId: UInt64 = 0,
+         negotiatedReorder: Negotiation? = nil, negotiatedHybrid: Negotiation? = nil) {
         self.timestamp = timestamp; self.clientState = clientState
         self.connectedSince = connectedSince
         self.paths = paths; self.seq = seq
         self.reorderConfigured = reorderConfigured; self.reorder = reorder
         self.tunnel = tunnel; self.stats = stats
         self.samples = samples; self.bootId = bootId
+        self.negotiatedReorder = negotiatedReorder; self.negotiatedHybrid = negotiatedHybrid
     }
+}
+
+/// mqvpn_neg_t raw values (src/mqvpn_internal.h): whether reorder or the TCP
+/// lane is in effect on the current connection. OFF: not asked for.
+enum Negotiation: Int32, Codable {
+    case off = 0, on = 1, refused = 2
 }
 
 /// mqvpn_client_state_t raw values (libmqvpn.h). The wire keeps the Int32 so

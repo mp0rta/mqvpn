@@ -16,6 +16,9 @@
 #   S1   connected: session state, server scheduler, two active paths,
 #        session.generation 1 (the start-up start)
 #   S1b  the same with ManageRoutes = false (resolved address still reported)
+#   S1c  reorder and TCP boost asked of a server that has neither: reorder
+#        refused at once, hybrid on until a TCP connection through the lane is
+#        answered 501, then refused (S1 checks both off when not asked for)
 #   S2   path interface removed: the path stays listed as closed
 #   S3   server stopped: reconnecting, last_error, next_retry_at
 #   S4   server back: connected, reconnect_count 1, last_error null,
@@ -336,6 +339,8 @@ started = [e["session_generation"] for e in ev if e["type"] == "client.started"]
 others = {e["session_generation"] for e in ev if e["type"] != "client.started"}
 ok = started == [0] and others == {1}'
 check "S1  session.generation 1" 5 "r['session']['generation']==1"
+check "S1  negotiated: reorder and hybrid off (neither asked for)" 5 \
+    "r['negotiated']=={'reorder':'off','hybrid':'off'}"
 # The pre-shared key must not appear anywhere in a reply (substring on purpose).
 # A case pattern, not a pipe into grep -q, and the failure never prints the key.
 if status_get; then
@@ -372,6 +377,37 @@ write_client_config "ManageRoutes = false" "${SERVER_ADDR}:4433"
 start_client
 check "S1b connected without route management, resolved/remote address reported" 20 \
     "$READY and r['server']['resolved_address']=='${SERVER_ADDR}' and all(p['remote_address']=='${SERVER_ADDR}:4433' for p in r['paths'])"
+stop_client
+
+# =================================================================
+#  S1c: reorder and TCP boost asked of a server that has neither
+# =================================================================
+
+echo ""
+echo "=== S1c: reorder and TCP boost against a server without them ==="
+write_client_config "" "${SERVER_ADDR}:4433"
+cat >>"${WORK_DIR}/client.conf" <<CONF
+
+[Reorder]
+Enabled = true
+
+[ReorderRule]
+Proto = udp
+Port = 5000
+Profile = quic_bulk
+
+[Hybrid]
+Enabled = true
+Tcp = stream
+CONF
+start_client
+check "S1c negotiated: reorder refused, hybrid on before any TCP connection" 20 \
+    "$READY and r['negotiated']=={'reorder':'refused','hybrid':'on'}"
+# Not the tunnel subnet nor the server address (both stay on the raw lane), so
+# the lane takes it; no listener is needed: the server's 501 comes first.
+ip netns exec "$NS_CLIENT" curl -s --max-time 5 http://10.222.0.1:8070/ >/dev/null || true
+check "S1c negotiated: hybrid refused after the server answered 501" 10 \
+    "r['negotiated']['hybrid']=='refused'"
 stop_client
 
 # =================================================================

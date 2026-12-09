@@ -52,9 +52,11 @@ let full = TunnelSnapshot(timestamp: 2, clientState: 4, connectedSince: 1, paths
                           seq: 7, reorderConfigured: true,
                           reorder: ReorderStatsSnapshot(delivered: 5, gapCount: 1, gapFilled: 1,
                                                         gapTimeout: 0, ackDemote: 0,
-                                                        residenceBuckets: [1, 2]))
+                                                        residenceBuckets: [1, 2]),
+                          negotiatedReorder: .refused, negotiatedHybrid: .on)
 let rt = try! JSONDecoder().decode(TunnelSnapshot.self, from: try! JSONEncoder().encode(full))
 check(rt.seq == 7 && rt.reorderConfigured && rt.reorder == full.reorder, "wire round-trip")
+check(rt.negotiatedReorder == .refused && rt.negotiatedHybrid == .on, "negotiated round-trip")
 
 // saveGuard order
 check(saveGuard(isEditable: false, hasManager: false) == .notEditable, "notEditable first")

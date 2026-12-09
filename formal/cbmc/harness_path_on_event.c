@@ -274,9 +274,9 @@ harness_null_ctx(void)
 
     /* Field by field (a struct memcmp would also compare padding): the
      * lifecycle and bookkeeping fields, ops and ctx here, the rest through the
-     * frame — together the 24 fields path_entry_t has today. The size pin in
+     * frame — together the 26 fields path_entry_t has today. The size pin in
      * oracle_abs.h catches only a new field that grows the struct; one of 4
-     * bytes or less placed in one of its three padding holes keeps the size
+     * bytes or less placed in one of its four padding holes keeps the size
      * and must be classified by hand (see the pin's comment). */
     assert(p.state == before.state && p.status == before.status &&
            p.transport_attached == before.transport_attached &&

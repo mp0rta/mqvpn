@@ -374,7 +374,7 @@ No parameters. The result, taken from a client with two active paths:
     }
   },
   "traffic": {
-    "rx_bytes": 1680,
+    "rx_bytes": 2843,
     "tx_bytes": 9946,
     "dgram_sent": 20,
     "dgram_recv": 20,
@@ -391,6 +391,10 @@ No parameters. The result, taken from a client with two active paths:
     "active_path_count": 2,
     "standby_path_count": 0,
     "redundant_paused": null
+  },
+  "negotiated": {
+    "reorder": "off",
+    "hybrid": "off"
   },
   "paths": [
     {
@@ -455,6 +459,7 @@ Members:
 | `multipath.congestion_control` | Configured congestion controller name. |
 | `multipath.configured_path_count`, `active_path_count`, `standby_path_count` | Number of entries in `paths`, and how many of them are `active` and `standby`. |
 | `multipath.redundant_paused` | `null` when redundant mode (`[Multipath] Redundant`) is off. Otherwise `true` while the client sends each packet once because no path can carry the traffic alone, and `false` while it sends copies on every path. When `session.state` changes to or from `connected`, it returns to `false` with no event (section 8.2). |
+| `negotiated` | `reorder` (the reorder buffer, `[Reorder]`) and `hybrid` (the hybrid TCP lane, `[Hybrid]`) on the current connection, each `"on"`, `"refused"` or `"off"`. `reorder` is `off` when the client did not ask for it, `refused` when it asked and the server did not accept (reorder off on the server, or a server that speaks another version of it), and `on` when the server accepted. `hybrid` is `off` when the connection has no TCP lane: `[Hybrid]` is off, `Tcp = raw`, or the client was built without the lane or could not create it. The TCP lane is not negotiated: `on` means only that the server has not refused it so far. Against a server that does not serve TCP boost, each TCP connection through the lane is reset (the server answers its request with status 501), and `hybrid` reads `refused` from the first one until the connection ends. Both members are `null` unless `session.state` is `tunnel_ready` or `connected`. |
 | `paths` | The same objects as `path.list` (section 6.5). Empty when there is no client. |
 
 A name that is not valid UTF-8 (`server.host`, `tunnel.name`, a path's `interface`) is reported as `""`.
@@ -590,7 +595,11 @@ or the client stops. An empty list is a valid result.
 | `last_error` | `null`, or `{"code": <number>, "message": "<text>"}`: the reason the path did not come up or was closed. 1004 `SERVER_UNREACHABLE` when the server did not answer on this path in time (message `no answer from the server on this path`), 1016 `PATH_UNUSABLE` when the path could not send or its interface went away (message `could not send on this interface`, `interface is down`, `interface lost its link`, `interface lost its address`, `interface was removed` or `interface is not usable`). Cleared when the path becomes `active` or `standby`; `could not send on this interface` is also cleared when the next connection attempt starts. |
 
 The per-path counters and the session counters of `traffic` are counted
-separately; do not expect them to add up.
+separately. The per-path counters count application packets only and are
+those of the path's QUIC path: a `closed` path stays in the list, but its
+counters read 0 once the QUIC connection has removed that QUIC path, and a
+path that comes back counts from 0 again. So the session counters are at
+least the sum over the paths, and both grow together.
 
 **Errors**
 
@@ -606,7 +615,7 @@ No parameters.
 
 ```json
 {
-  "rx_bytes": 1680,
+  "rx_bytes": 2843,
   "tx_bytes": 9946,
   "dgram_sent": 20,
   "dgram_recv": 20,
@@ -628,6 +637,9 @@ datagrams per send call.
 `rx_bytes`, `tx_bytes`, `dgram_sent`, `dgram_recv`, `dgram_lost` and
 `dgram_acked` are cumulative counters of the session. They are the first six
 members of `stats.get` and the members of `traffic` in `status.get`.
+`rx_bytes` and `tx_bytes` count the UDP payload received from and handed to
+the sockets of every path, for every kind of traffic (datagram, TCP boost,
+handshake and acknowledgements).
 
 ### 6.9 `stats.hybrid`
 
@@ -964,8 +976,9 @@ Each session start has a number, its generation. `session.generation` in
 Each start, by `session.connect` or `session.reconnect`, begins a new session:
 
 - `session.last_error`, `session.reconnect_count`, `session.connected_at`,
-  `session.uptime_seconds`, `session.next_retry_at` and
-  `multipath.scheduler.applied` start again from their empty values.
+  `session.uptime_seconds`, `session.next_retry_at`,
+  `multipath.scheduler.applied` and `negotiated` start again from their empty
+  values.
 - `client_process.uptime_seconds` and the event log (section 8), with its
   `sequence` numbers, carry on.
 
@@ -1238,11 +1251,11 @@ Within one CMP major version (`1.x`):
   list of types in section 8.2 as complete.
 - A member added after 1.0 is detected by its presence. Added members do not
   change `schema_version`. Added so far: `residence_buckets` in
-  `stats.reorder` (section 6.10); `last_error` in the `data` of a `path.*`
-  event (section 8.2); a non-null `last_error` in a path object (section 6.6),
-  which was always `null` before; a `path.*` event recorded with no state
-  change, at the end of a failed connection, carrying the path's `last_error`
-  (section 8.2).
+  `stats.reorder` (section 6.10); `negotiated` in `status.get` (section 6.4);
+  `last_error` in the `data` of a `path.*` event (section 8.2); a non-null
+  `last_error` in a path object (section 6.6), which was always `null` before;
+  a `path.*` event recorded with no state change, at the end of a failed
+  connection, carrying the path's `last_error` (section 8.2).
 
 A change that breaks these rules uses a new major version. A client uses it
 only when it offers that version in `cmp_versions` (section 4); a client that

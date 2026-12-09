@@ -28,7 +28,7 @@ classifier (per packet: protocol + Tcp mode + carve-outs for the tunnel subnet a
 
 ## 有効化
 
-ハイブリッドモードは**デフォルト無効**で、既存のデプロイメントの挙動は変わりません。両側で有効化する必要があります。install.sh が生成するサーバ設定では、最初から有効になっています。
+ハイブリッドモードは**デフォルト無効**で、既存のデプロイメントの挙動は変わりません。両側で有効化する必要があります。install.sh が生成するサーバ設定では、最初から有効になっています。サーバ側で有効になっていない場合、TCP レーンに乗る TCP 接続はすべてリセットされます。このときクライアントのログに `server does not serve TCP boost` と出て、[`mqvpnctl --json status`](./mqvpnctl) の `negotiated` に `"hybrid": "refused"` と表示されます。
 
 ### サーバ
 

@@ -82,6 +82,7 @@ prov_snapshot(void *ctx, mgmt_snapshot_t *out)
     out->pid = (int64_t)getpid();
     mgmt_prov_fill_session(out, &p->obs, session_ctl_cfg(p->sctl), mgmt_obs_mono_ms(),
                            now_ms);
+    mgmt_prov_fill_negotiated(p->client, out);
     /* not server_ip_str: only setup_routes() fills it, so it is empty with ManageRoutes
      * off */
     if (p->server_addrlen > 0)

@@ -128,6 +128,17 @@ test_set_flag(void)
     CHECK(f.state == MGMT_FIELD_SET && f.value == 0);
 }
 
+/* "" until the tunnel is ready: status.get turns it into null */
+static void
+test_neg_name(void)
+{
+    CHECK(strcmp(mgmt_prov_neg_name(1, MQVPN_NEG_ON), "on") == 0);
+    CHECK(strcmp(mgmt_prov_neg_name(1, MQVPN_NEG_REFUSED), "refused") == 0);
+    CHECK(strcmp(mgmt_prov_neg_name(1, MQVPN_NEG_OFF), "off") == 0);
+    CHECK(strcmp(mgmt_prov_neg_name(0, MQVPN_NEG_ON), "") == 0);
+    CHECK(strcmp(mgmt_prov_neg_name(0, MQVPN_NEG_OFF), "") == 0);
+}
+
 static void
 test_ops_without_client(void)
 {
@@ -136,6 +147,7 @@ test_ops_without_client(void)
     mqvpn_path_info_t pi[2];
     mqvpn_client_path_stats_t ps[2];
     mgmt_reorder_stats_t rs;
+    mgmt_snapshot_t s;
     int n = -1;
 
     CHECK(mgmt_prov_client_state(NULL, &st) == MGMT_PROV_UNAVAILABLE);
@@ -145,6 +157,9 @@ test_ops_without_client(void)
     CHECK(mgmt_prov_reorder_stats(NULL, &rs) == MGMT_PROV_UNAVAILABLE);
     CHECK(mgmt_prov_timeout_message(NULL) == NULL);
     CHECK(n == -1);
+    memset(&s, 0, sizeof(s));
+    mgmt_prov_fill_negotiated(NULL, &s); /* no client: both stay "" (null) */
+    CHECK(s.negotiated_reorder[0] == '\0' && s.negotiated_hybrid[0] == '\0');
 
     mgmt_path_error_t e;
     mqvpn_path_status_t ps_st;
@@ -242,6 +257,7 @@ main(void)
     test_fill_session_copies_error();
     test_fill_session_redundant_paused();
     test_set_flag();
+    test_neg_name();
     test_ops_without_client();
     test_path_error_from();
     test_timeout_text();

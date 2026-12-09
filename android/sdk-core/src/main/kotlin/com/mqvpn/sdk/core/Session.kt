@@ -116,7 +116,11 @@ internal class Session(
         if (now - lastReorderStatsMs >= REORDER_STATS_INTERVAL_MS) {
             lastReorderStatsMs = now
             val reorder = t.getReorderStats()
-            SessionStore.publish(service) { reorderStats.value = reorder }
+            val negotiated = t.getNegotiated()
+            SessionStore.publish(service) {
+                reorderStats.value = reorder
+                this.negotiated.value = negotiated
+            }
         }
         return result
     }

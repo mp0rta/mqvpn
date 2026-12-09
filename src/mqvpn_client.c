@@ -93,6 +93,9 @@ static void cli_notify_conn_closed(mqvpn_client_t *c, cli_conn_t *conn);
 static void cli_connect_ip_scan_headers(cli_conn_t *conn,
                                         const xqc_http_headers_t *headers);
 static void cli_connect_ip_on_request_close(cli_conn_t *conn);
+#ifdef MQVPN_HYBRID_TCP_LANE_ENABLED
+static void cli_connect_tcp_note_status(mqvpn_client_t *c, cli_conn_t *conn, int status);
+#endif
 static void client_release_path_hold(mqvpn_client_t *c);
 
 /* Look up xquic per-path metrics by path_id in a stats snapshot.
@@ -195,6 +198,9 @@ struct cli_conn_s {
      * BEFORE lwip_ctx on teardown — tcp_lane will eventually own pcb aborts
      * against the still-live stack. */
     mqvpn_tcp_lane_t *tcp_lane;
+    /* A TCP-lane request on this connection was answered 501: the server does
+     * not serve the lane (status.get reports hybrid "refused"). */
+    int tcp_lane_refused;
 #endif
 };
 
@@ -818,6 +824,23 @@ mqvpn_client_test_scan_headers(mqvpn_client_t *c, const char **names, const char
     return 0;
 }
 
+#ifdef MQVPN_HYBRID_TCP_LANE_ENABLED
+MQVPN_INTERNAL
+void
+mqvpn_client_test_tcp_note_status(mqvpn_client_t *c, int status)
+{
+    if (c && c->conn) cli_connect_tcp_note_status(c, c->conn, status);
+}
+
+MQVPN_INTERNAL
+int
+mqvpn_client_test_conn_tcp_refused(const mqvpn_client_t *c)
+{
+    if (!c || !c->conn) return -1;
+    return c->conn->tcp_lane_refused;
+}
+#endif
+
 MQVPN_INTERNAL
 int
 mqvpn_client_test_conn_peer_reorder(const mqvpn_client_t *c)
@@ -1203,6 +1226,9 @@ cb_xqc_log_write(xqc_log_level_t lvl, const void *buf, size_t size, void *user_d
 
     char msg[512];
     snprintf(msg, sizeof(msg), "[xquic] %.*s", (int)size, (const char *)buf);
+    /* xquic logs these at ERROR for every failed send, EAGAIN included;
+     * path_transport_send reports send failures itself, rate-limited. */
+    if (strstr(msg, "|error send mmsg|") || strstr(msg, "|write_socket error|")) return;
     c->cbs.log(ml, msg, c->user_ctx);
 }
 
@@ -1241,9 +1267,15 @@ path_send_dead_retcode(const mqvpn_client_t *c)
     return (first_active_idx(c) >= 0) ? XQC_SOCKET_EAGAIN : XQC_SOCKET_ERROR;
 }
 
+/* A failing path is offered every burst xquic sends (it gets EAGAIN from
+ * path_send_dead_retcode and retries), so its failures are reported at most
+ * once per interval, with the count of those not reported. */
+#define PATH_SEND_FAIL_LOG_INTERVAL_US (10 * 1000000ULL)
+
 /* Offer n datagrams to the slot's transport (§ ABI 3 send contract).
  * Precondition: p->transport_attached. Folds the 0-return contract
- * violation into MQVPN_TX_FAILED (logged once per client) and accounts
+ * violation into MQVPN_TX_FAILED (logged once per client), reports FAILED
+ * results per slot at a bounded rate (above), and accounts
  * bytes_tx for the accepted prefix on both the client and the slot.*
  * The result MUST be mapped explicitly at every callsite, never handed
  * back to xquic as-is: MQVPN_TX_WOULD_BLOCK(-1) / MQVPN_TX_FAILED(-2) are
@@ -1269,10 +1301,26 @@ path_transport_send(mqvpn_client_t *c, path_entry_t *p, const mqvpn_datagram_t *
             LOG_W(c,
                   "transport: send returned 0 (contract violation), treating as FAILED");
         }
+        k = MQVPN_TX_FAILED;
+    }
+    if (k == MQVPN_TX_WOULD_BLOCK) return k;
+    if (k < 0) {
+        uint64_t now = client_now_us(c);
+        if (p->send_fail_log_at_us == 0 ||
+            now - p->send_fail_log_at_us >= PATH_SEND_FAIL_LOG_INTERVAL_US) {
+            int idx = (int)(p - c->paths);
+            if (p->send_fail_unlogged)
+                LOG_E(c, "path[%d] (%s): send failed (%u more since the last report)",
+                      idx, p->name, p->send_fail_unlogged);
+            else
+                LOG_E(c, "path[%d] (%s): send failed", idx, p->name);
+            p->send_fail_log_at_us = now;
+            p->send_fail_unlogged = 0;
+        } else {
+            p->send_fail_unlogged++;
+        }
         return path_send_failed(p);
     }
-    if (k < 0)
-        return (k == MQVPN_TX_WOULD_BLOCK) ? MQVPN_TX_WOULD_BLOCK : path_send_failed(p);
     if ((unsigned)k > n) k = (int)n; /* defensive: never trust more than offered */
     uint64_t bytes = 0;
     for (int i = 0; i < k; i++)
@@ -2528,6 +2576,19 @@ cli_connect_tcp_parse_status(xqc_http_headers_t *hdrs)
     return -1;
 }
 
+/* The status half of cli_connect_tcp_on_headers. A 501 is the server's answer
+ * to a protocol it does not serve, so a server without the lane refuses every
+ * flow with it: latched for status.get, logged once per connection. */
+static void
+cli_connect_tcp_note_status(mqvpn_client_t *c, cli_conn_t *conn, int status)
+{
+    if (status != 501) return;
+    if (!conn->tcp_lane_refused)
+        LOG_W(c, "server does not serve TCP boost (mqvpn-tcp answered 501); TCP "
+                 "connections through the tunnel are reset");
+    conn->tcp_lane_refused = 1;
+}
+
 /* mqvpn-tcp CONNECT stream: response headers gate the flow. A 2xx moves the
  * flow PENDING_STREAM -> ACTIVE (uplink may now flow); anything else is a
  * rejection routed to the lane (Task 12 does the real tcp_abort + removal;
@@ -2540,6 +2601,7 @@ cli_connect_tcp_on_headers(cli_stream_t *stream, xqc_h3_request_t *h3_request)
     if (!hdrs) return;
 
     int status = cli_connect_tcp_parse_status(hdrs);
+    cli_connect_tcp_note_status(stream->conn->client, stream->conn, status);
     if (status >= 200 && status < 300) {
         mqvpn_tcp_lane_on_stream_established(stream->conn->tcp_lane, stream);
     } else {
@@ -2686,7 +2748,6 @@ forward_inner_ip(cli_conn_t *conn, const uint8_t *pkt, size_t len)
     mqvpn_ip_dec_ttl(fwd_pkt, ip_ver);
 
     c->dgram_recv++;
-    c->bytes_rx += len;
     c->cbs.tun_output(fwd_pkt, len, c->user_ctx);
     if (fwd_pkt != stack_buf) free(fwd_pkt);
 }
@@ -4784,6 +4845,7 @@ mqvpn_client_on_socket_recv(mqvpn_client_t *c, mqvpn_path_handle_t path,
     path_entry_t *pe = find_path_by_handle(c, path);
     if (pe) {
         pe->bytes_rx += len;
+        c->bytes_rx += len;
         if (pe->local_addr_len > 0) {
             memcpy(&local_addr, &pe->local_addr, pe->local_addr_len);
             local_len = pe->local_addr_len;
@@ -5172,6 +5234,26 @@ mqvpn_client_get_reorder_stats(const mqvpn_client_t *c, mqvpn_reorder_stats_t *o
     } else {
         memset(out, 0, sizeof(*out));
     }
+    return 0;
+}
+
+int
+mqvpn_client_get_negotiated(const mqvpn_client_t *c, mqvpn_negotiated_t *out)
+{
+    if (!c || !out) return -1;
+    memset(out, 0, sizeof(*out));
+    /* both states come after the deciding 200 and after the lane is created */
+    const cli_conn_t *conn = c->conn;
+    if (!conn ||
+        (c->state != MQVPN_STATE_TUNNEL_READY && c->state != MQVPN_STATE_ESTABLISHED))
+        return 0;
+    out->valid = 1;
+    if (mqvpn_reorder_should_advertise(c->config.reorder.mode, conn->reorder_rx))
+        out->reorder = conn->peer_reorder_supported ? MQVPN_NEG_ON : MQVPN_NEG_REFUSED;
+#ifdef MQVPN_HYBRID_TCP_LANE_ENABLED
+    if (conn->tcp_lane)
+        out->hybrid = conn->tcp_lane_refused ? MQVPN_NEG_REFUSED : MQVPN_NEG_ON;
+#endif
     return 0;
 }
 
