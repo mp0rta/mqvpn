@@ -74,6 +74,8 @@ _Static_assert(MQVPN_LOG_DEBUG == 0 && MQVPN_LOG_INFO == 1 && MQVPN_LOG_WARN == 
                "MqvpnConfig.LogLevel");
 _Static_assert(MQVPN_RPROF_CELLULAR_BOND == 3 && MQVPN_RPROF_FIBER_LTE == 4,
                "MqvpnConfig.ReorderProfile");
+_Static_assert(MQVPN_NEG_OFF == 0 && MQVPN_NEG_ON == 1 && MQVPN_NEG_REFUSED == 2,
+               "negotiation: Negotiated.kt, ProviderMessage.swift");
 
 /* Android transport policy. Pushed to BOTH the core (mqvpn_config_set_udp_gso
  * in clientNew) and the bind (reactorAddPath), the way the Linux platform
