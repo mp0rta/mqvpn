@@ -1274,10 +1274,10 @@ path_transport_send(mqvpn_client_t *c, path_entry_t *p, const mqvpn_datagram_t *
             now - p->send_fail_log_at_us >= PATH_SEND_FAIL_LOG_INTERVAL_US) {
             int idx = (int)(p - c->paths);
             if (p->send_fail_unlogged)
-                LOG_W(c, "path[%d] (%s): send failed (%u more since the last report)",
+                LOG_E(c, "path[%d] (%s): send failed (%u more since the last report)",
                       idx, p->name, p->send_fail_unlogged);
             else
-                LOG_W(c, "path[%d] (%s): send failed", idx, p->name);
+                LOG_E(c, "path[%d] (%s): send failed", idx, p->name);
             p->send_fail_log_at_us = now;
             p->send_fail_unlogged = 0;
         } else {

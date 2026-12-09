@@ -4483,6 +4483,13 @@ TEST(send_failures_log_is_bounded)
     mqvpn_client_t *c = make_failing_path_client(&t, &h);
     fail_sends(c, h, 1000); /* all at one clock value */
     ASSERT_EQ(mock_log_count_containing("send failed"), 1);
+    /* at ERROR, like the xquic line it replaces: a client that logs errors
+     * only must still see that a path cannot send */
+    int at_error = 0;
+    for (int i = 0; i < g_log_n; i++)
+        if (g_log_levels[i] == MQVPN_LOG_ERROR && strstr(g_log_lines[i], "send failed"))
+            at_error++;
+    ASSERT_EQ(at_error, 1);
     mqvpn_client_destroy(c);
 }
 
