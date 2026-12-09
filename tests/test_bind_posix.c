@@ -3,8 +3,8 @@
 
 /* Contract tests for the bundled POSIX bind: constructor failure classes,
  * borrowed-fd rule, opts prefix copy / non-retention, per-scope sticky state,
- * get_stats struct_size prefix, the send-failure line once per errno, RX
- * budget accounting, the receive-queue drop count, and the once-per-process
+ * get_stats struct_size prefix, the send-failure line when the errno changes,
+ * RX budget accounting, the receive-queue drop count, and the once-per-process
  * "udp-gso: " marker (checked by the ctest wrapper on this binary's output). */
 #define _GNU_SOURCE
 #undef NDEBUG
@@ -372,9 +372,10 @@ count_batch_send_lines(mqvpn_log_level_t level, const char *msg, void *user_ctx)
 }
 
 /* A path whose interface is down fails on every burst: the hard-failure line
- * is logged once per distinct errno on the socket, not once per failure. */
+ * is logged only when the errno differs from the last one logged on the
+ * socket (A, A, B, B, A gives three lines), not once per failure. */
 static void
-test_send_failure_logged_once_per_errno(void)
+test_send_failure_logged_when_errno_changes(void)
 {
     int fd = make_udp_fd();
     void *ctx = NULL;
@@ -384,13 +385,13 @@ test_send_failure_logged_once_per_errno(void)
     struct sockaddr_in p = peer4();
     uint8_t pkt[100] = {0};
     mqvpn_datagram_t d[2] = {{pkt, sizeof(pkt)}, {pkt, sizeof(pkt)}};
-    static const int errs[] = {ENETUNREACH, ENETUNREACH, EPERM, EPERM};
-    static const int lines_after[] = {1, 1, 2, 2};
+    static const int errs[] = {ENETUNREACH, ENETUNREACH, EPERM, EPERM, ENETUNREACH};
+    static const int lines_after[] = {1, 1, 2, 2, 3};
     int lines = 0;
     mqvpn_log_fn old_fn;
     void *old_ctx;
     mqvpn_log_swap_sink(count_batch_send_lines, &lines, &old_fn, &old_ctx);
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 5; i++) {
         seam_reset();
         seam_fail_errno = errs[i];
         assert(ops->send(ctx, d, 2, (struct sockaddr *)&p, sizeof(p)) == MQVPN_TX_FAILED);
@@ -399,7 +400,7 @@ test_send_failure_logged_once_per_errno(void)
     mqvpn_log_swap_sink(old_fn, old_ctx, NULL, NULL);
     mqvpn_bind_posix_path_free(ctx);
     close(fd);
-    printf("  test_send_failure_logged_once_per_errno: OK\n");
+    printf("  test_send_failure_logged_when_errno_changes: OK\n");
 }
 
 /* Drives the sticky-scope logic. The process-wide probe + marker already
@@ -663,7 +664,7 @@ main(void)
     test_gro_unsupported_still_constructs();
     test_gro_on_udp_socket_is_consistent();
     test_send_contract_prefix_and_codes();
-    test_send_failure_logged_once_per_errno();
+    test_send_failure_logged_when_errno_changes();
     /* GSO-allowed; the probe/marker already ran in the NO_MEMORY test */
     test_server_scope_sticky_state();
     test_server_scope_table_many(); /* also GSO-allowed; no 2nd marker */

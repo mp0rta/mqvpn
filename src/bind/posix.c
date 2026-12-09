@@ -234,8 +234,9 @@ bind_send(bind_common_t *c, int *gso_disabled, int *warned, const mqvpn_datagram
          * (its single-datagram helper owned a sendto()); the client did not,
          * because this arm carries every non-batched datagram and a dead
          * interface would emit one line per packet. Logging only an errno
-         * that differs from the last one logged on this socket gives both
-         * sides each distinct reason without the spam. */
+         * that differs from the last one logged on this socket (A, B, A logs
+         * three lines) gives both sides each change of reason without the
+         * spam. */
         int e = errno;
         if (e != c->send_errno_logged) {
             c->send_errno_logged = e;
@@ -277,7 +278,8 @@ bind_send(bind_common_t *c, int *gso_disabled, int *warned, const mqvpn_datagram
      * escalate to a connection close. GSO-class errors are absorbed by the
      * sticky fallback inside mqvpn_udp_send_batch, but a path whose interface
      * is down fails here on every burst, so the same guard as the
-     * single-datagram arm applies: one line per distinct errno. */
+     * single-datagram arm applies: a line only when the errno differs from
+     * the last one logged on this socket. */
     if (send_errno != c->send_errno_logged) {
         c->send_errno_logged = send_errno;
         char errlbl[32];
