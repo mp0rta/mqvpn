@@ -1,0 +1,2 @@
+- Fix the received-data count leaving out traffic carried by TCP boost.
+- The log no longer fills with one error line per packet when a connection such as Wi-Fi cannot send.
