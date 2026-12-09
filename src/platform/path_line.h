@@ -16,9 +16,10 @@
 #include <stdio.h>
 
 /* Longest line: "path " + 20-digit handle + " (" + iface (Windows slots hold
- * up to 255 bytes) + ") -> " + status + NUL, with slack. Size every line
- * buffer with this so a long name cannot truncate the ") -> status" suffix. */
-#define PLATFORM_PATH_LINE_MAX 320
+ * up to MQVPN_CONFIG_IFNAME_MAX - 1 = 1023 bytes) + ") -> " + status + NUL,
+ * with slack. Size every line buffer with this so a long name cannot truncate
+ * the ") -> status" suffix. */
+#define PLATFORM_PATH_LINE_MAX 1088
 
 /* out = the interface for handle h: the slot of ctx p holding it, else the
  * iface of the add_path in flight (it fires path_event before the platform

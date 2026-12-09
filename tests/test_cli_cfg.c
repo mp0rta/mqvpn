@@ -653,6 +653,29 @@ test_from_json_storage_is_owned(void)
     k_cfg_source.release(cfg);
 }
 
+/* 40 Japanese characters, 120 bytes: "イーサネット" six times, then "イーサネ" */
+#define JA6  "\xe3\x82\xa4\xe3\x83\xbc\xe3\x82\xb5\xe3\x83\x8d\xe3\x83\x83\xe3\x83\x88"
+#define JA40 JA6 JA6 JA6 JA6 JA6 JA6 "\xe3\x82\xa4\xe3\x83\xbc\xe3\x82\xb5\xe3\x83\x8d"
+
+/* A path named with 40 Japanese characters is accepted, and the name and a
+ * TUN name of the same length reach the session cfg whole. */
+static void
+test_from_json_long_utf8_names(void)
+{
+    mqvpn_client_cfg_t *cfg;
+    char err[256];
+    if (from_json("{\"server_addr\":\"h:1\",\"tun_name\":\"" JA40 "\",\"paths\":[\"" JA40
+                  "\"]}",
+                  NULL, &cfg, err, sizeof(err)) != 0) {
+        fail("from_json_long_utf8_names", err);
+        return;
+    }
+    if (cfg->n_paths != 1 || strcmp(cfg->path_ifaces[0], JA40) != 0 ||
+        strcmp(cfg->tun_name, JA40) != 0)
+        fail("from_json_long_utf8_names", "a name was cut");
+    k_cfg_source.release(cfg);
+}
+
 static void
 noop_sink(mqvpn_log_level_t level, const char *msg, void *ctx)
 {
@@ -736,6 +759,7 @@ main(void)
     test_from_json_does_not_touch_log_level();
     test_from_json_keeps_process_keys();
     test_from_json_storage_is_owned();
+    test_from_json_long_utf8_names();
     test_from_json_restores_log_sink();
     printf("test_cli_cfg: %zu keys, %d failed\n", n_keys, g_fail);
     return g_fail == 0 ? 0 : 1;

@@ -96,12 +96,14 @@ run_netsh(const WCHAR *args)
     return (exit_code == 0) ? 0 : -1;
 }
 
-/* Fallback: use netsh to set DNS (via CreateProcessW, no shell) */
+/* Fallback: use netsh to set DNS (via CreateProcessW, no shell). adapter_name
+ * is UTF-8; the command stays UTF-16 from here on. */
 static int
 set_dns_netsh(const char *adapter_name, const char **servers, int n)
 {
-    WCHAR wname[256], waddr[64], args[512];
-    MultiByteToWideChar(CP_ACP, 0, adapter_name, -1, wname, 256);
+    WCHAR wname[IF_MAX_STRING_SIZE + 1], waddr[64], args[512];
+    if (mgmt_win_utf8_to_wide(adapter_name, wname, sizeof(wname) / sizeof(wname[0])) < 0)
+        return -1;
 
     /* Set primary DNS */
     MultiByteToWideChar(CP_ACP, 0, servers[0], -1, waddr, 64);
@@ -127,8 +129,9 @@ set_dns_netsh(const char *adapter_name, const char **servers, int n)
 static void
 clear_dns_netsh(const char *adapter_name)
 {
-    WCHAR wname[256], args[512];
-    MultiByteToWideChar(CP_ACP, 0, adapter_name, -1, wname, 256);
+    WCHAR wname[IF_MAX_STRING_SIZE + 1], args[512];
+    if (mgmt_win_utf8_to_wide(adapter_name, wname, sizeof(wname) / sizeof(wname[0])) < 0)
+        return;
     _snwprintf(args, 512, L"interface ip set dnsservers \"%s\" dhcp", wname);
     run_netsh(args);
 }

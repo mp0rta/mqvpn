@@ -64,12 +64,13 @@ main(void)
     platform_fmt_path_line(buf, sizeof(buf), 9, f, MQVPN_PATH_ACTIVE);
     check(buf, "path 9 (?) -> active");
 
-    /* 255-byte Windows name: the whole line, suffix included, must fit */
+    /* 768-byte Windows name (256 UTF-16 characters, 3 UTF-8 bytes each): the
+     * whole line, suffix included, must fit */
     {
         char longbuf[PLATFORM_PATH_LINE_MAX], want[PLATFORM_PATH_LINE_MAX + 8];
-        char name[256];
-        memset(name, 'x', 255);
-        name[255] = '\0';
+        char name[769];
+        memset(name, 'x', 768);
+        name[768] = '\0';
         platform_fmt_path_line(longbuf, sizeof(longbuf), 9223372036854775807LL, name,
                                MQVPN_PATH_DEGRADED);
         snprintf(want, sizeof(want), "path 9223372036854775807 (%s) -> degraded", name);

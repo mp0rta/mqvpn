@@ -584,7 +584,7 @@ or the client stops. An empty list is a valid result.
 |--------|-------------|
 | `handle` | Number that identifies the path slot in this client. Use it for `path.get`. |
 | `path_id` | The path ID inside the QUIC connection. It is also 0 when the connection has no live path for the slot. |
-| `interface` | Name of the network interface the path is bound to. On Windows the name is converted to UTF-8. |
+| `interface` | Name of the network interface the path is bound to. `""` when it is not valid UTF-8. |
 | `state` | `adding`, `active`, `degraded`, `standby`, `closed` or `unknown`. |
 | `local_address` | The address the path's socket is bound to, as `a.b.c.d:port` or `[v6]:port`. For a path bound to an interface this is the wildcard address (`0.0.0.0:56218`), not the address of the interface. `null` when unknown. |
 | `remote_address` | The server address the client resolved, with the port. `null` until resolved. |
@@ -919,13 +919,23 @@ configuration file or the command line, except:
 The object is checked as a configuration file is checked at startup. A key
 the client does not know is ignored, and some invalid values only produce a
 warning in the client log and keep their default. Strings are UTF-8. On
-Windows the interface names (`paths`, `backup_paths`, `tun_name`) are
-converted to the system code page; a name that cannot be represented in it,
-or is too long after the conversion, is refused.
+Windows the interface names (`paths`, `backup_paths`, `tun_name`) stay UTF-8
+end to end: any name Windows allows for an adapter, up to 256 UTF-16 code
+units, can be given, whatever the system code page. This API, its events and
+the client log carry the whole name, except two kinds of log line, which show
+a shortened name cut at a character boundary: the engine's own lines (those
+marked `[lib]`, such as `handshake stalled … on path[N] (…)`) show at most
+its first 15 bytes, and the `bind-winsock:` lines at most its first 63. A
+name with
+characters outside the system code page can be given here or in a
+configuration file, but not on the `mqvpn` command line. A name in
+`paths` or `backup_paths` that is longer is not refused here: the start then
+fails with 1014, as for an interface that does not exist (see below).
 
 Each `dns` entry must be an IPv4 or IPv6 address. A host name, or an address
 with a zone such as `fe80::1%eth0`, is refused. On Windows a `tun_name` that
-contains `"` is refused.
+contains `"` is refused, and so is one longer than Wintun takes, 127 UTF-16
+code units (`the TUN name cannot be longer than 127 characters on Windows`).
 
 The whole request line, `config` included, is at most 64 KiB (section 1).
 
@@ -1115,10 +1125,9 @@ receives new events with `events.subscribe`.
 - A `path.*` event is recorded when the state of a path changes. The part
   after `path.` is the new state, in the words of a path's `state` (section
   6.6). `handle` is the path's `handle`, `interface` the name of its network
-  interface (`""` when it is not known or not valid UTF-8; on Windows it is
-  converted to UTF-8), and `state` the new state. `last_error` is the path's
-  `last_error` (section 6.6) at the time of the event; it is absent when that
-  is `null`.
+  interface (`""` when it is not known or not valid UTF-8), and `state` the
+  new state. `last_error` is the path's `last_error` (section 6.6) at the time
+  of the event; it is absent when that is `null`.
 - When a connection ends with a failure (one that sets `session.last_error`),
   a `path.*` event is also recorded, with no state change, for each path whose
   `last_error` says the server did not answer on it or it could not send. Its

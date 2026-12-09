@@ -22,6 +22,9 @@
 #define MQVPN_CONFIG_MAX_PATHS 8
 #define MQVPN_CONFIG_MAX_DNS   4
 #define MQVPN_CONFIG_MAX_USERS 64
+/* A Windows adapter alias is at most 256 UTF-16 units, at most 768 UTF-8
+ * bytes. Other platforms cut to IFNAMSIZ at their own boundary. */
+#define MQVPN_CONFIG_IFNAME_MAX 1024
 _Static_assert(MQVPN_CONFIG_MAX_PATHS == MQVPN_MAX_PATHS,
                "Config path cap must equal library cap (libmqvpn.h)");
 _Static_assert(MQVPN_CONFIG_MAX_USERS == MQVPN_MAX_USERS,
@@ -29,7 +32,7 @@ _Static_assert(MQVPN_CONFIG_MAX_USERS == MQVPN_MAX_USERS,
 
 typedef struct mqvpn_file_config_s {
     /* [Interface] — common */
-    char tun_name[32];
+    char tun_name[MQVPN_CONFIG_IFNAME_MAX];
     char log_level[16];
 
     /* [Interface] — server */
@@ -73,7 +76,7 @@ typedef struct mqvpn_file_config_s {
     char client_mgmt_socket_group[33]; /* 32-char group name + NUL */
 
     /* [Multipath] */
-    char paths[MQVPN_CONFIG_MAX_PATHS][32];
+    char paths[MQVPN_CONFIG_MAX_PATHS][MQVPN_CONFIG_IFNAME_MAX];
     int path_backup[MQVPN_CONFIG_MAX_PATHS]; /* 1 = BackupPath / backup_paths */
     int n_paths;
     char scheduler[16];

@@ -11,6 +11,7 @@
 #include "libmqvpn.h" /* MQVPN_RECV_RATE_LIMIT_MAX */
 #include "mqvpn_sched_names.h"
 #include "user_spec.h"
+#include "utf8_trunc.h"
 #include "log.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -1928,10 +1929,10 @@ test_json_numeric_type_strict(void)
 static void
 test_json_string_decoding(void)
 {
-    char json[512];
-    char longname[301];
-    memset(longname, 't', 300);
-    longname[300] = '\0';
+    char longname[MQVPN_CONFIG_IFNAME_MAX + 100];
+    memset(longname, 't', sizeof(longname) - 1);
+    longname[sizeof(longname) - 1] = '\0';
+    char json[sizeof(longname) + 32];
     snprintf(json, sizeof(json), "{\"tun_name\":\"%s\"}", longname);
 
     mqvpn_file_config_t cfg;
@@ -2098,17 +2099,110 @@ test_json_reorder_rules_types(void)
 static void
 test_tun_name_max_length(void)
 {
-    char long_name[64];
-    memset(long_name, 'A', 63);
-    long_name[63] = '\0';
-    char ini[256];
+    char long_name[MQVPN_CONFIG_IFNAME_MAX + 64];
+    memset(long_name, 'A', sizeof(long_name) - 1);
+    long_name[sizeof(long_name) - 1] = '\0';
+    char ini[sizeof(long_name) + 64];
     snprintf(ini, sizeof(ini), "[Interface]\nTunName = %s\n", long_name);
     char *f = write_tmp(ini);
     mqvpn_file_config_t cfg;
     mqvpn_config_defaults(&cfg);
     ASSERT_EQ_INT(mqvpn_config_load(&cfg, f), 0, "load long TunName");
-    ASSERT_TRUE(strlen(cfg.tun_name) < 32, "TunName truncated to buffer size");
+    ASSERT_EQ_INT((int)strlen(cfg.tun_name), (int)sizeof(cfg.tun_name) - 1,
+                  "TunName truncated to buffer size");
     unlink(f);
+}
+
+/* 40 Japanese characters, 120 bytes: "イーサネット" six times, then "イーサネ" */
+#define JA6  "\xe3\x82\xa4\xe3\x83\xbc\xe3\x82\xb5\xe3\x83\x8d\xe3\x83\x83\xe3\x83\x88"
+#define JA40 JA6 JA6 JA6 JA6 JA6 JA6 "\xe3\x82\xa4\xe3\x83\xbc\xe3\x82\xb5\xe3\x83\x8d"
+
+static void
+test_long_utf8_names_survive(void)
+{
+    ASSERT_EQ_INT((int)strlen(JA40), 120, "JA40 is 120 bytes");
+
+    char *f =
+        write_tmp("[Interface]\nTunName = " JA40 "\n[Multipath]\nPath = " JA40 "\n");
+    mqvpn_file_config_t cfg;
+    mqvpn_config_defaults(&cfg);
+    ASSERT_EQ_INT(mqvpn_config_load(&cfg, f), 0, "INI long UTF-8 names: rc");
+    unlink(f);
+    ASSERT_EQ_STR(cfg.tun_name, JA40, "INI TunName kept whole");
+    ASSERT_EQ_INT(cfg.n_paths, 1, "INI Path count");
+    ASSERT_EQ_STR(cfg.paths[0], JA40, "INI Path kept whole");
+
+    mqvpn_config_defaults(&cfg);
+    ASSERT_EQ_INT(mqvpn_config_load_json_filecfg(
+                      &cfg, "{\"tun_name\":\"" JA40 "\",\"paths\":[\"" JA40
+                            "\"],\"backup_paths\":[\"" JA40 "\"]}"),
+                  0, "JSON long UTF-8 names: rc");
+    ASSERT_EQ_STR(cfg.tun_name, JA40, "JSON tun_name kept whole");
+    ASSERT_EQ_INT(cfg.n_paths, 2, "JSON path count");
+    ASSERT_EQ_STR(cfg.paths[0], JA40, "JSON paths kept whole");
+    ASSERT_EQ_STR(cfg.paths[1], JA40, "JSON backup_paths kept whole");
+}
+
+/* Truncates src into an exact-size heap buffer (ASan flags any byte outside it
+ * or past src's NUL) and checks the result and the count returned. */
+static void
+check_utf8_trunc(const char *src, size_t dstlen, const char *want, const char *msg)
+{
+    char *s = strdup(src);
+    char *d = malloc(dstlen);
+    size_t n = mqvpn_utf8_copy_trunc(d, dstlen, s);
+    ASSERT_EQ_INT((int)n, (int)strlen(want), msg);
+    ASSERT_EQ_STR(d, want, msg);
+    free(d);
+    free(s);
+}
+
+static void
+test_utf8_copy_trunc(void)
+{
+    /* "イーサネット 7": six 3-byte characters, a space and a digit */
+    const char *eth7 =
+        "\xe3\x82\xa4\xe3\x83\xbc\xe3\x82\xb5\xe3\x83\x8d\xe3\x83\x83\xe3\x83\x88 7";
+    check_utf8_trunc(eth7, 16,
+                     "\xe3\x82\xa4\xe3\x83\xbc\xe3\x82\xb5\xe3\x83\x8d\xe3\x83\x83",
+                     "eth7 into 16: five whole characters");
+    check_utf8_trunc(eth7, 15, "\xe3\x82\xa4\xe3\x83\xbc\xe3\x82\xb5\xe3\x83\x8d",
+                     "eth7 into 15: cut after 2 bytes of a 3-byte character");
+    check_utf8_trunc(eth7, 14, "\xe3\x82\xa4\xe3\x83\xbc\xe3\x82\xb5\xe3\x83\x8d",
+                     "eth7 into 14: cut after 1 byte of a 3-byte character");
+    check_utf8_trunc(eth7, 21, eth7, "eth7 exact fit");
+    check_utf8_trunc(eth7, 64, eth7, "eth7 with room to spare");
+
+    check_utf8_trunc("a\xc3\xa9", 3, "a", "cut inside a 2-byte character");
+    check_utf8_trunc("a\xc3\xa9", 4, "a\xc3\xa9", "2-byte character exact fit");
+    /* U+1F600: a 4-byte character, cut after its 1st, 2nd and 3rd byte */
+    check_utf8_trunc("ab\xf0\x9f\x98\x80", 4, "ab", "cut after 1 of 4 bytes");
+    check_utf8_trunc("ab\xf0\x9f\x98\x80", 5, "ab", "cut after 2 of 4 bytes");
+    check_utf8_trunc("ab\xf0\x9f\x98\x80", 6, "ab", "cut after 3 of 4 bytes");
+    check_utf8_trunc("ab\xf0\x9f\x98\x80", 7, "ab\xf0\x9f\x98\x80", "4-byte exact fit");
+
+    /* ASCII: the same bytes and count as snprintf("%s") */
+    const char *ascii = "Wi-Fi 2";
+    for (size_t len = 1; len <= 10; len++) {
+        char want[16];
+        snprintf(want, len, "%s", ascii);
+        check_utf8_trunc(ascii, len, want, "ASCII matches snprintf");
+    }
+    check_utf8_trunc(eth7, 1, "", "dstlen 1 gives an empty string");
+    check_utf8_trunc("", 4, "", "empty source");
+
+    char guard = 'x';
+    ASSERT_EQ_INT((int)mqvpn_utf8_copy_trunc(&guard, 0, "abc"), 0, "dstlen 0: returns 0");
+    ASSERT_TRUE(guard == 'x', "dstlen 0: writes nothing");
+
+    /* Not UTF-8 to begin with: a cut backs off over at most 3 continuation
+     * bytes, so a run of them is cut, not emptied; other bytes cut like ASCII */
+    check_utf8_trunc("\x80\x80\x80\x80\x80\x80\x80\x80", 6, "\x80\x80",
+                     "continuation bytes only");
+    check_utf8_trunc("\xff\xfe\xff\xfe", 3, "\xff\xfe", "invalid lead bytes");
+    check_utf8_trunc("ab\xe3"
+                     "cd",
+                     4, "ab\xe3", "lone lead byte before the cut");
 }
 
 static void
@@ -3509,6 +3603,8 @@ main(void)
 
     /* buffer boundary and edge case tests */
     test_tun_name_max_length();
+    test_long_utf8_names_survive();
+    test_utf8_copy_trunc();
     test_dns_exceeds_max();
     test_reconnect_interval_overflow();
     test_value_contains_equals();

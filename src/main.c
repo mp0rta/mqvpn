@@ -27,6 +27,7 @@
 #  include "platform_windows.h"
 #  include "mgmt_win_charset.h"
 #  include <winsock2.h>
+#  include <ipexport.h> /* MAX_ADAPTER_NAME: the longest name Wintun takes, + 1 */
 #elif defined(__APPLE__)
 #  include "platform_darwin.h"
 #  include "status.h"
@@ -227,6 +228,11 @@ struct cli_args {
     int status_mode;
     const char *log_file;
     int service; /* --service (Windows builds only) */
+#ifdef _WIN32
+    /* tun_name and path_ifaces as UTF-8: argv is in the ANSI code page */
+    char tun_name_buf[MQVPN_CONFIG_IFNAME_MAX];
+    char path_bufs[MQVPN_MAX_PATH_IFACES][MQVPN_CONFIG_IFNAME_MAX];
+#endif
 };
 
 /* An empty command line: nothing passed. */
@@ -245,6 +251,25 @@ cli_args_init(struct cli_args *cli)
         .manage_routes = -1,
     };
 }
+
+#ifdef _WIN32
+/* *name, from argv in the ANSI code page, as UTF-8 in buf, and *name pointed
+ * at buf. -1 after printing the error when it is longer than an adapter name or
+ * not valid in the code page (the converter does not say which). */
+static int
+win_name_arg(const char **name, char *buf, size_t len, const char *what)
+{
+    mgmt_win_acp_to_utf8(*name, buf, len);
+    if ((*name)[0] && !buf[0]) {
+        fprintf(stderr,
+                "error: %s name is too long or is not valid in the system code page\n",
+                what);
+        return -1;
+    }
+    *name = buf;
+    return 0;
+}
+#endif
 
 /* Fills *cli from argv, then applies the rules that involve only the command
  * line. Returns -1 to go on, or the exit code: 0 after --version or --help,
@@ -438,6 +463,18 @@ parse_args(int argc, char *argv[], struct cli_args *cli)
         default: usage(argv[0]); return 1;
         }
     }
+
+#ifdef _WIN32
+    /* A name outside the code page cannot be given here: the CRT has already
+     * replaced its characters. A config file or session.connect can. */
+    if (cli->tun_name && win_name_arg(&cli->tun_name, cli->tun_name_buf,
+                                      sizeof(cli->tun_name_buf), "tunnel") < 0)
+        return 1;
+    for (int i = 0; i < cli->n_paths; i++)
+        if (win_name_arg(&cli->path_ifaces[i], cli->path_bufs[i],
+                         sizeof(cli->path_bufs[i]), "interface") < 0)
+            return 1;
+#endif
 
     if (cli->service && !cli->config_path) {
         fprintf(stderr, "error: --service requires --config\n");
@@ -935,6 +972,25 @@ check_client_settings(const mqvpn_file_config_t *f, const struct eff_settings *e
         snprintf(err, errlen, "the TUN name cannot contain '\"' on Windows");
         return -1;
     }
+    /* The name is under MQVPN_CONFIG_IFNAME_MAX bytes and UTF-8 never has fewer
+     * bytes than UTF-16 units, so only invalid UTF-8 (an INI file saved in the
+     * code page; JSON is checked by the parser) fails to convert here. */
+    wchar_t wtun[MQVPN_CONFIG_IFNAME_MAX];
+    if (eff->tun_name) {
+        if (mgmt_win_utf8_to_wide(eff->tun_name, wtun, sizeof(wtun) / sizeof(wtun[0])) <
+            0) {
+            snprintf(err, errlen,
+                     "the TUN name is not valid UTF-8: save the configuration file as "
+                     "UTF-8");
+            return -1;
+        }
+        if (wcslen(wtun) >= MAX_ADAPTER_NAME) {
+            snprintf(err, errlen,
+                     "the TUN name cannot be longer than %d characters on Windows",
+                     MAX_ADAPTER_NAME - 1);
+            return -1;
+        }
+    }
 #endif
     return 0;
 }
@@ -993,69 +1049,6 @@ capture_first_error(mqvpn_log_level_t level, const char *msg, void *ctx)
     }
 }
 
-#ifdef _WIN32
-/* A string the loader takes (no embedded NUL). */
-static int
-win_plain_str(yyjson_val *v)
-{
-    return yyjson_is_str(v) && strlen(yyjson_get_str(v)) == yyjson_get_len(v);
-}
-
-static int
-win_name_to_acp(yyjson_val *v, char *dst, size_t dstlen, char *err, size_t errlen)
-{
-    char acp[MGMT_WIN_NAME_MAX];
-    if (yyjson_get_len(v) >= sizeof(acp)) {
-        snprintf(err, errlen, "interface name is too long");
-        return -1;
-    }
-    if (mgmt_win_utf8_to_acp(yyjson_get_str(v), acp, sizeof(acp)) < 0) {
-        snprintf(err, errlen,
-                 "interface name cannot be represented in the system code page");
-        return -1;
-    }
-    if (strlen(acp) >= dstlen) {
-        snprintf(err, errlen, "interface name is too long");
-        return -1;
-    }
-    memcpy(dst, acp, strlen(acp) + 1);
-    return 0;
-}
-
-/* The adapter names reach Windows in the ANSI code page, where a non-ASCII
- * name is shorter than in UTF-8, but the loader cuts the UTF-8 bytes to the
- * buffer. Converts tun_name, paths and backup_paths from the JSON itself and
- * replaces what the loader stored. Returns -1 with the reason in err. */
-static int
-win_names_to_acp(yyjson_val *root, mqvpn_file_config_t *f, char *err, size_t errlen)
-{
-    yyjson_val *tun = yyjson_obj_get(root, "tun_name");
-    if (win_plain_str(tun) &&
-        win_name_to_acp(tun, f->tun_name, sizeof(f->tun_name), err, errlen) < 0)
-        return -1;
-    /* the loader's order: "paths", then "backup_paths", up to f->n_paths names;
-     * it skips an array that holds anything but strings */
-    static const char *const keys[] = {"paths", "backup_paths"};
-    int n = 0;
-    for (int k = 0; k < 2; k++) {
-        yyjson_val *arr = yyjson_obj_get(root, keys[k]);
-        size_t i, max;
-        yyjson_val *el;
-        int ok = yyjson_is_arr(arr);
-        yyjson_arr_foreach(arr, i, max, el) ok = ok && win_plain_str(el);
-        if (!ok) continue;
-        yyjson_arr_foreach(arr, i, max, el)
-        {
-            if (n >= f->n_paths) break;
-            if (win_name_to_acp(el, f->paths[n], sizeof(f->paths[n]), err, errlen) < 0)
-                return -1;
-            n++;
-        }
-    }
-    return 0;
-}
-#endif
-
 /* from_json of k_cfg_source: the steps main() takes for a JSON --config file
  * in client mode, with an empty command line. The client_mgmt_* and log_level
  * values come from startup. */
@@ -1113,9 +1106,6 @@ client_cfg_from_json(const char *json_text, const mqvpn_client_cfg_t *startup,
                  "(\"mode\": \"server\" or \"listen\")");
         rc = -1;
     }
-#ifdef _WIN32
-    if (rc == 0) rc = win_names_to_acp(yyjson_doc_get_root(doc), &s->f, err, errlen);
-#endif
     yyjson_doc_free(doc);
 
     int port = 0;
@@ -1273,8 +1263,8 @@ run_server(const mqvpn_file_config_t *f, const struct eff_settings *eff)
 #endif
 }
 
-int
-main(int argc, char *argv[])
+static int
+run(int argc, char *argv[])
 {
 #ifdef _WIN32
     WSADATA wsa;
@@ -1359,4 +1349,19 @@ main(int argc, char *argv[])
     if (strcmp(eff.mode, "server") == 0) return run_server(&file_cfg, &eff);
     LOG_ERR("--mode must be 'client' or 'server'");
     return 1;
+}
+
+int
+main(int argc, char *argv[])
+{
+#ifdef _WIN32
+    /* log lines are UTF-8, adapter names included */
+    UINT old_cp = GetConsoleOutputCP();
+    if (old_cp != 0 && old_cp != CP_UTF8) SetConsoleOutputCP(CP_UTF8);
+    int rc = run(argc, argv);
+    if (old_cp != 0) SetConsoleOutputCP(old_cp);
+    return rc;
+#else
+    return run(argc, argv);
+#endif
 }

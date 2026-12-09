@@ -20,6 +20,9 @@
 #  include <stdio.h>
 #  include <string.h>
 
+_Static_assert(MGMT_IFACE_UTF8_MAX >= MQVPN_WIN_IFNAME_MAX,
+               "prov_snapshot copies a slot's iface into the snapshot whole");
+
 static int
 prov_client_state(void *ctx, mqvpn_client_state_t *out)
 {
@@ -89,7 +92,7 @@ prov_snapshot(void *ctx, mgmt_snapshot_t *out)
     /* client_session_start() fills server_ip_str whether or not routes are managed */
     snprintf(out->server_resolved, sizeof(out->server_resolved), "%s", p->server_ip_str);
 
-    mgmt_win_acp_to_utf8(p->tun.name, out->tun_name, sizeof(out->tun_name));
+    snprintf(out->tun_name, sizeof(out->tun_name), "%s", p->tun.name);
     out->tun_up = p->tun_up;
     if (p->tun_up) {
         out->tun_mtu = p->tun.mtu;
@@ -110,7 +113,7 @@ prov_snapshot(void *ctx, mgmt_snapshot_t *out)
         if (s->handle < 0) continue;
         d = &out->paths[out->n_paths++];
         d->handle = s->handle;
-        mgmt_win_acp_to_utf8(s->iface, d->iface, sizeof(d->iface));
+        snprintf(d->iface, sizeof(d->iface), "%s", s->iface);
         fmt_local_address(s->sock, d->local_address, sizeof(d->local_address));
         mgmt_prov_path_error(p->client, s->handle, &d->last_error);
     }

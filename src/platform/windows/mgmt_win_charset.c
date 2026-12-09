@@ -2,8 +2,8 @@
 // Copyright (c) 2026 mp0rta and mqvpn contributors
 
 /*
- * mgmt_win_charset.c — adapter names between the ANSI code page and UTF-8.
- * Depends on nothing but Win32, so tests link it alone.
+ * mgmt_win_charset.c — names and paths between UTF-8, the ANSI code page and
+ * UTF-16. Depends on nothing but Win32, so tests link it alone.
  */
 
 #ifdef _WIN32
@@ -13,8 +13,7 @@
 #  include <limits.h>
 #  include <windows.h>
 
-/* Adapter names come from the configuration, command line or file, and are only
- * passed to Wintun. */
+/* argv is in the ANSI code page (MSVC CRT); names inside the engine are UTF-8. */
 void
 mgmt_win_acp_to_utf8(const char *src, char *dst, size_t dstlen)
 {
@@ -45,6 +44,19 @@ mgmt_win_utf8_to_acp(const char *in, char *out, size_t out_len)
                             (int)out_len, NULL, utf8 ? NULL : &lossy) == 0 ||
         lossy) {
         out[0] = '\0';
+        return -1;
+    }
+    return 0;
+}
+
+int
+mgmt_win_utf8_to_wide(const char *utf8, wchar_t *out, size_t out_units)
+{
+    /* cchWideChar 0 would ask for the size instead of converting */
+    if (out_units == 0 || out_units > INT_MAX) return -1;
+    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8, -1, out,
+                            (int)out_units) == 0) {
+        out[0] = L'\0';
         return -1;
     }
     return 0;
