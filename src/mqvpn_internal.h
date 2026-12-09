@@ -14,6 +14,7 @@
 #include "reorder.h"           /* mqvpn_reorder_config_t embedded in the builder config */
 #include "hybrid/classifier.h" /* mqvpn_hybrid_config_t embedded in the builder config */
 #include "mqvpn_negotiated.h" /* mqvpn_negotiated_t, shared with the iOS bridging header */
+#include "mqvpn_path_fail.h"  /* mqvpn_path_fail_t, shared with path_entry_internal.h */
 #include <stdbool.h>
 
 /* ─── Constants ─── */
@@ -361,6 +362,10 @@ MQVPN_INTERNAL int mqvpn_client_test_force_validating_then_remove(
 MQVPN_INTERNAL int mqvpn_client_test_force_validating(mqvpn_client_t *c,
                                                       mqvpn_path_handle_t handle,
                                                       uint64_t xqc_path_id);
+/* Dispatches VALIDATION_OK (target ACTIVE) on the slot, as the validation
+ * poll does; pairs with mqvpn_client_test_force_validating. */
+MQVPN_INTERNAL void mqvpn_client_test_validation_ok(mqvpn_client_t *c,
+                                                    mqvpn_path_handle_t h);
 MQVPN_INTERNAL int mqvpn_client_test_abandon_due(mqvpn_client_t *c,
                                                  mqvpn_path_handle_t handle);
 MQVPN_INTERNAL int
@@ -511,6 +516,29 @@ MQVPN_INTERNAL int mqvpn_client_get_reorder_stats(const mqvpn_client_t *c,
  * status.get. 0: *out filled (valid may be 0). -1: NULL argument. */
 MQVPN_INTERNAL int mqvpn_client_get_negotiated(const mqvpn_client_t *c,
                                                mqvpn_negotiated_t *out);
+
+/* 1 from the handshake watchdog firing until the next connection attempt
+ * starts or the tunnel is established, unless a failure was already reported
+ * for that connection (it stays 0 then); *stalled (may be NULL) is then the
+ * handle of the path the handshake ran on. Reads fields only and drives
+ * nothing, so it is safe to call from a callback. The watchdog's close still
+ * fires tunnel_closed(MQVPN_ERR_CLOSED), not MQVPN_ERR_TIMEOUT: Android takes
+ * any other reason as terminal and stops reconnecting (SessionStateMachine.kt
+ * tunnelClosed), so the timeout travels through this getter instead. */
+MQVPN_INTERNAL int mqvpn_client_handshake_timed_out(const mqvpn_client_t *c,
+                                                    mqvpn_path_handle_t *stalled);
+
+/* Why a path did not come up or was closed (mqvpn_path_fail.h). 0: filled.
+ * -1: unknown handle or NULL (nothing written). reason is
+ * meaningful for DROPPED only; status is the path's current public status
+ * (the platform keeps no mirror of it, and mqvpn_client_get_paths() calls
+ * into xquic). Reads fields only and drives nothing, so it is safe to call
+ * from a callback. */
+MQVPN_INTERNAL int mqvpn_client_get_path_fail(const mqvpn_client_t *c,
+                                              mqvpn_path_handle_t h,
+                                              mqvpn_path_fail_t *fail,
+                                              mqvpn_platform_reason_t *reason,
+                                              mqvpn_path_status_t *status);
 
 /* Per-client snapshot of per-path reinjection TX byte counters
  * (xqc_path_metrics_t.path_send_reinject_bytes). INTERNAL — not in public

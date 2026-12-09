@@ -65,6 +65,11 @@
 #   C19  a --config file under 60 KiB whose config is over 60 KiB as sent
 #        (1e9 is sent as 1000000000.0): exit 2, code -32602, refused before
 #        sending
+#   C20  a server address that never answers: no reconnect, closed with
+#        last_error 1004, and the path that got no answer says so in a
+#        path.* event (last_error 1004) recorded before session.closed; with
+#        reconnect, every session.reconnecting carries 1004 and status.get's
+#        path has last_error 1004; the disconnect clears the session's
 #
 # Usage: sudo ./run_client_session_control_test.sh [path-to-mqvpn-binary]
 #        (mqvpnctl is looked up next to the binary)
@@ -526,6 +531,7 @@ write_json "$WORK_DIR/badiface.json" "dict($GOOD_BASE, paths=['nosuchif0'])"
 write_json "$WORK_DIR/tunfail.json" "dict($GOOD_BASE, tun_name='lo')"
 write_json "$WORK_DIR/baddns.json" "dict($GOOD_BASE, dns=['dns.example'])"
 write_json "$WORK_DIR/unreachable.json" "dict($GOOD_BASE, server_addr='10.100.0.99:4433', reconnect=False)"
+write_json "$WORK_DIR/unreachable_reconnect.json" "dict($GOOD_BASE, server_addr='10.100.0.99:4433', reconnect=True, reconnect_interval=1)"
 
 CONNECTED='r["session"]["state"] == "connected"'
 CLOSED_CLEAN='r["session"]["state"] == "closed" and r["session"]["last_error"] is None'
@@ -808,6 +814,46 @@ else
     wait "$WAIT_PID" 2>/dev/null
 fi
 check "C16 closed, no last_error" 10 "$CLOSED_CLEAN"
+
+echo ""
+echo "=== C20: a server address that never answers ==="
+# no ARP answer for .99: the handshake stalls until the watchdog gives up
+mark_events
+ctl --json connect --no-wait --config "$WORK_DIR/unreachable.json"
+N=$(py_file "$WORK_DIR/ctl.out" "r['session_generation']")
+wait_status 30 "r['session']['generation'] == $N and r['session']['state'] == 'closed'"
+echo "C20 no reconnect: status.get last_error: $(jq_status "r['session']['last_error']")"
+check "C20 no reconnect: closed with last_error 1004" 5 \
+    "r['session']['state'] == 'closed' and r['session']['last_error'] is not None and r['session']['last_error']['code'] == 1004"
+# [type, last_error code] of each path.* event with a last_error, and of the
+# session.closed, in order
+FAILED_PATHS="[[e['type'], (e['data'].get('last_error') or {}).get('code')] for e in r if e['sequence'] > ${EV_MARK} and (e['type'] == 'session.closed' or (e['type'].startswith('path.') and e['data'].get('last_error')))]"
+echo "C20 no reconnect: path.* events with a last_error, and session.closed: $(events_get && py_file "$WORK_DIR/events.json" "$FAILED_PATHS")"
+check_events "C20 no reconnect: a path.* event with last_error 1004, then session.closed" \
+    "(lambda v: len(v) >= 2 and v[-1] == ['session.closed', 1004] and all(t.startswith('path.') and c == 1004 for t, c in v[:-1]))($FAILED_PATHS)" "True"
+
+mark_events
+ctl --json connect --no-wait --config "$WORK_DIR/unreachable_reconnect.json"
+RECONNECTING="[e['data']['last_error'] for e in r if e['type'] == 'session.reconnecting' and e['sequence'] > ${EV_MARK}]"
+end=$((SECONDS + 60))
+seen=""
+while [ "$SECONDS" -lt "$end" ]; do
+    if status_get; then
+        s=$(jq_status "[r['session']['state'], r['session']['last_error']]")
+        if [ "$s" != "$seen" ]; then echo "C20 reconnect: status.get [state, last_error]: $s"; seen=$s; fi
+    fi
+    if events_get && [ "$(py_file "$WORK_DIR/events.json" "len($RECONNECTING) >= 2")" = "True" ]; then break; fi
+    sleep 0.2
+done
+echo "C20 reconnect: last_error of each session.reconnecting: $(py_file "$WORK_DIR/events.json" "$RECONNECTING")"
+check_events "C20 reconnect: two or more session.reconnecting, each with 1004" \
+    "len($RECONNECTING) >= 2 and all(e is not None and e['code'] == 1004 for e in $RECONNECTING)" "True"
+check "C20 reconnect: status.get's path has last_error 1004" 5 \
+    "any(p['last_error'] is not None and p['last_error']['code'] == 1004 for p in r['paths'])"
+echo "C20 reconnect: status.get paths [state, last_error]: $(jq_status "[[p['state'], p['last_error']] for p in r['paths']]")"
+expect_ctl "C20 disconnect exits 0" 0 - disconnect
+check "C20 closed, no last_error after the disconnect" 10 "$CLOSED_CLEAN"
+echo "C20 after the disconnect: status.get last_error: $(jq_status "r['session']['last_error']")"
 
 echo ""
 echo "=== C14: the auth key is not in events.list ==="

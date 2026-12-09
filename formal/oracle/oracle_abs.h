@@ -353,8 +353,9 @@ oracle_in_dom(const path_entry_t *p)
 /* ─── Concretization ─── */
 
 /* The canonical concrete slot of an abstract one: the abstraction's fields
- * take the constants above, the state entry is recorded (Dom item 9) and the
- * residence-warn debounce is armed. The frame fields (flags, the byte
+ * take the constants above, the state entry is recorded (Dom item 9), the
+ * residence-warn debounce is armed and a failure cause is set, so that a
+ * clear of either shows. The frame fields (flags, the byte
  * counters, srtt_ms, platform_net_id, local_addr*) stay 0: a handler that
  * reads them, or writes the 0 they already hold, is formal/cbmc/'s to catch,
  * over arbitrary slots. */
@@ -375,6 +376,7 @@ oracle_conc(const oracle_slot_t *a, path_entry_t *p)
     p->path_stable_since_us = a->stable_armed ? ORACLE_T_STABLE : 0;
     p->state_entered_at_us = ORACLE_T_ENTERED;
     p->last_residence_warn_at_us = ORACLE_T_RESIDENCE_WARN;
+    p->fail = MQVPN_PATH_FAIL_SEND;
     if (!a->released) {
         p->ops.struct_size = sizeof(p->ops);
         p->ops.send = oracle_send_stub;
@@ -446,17 +448,18 @@ oracle_canonical_add_ops(void)
 /* The frame: every path_entry_t field the FSM must not write. The others are
  * checked elsewhere — the abstract slot, the update classes, status (against
  * the row in the unit test, through path_invariant_check in both), the
- * state-entry bookkeeping, ops and ctx.
+ * state-entry bookkeeping, the failure cause (fail), ops and ctx. drop_reason
+ * is written by the client only, so it is in the frame.
  *
- * 320 is the LP64 size. The pin catches a new field that grows the struct,
+ * 328 is the LP64 size. The pin catches a new field that grows the struct,
  * not one of 4 bytes or less placed in one of its four 4-byte padding holes
  * (LP64: after local_addr_len, after flags, after recreate_retries and after
- * send_fail_unlogged at the end): such a field keeps the size and must be
+ * drop_reason at the end): such a field keeps the size and must be
  * classified here by hand. 32-bit targets lay the struct out differently, so
  * the pin applies to 64-bit builds only and the unit test still builds and
  * runs on armhf or i386. */
-_Static_assert(sizeof(void *) != 8 || sizeof(path_entry_t) == 320,
-               "path_entry_t is no longer 320 bytes (its LP64 size) - classify the new "
+_Static_assert(sizeof(void *) != 8 || sizeof(path_entry_t) == 328,
+               "path_entry_t is no longer 328 bytes (its LP64 size) - classify the new "
                "field in formal/oracle/oracle_abs.h");
 
 static inline int
@@ -469,7 +472,21 @@ oracle_frame_eq(const path_entry_t *x, const path_entry_t *y)
            x->srtt_ms == y->srtt_ms && x->bytes_tx == y->bytes_tx &&
            x->bytes_rx == y->bytes_rx &&
            x->send_fail_log_at_us == y->send_fail_log_at_us &&
-           x->send_fail_unlogged == y->send_fail_unlogged;
+           x->send_fail_unlogged == y->send_fail_unlogged &&
+           x->drop_reason == y->drop_reason;
+}
+
+/* set_path_state_with_log clears the failure cause on a state change into
+ * ACTIVE or STANDBY; nothing else within a dispatch writes it (the client
+ * sets it, and drops a SEND when a connection attempt starts, outside any
+ * dispatch). Valid for a recorded entry (Dom item 9), like the
+ * residence-warn debounce below. */
+static inline mqvpn_path_fail_t
+oracle_expected_fail(const path_entry_t *pre, const path_entry_t *post)
+{
+    int came_up = post->state != pre->state &&
+                  (post->state == PATH_LC_ACTIVE || post->state == PATH_LC_STANDBY);
+    return came_up ? MQVPN_PATH_FAIL_NONE : pre->fail;
 }
 
 /* path_mark_state_entry clears the residence-warn debounce on every state

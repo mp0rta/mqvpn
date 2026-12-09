@@ -33,6 +33,7 @@
 #  include "log.h"
 #  include "mgmt_runtime.h"
 #  include "session_ctl.h"
+#  include "mgmt_provider_common.h"
 #  include "platform/path_line.h"
 #  include "mqvpn_internal.h" /* mqvpn_config_apply_reorder (INI reorder bridge) */
 
@@ -239,7 +240,7 @@ fail:
     p->shutting_down = 1;
     /* Record it now: the disconnect reaches CLOSED at once, but tunnel_closed
      * fires only when the client is destroyed. */
-    session_ctl_on_tunnel_closed(p->sctl, MQVPN_ERR_CLOSED, 1);
+    session_ctl_on_tunnel_closed(p->sctl, MQVPN_ERR_CLOSED, 1, NULL);
     mqvpn_client_disconnect(p->client);
 }
 
@@ -247,8 +248,15 @@ static void
 cb_tunnel_closed(mqvpn_error_t reason, void *user_ctx)
 {
     platform_ctx_t *p = (platform_ctx_t *)user_ctx;
-    session_ctl_on_tunnel_closed(p->sctl, reason,
-                                 p->fatal_error == PLATFORM_FATAL_TUNNEL_SETUP);
+    int setup_failed = p->fatal_error == PLATFORM_FATAL_TUNNEL_SETUP;
+    mqvpn_path_status_t st;
+    if (session_ctl_on_tunnel_closed(p->sctl, reason, setup_failed,
+                                     mgmt_prov_timeout_message(p->client)))
+        for (int i = 0; i < p->n_paths; i++) /* no state change reports these */
+            if (mgmt_prov_path_attempt_failed(p->client, p->paths[i].handle, setup_failed,
+                                              &st))
+                mgmt_prov_record_path_event(&p->obs, p->client, p->paths[i].handle, st, 0,
+                                            p->paths[i].iface);
     LOG_INF("tunnel closed: %s", mqvpn_error_string(reason));
 }
 
@@ -315,8 +323,7 @@ cb_path_event(mqvpn_path_handle_t path, mqvpn_path_status_t status, void *user_c
     char line[PLATFORM_PATH_LINE_MAX];
     platform_fmt_path_line(line, sizeof(line), path, iface, status);
     LOG_INF("%s", line);
-    if (p->obs.events)
-        mgmt_obs_on_path_event(&p->obs, path, status, iface, mgmt_obs_now_ms());
+    mgmt_prov_record_path_event(&p->obs, p->client, path, status, 1, iface);
 }
 
 static void

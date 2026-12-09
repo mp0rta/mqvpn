@@ -38,7 +38,7 @@ static void
 error_table_no_duplicates(void)
 {
     puts("error_table_no_duplicates");
-    CHECK(cmp_error_count() == 28);
+    CHECK(cmp_error_count() == 29);
     for (size_t i = 0; i < cmp_error_count(); i++) {
         for (size_t j = i + 1; j < cmp_error_count(); j++) {
             int ci = 0, cj = 0;
@@ -66,6 +66,10 @@ error_table_pinned_values(void)
     CHECK(strcmp(cmp_error_name(1015), "MQVPN_CLIENT_SESSION_ACTIVE") == 0);
     CHECK(strcmp(cmp_error_message(1015), "session active") == 0);
     CHECK(strcmp(cmp_error_name(1008), "MQVPN_CLIENT_NO_ACTIVE_PATH") == 0);
+    CHECK(cmp_error_name(1016) &&
+          strcmp(cmp_error_name(1016), "MQVPN_CLIENT_PATH_UNUSABLE") == 0);
+    CHECK(cmp_error_message(1016) &&
+          strcmp(cmp_error_message(1016), "path unusable") == 0);
 }
 
 static void

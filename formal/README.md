@@ -303,13 +303,14 @@ checks:
 - the public status, against the row's `status` (the model's
   `Projection`, not the C function `path_public_status_from_lifecycle()`);
 - the update classes, hence the exact timer and counter values;
-- the state-entry stamp and the residence-warn debounce;
+- the state-entry stamp, the residence-warn debounce and the failure cause
+  (`fail`, cleared on a state change into ACTIVE or STANDBY);
 - the transport ops and ctx;
 - the frame: every field the FSM must not write is unchanged. A size pin on
   `path_entry_t` catches a new field that grows the struct (64-bit builds
   only; 32-bit targets lay the struct out differently). On LP64, though,
   the struct has four 4-byte padding holes, after `local_addr_len`,
-  `flags`, `recreate_retries` and `send_fail_unlogged` (the last field),
+  `flags`, `recreate_retries` and `drop_reason` (the last field),
   and a field placed in one of them must be classified by hand in
   `oracle_abs.h`;
 - `path_invariant_check()`, which pins the status to the C projection, on
@@ -360,7 +361,7 @@ cannot depend on its value. CBMC proves that:
 - both end in the same abstract state, with the same calls and update
   classes;
 - each run meets the per-run checks of the unit test (the invariant on the
-  post-state, the frame, ops/ctx, the stamps);
+  post-state, the frame, ops/ctx, the stamps, the failure cause);
 - for every such input, the undefined behaviour `run.sh` checks for (array
   bounds, pointers, signed overflow, shifts, division by zero) is absent.
 
@@ -412,8 +413,8 @@ harness, `tests/test_path_slot_oracle.c`):
 8. (update classes only) `now`, `now + backoff(r)` and the pre-state timers
    do not coincide by accident — the handlers never read timer values,
    except the stable tick, whose class fixes the comparison;
-9. (state-entry stamp and residence-warn debounce only) a recorded entry,
-   `state_entered_at_us != 0`.
+9. (state-entry stamp, residence-warn debounce and failure cause only) a
+   recorded entry, `state_entered_at_us != 0`.
 
 Items 8 and 9 guard only the checks that need them; everything else is
 proved without them. Item 9 holds for every event a slot receives after the

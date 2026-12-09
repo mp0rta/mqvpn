@@ -145,7 +145,7 @@ $ mqvpnctl events
 2026-12-04T15:39:56.031Z info path.active Path state changed to active (wlan0)
 ```
 
-Each line shows the time (UTC), how serious the event is (`info`, `warning` or `error`), the kind of event, and a short description. Events about a path end with the network interface in parentheses. A path can show `path.adding` more than once while it is being set up.
+Each line shows the time (UTC), how serious the event is (`info`, `warning` or `error`), the kind of event, and a short description. When the event has a reason, such as why a connection attempt failed, the description is followed by a colon and the reason, for example `Path did not come up: no answer from the server on this path`. Events about a path end with the network interface in parentheses. A path can show `path.adding` more than once while it is being set up.
 
 The kinds of events:
 
@@ -154,7 +154,7 @@ The kinds of events:
 | `client.started` | The client started. |
 | `session.connecting` … `session.closed` | The connection state changed. The word after `session.` is the new state, as in the `State` line of `mqvpnctl status`. |
 | `session.reconnect_scheduled` | The client could not connect, or lost the connection, and set a time to try again. |
-| `path.adding` … `path.closed` | A path changed. The word after `path.` is the new state, as in the `STATE` column of `mqvpnctl status`. |
+| `path.adding` … `path.closed` | A path changed, or a path did not come up when a connection attempt failed. The word after `path.` is the path's state, as in the `STATE` column of `mqvpnctl status`. |
 
 Options:
 

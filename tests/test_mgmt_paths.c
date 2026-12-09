@@ -144,6 +144,36 @@ test_join_by_handle_not_index(void)
     yyjson_doc_free(d);
 }
 
+/* last_error is null without a code, else the provider's code and message. */
+static void
+test_last_error(void)
+{
+    puts("test_last_error");
+    mgmt_fake_t f;
+    fake_init(&f);
+    f.n_paths = 2;
+    set_path(&f, 0, 3, "wlan0", MQVPN_PATH_PENDING);
+    set_path(&f, 1, 5, "eth0", MQVPN_PATH_CLOSED);
+    f.snap.n_paths = 2;
+    f.snap.paths[0].handle = 3;
+    f.snap.paths[1].handle = 5;
+    f.snap.paths[1].last_error.code = 1016;
+    strcpy(f.snap.paths[1].last_error.message, "interface lost its link");
+    mgmt_core_t core = {.endpoint_version = "t", .provider = mgmt_fake_provider(&f)};
+    yyjson_doc *d = call(&core, "path.list", NULL);
+    CHECK(d != NULL);
+    if (!d) return;
+    puts(g_line.buf);
+    yyjson_val *a = yyjson_obj_get(result_of(d), "paths");
+    yyjson_val *r3 = row_by_handle(a, 3), *r5 = row_by_handle(a, 5);
+    CHECK(r3 && yyjson_is_null(yyjson_obj_get(r3, "last_error")));
+    yyjson_val *le = r5 ? yyjson_obj_get(r5, "last_error") : NULL;
+    CHECK(yyjson_is_obj(le) && yyjson_obj_size(le) == 2);
+    CHECK(yyjson_get_sint(yyjson_obj_get(le, "code")) == 1016);
+    CHECK(yyjson_equals_str(yyjson_obj_get(le, "message"), "interface lost its link"));
+    yyjson_doc_free(d);
+}
+
 static void
 test_get_selects_handle_not_path_id(void)
 {
@@ -443,6 +473,7 @@ int
 main(void)
 {
     test_join_by_handle_not_index();
+    test_last_error();
     test_get_selects_handle_not_path_id();
     test_get_unknown_handle();
     test_get_bad_params();
