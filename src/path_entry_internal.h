@@ -22,7 +22,7 @@
 #define MQVPN_PATH_ENTRY_INTERNAL_H
 
 #include "libmqvpn.h"
-#include "mqvpn_internal.h" /* mqvpn_path_fail_t */
+#include "mqvpn_path_fail.h"
 #include <stdint.h>
 #ifdef _WIN32
 #  include <winsock2.h>

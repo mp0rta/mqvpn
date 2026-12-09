@@ -13,6 +13,7 @@
 #include "libmqvpn.h"
 #include "reorder.h"           /* mqvpn_reorder_config_t embedded in the builder config */
 #include "hybrid/classifier.h" /* mqvpn_hybrid_config_t embedded in the builder config */
+#include "mqvpn_path_fail.h"   /* mqvpn_path_fail_t, shared with path_entry_internal.h */
 #include <stdbool.h>
 
 /* ─── Constants ─── */
@@ -509,17 +510,8 @@ MQVPN_INTERNAL int mqvpn_client_get_reorder_stats(const mqvpn_client_t *c,
 MQVPN_INTERNAL int mqvpn_client_handshake_timed_out(const mqvpn_client_t *c,
                                                     mqvpn_path_handle_t *stalled);
 
-/* Why a path did not come up or was closed. Kept until the path becomes
- * ACTIVE or STANDBY, or its slot is reused; a SEND only until the next
- * connection attempt starts. */
-typedef enum {
-    MQVPN_PATH_FAIL_NONE = 0,
-    MQVPN_PATH_FAIL_NO_ANSWER, /* the handshake stalled with this path as primary */
-    MQVPN_PATH_FAIL_SEND,      /* the transport refused a send before the path came up */
-    MQVPN_PATH_FAIL_DROPPED,   /* the platform dropped it; *reason says why */
-} mqvpn_path_fail_t;
-
-/* 0: filled. -1: unknown handle or NULL (nothing written). reason is
+/* Why a path did not come up or was closed (mqvpn_path_fail.h). 0: filled.
+ * -1: unknown handle or NULL (nothing written). reason is
  * meaningful for DROPPED only; status is the path's current public status
  * (the platform keeps no mirror of it, and mqvpn_client_get_paths() calls
  * into xquic). Reads fields only and drives nothing, so it is safe to call
