@@ -294,7 +294,8 @@ build_pf_rules(const platform_ctx_t *p, char *buf, size_t buflen)
         APPEND("pass out quick inet6 proto udp to %s port = %d\n", p->server_ip_str,
                p->server_port);
     for (size_t i = 0; i < sizeof(KS_ICMP6_LINK) / sizeof(*KS_ICMP6_LINK); i++)
-        APPEND("pass out quick inet6 proto ipv6-icmp icmp6-type %d\n", KS_ICMP6_LINK[i]);
+        APPEND("pass out quick inet6 proto ipv6-icmp all icmp6-type %d\n",
+               KS_ICMP6_LINK[i]);
     APPEND("block drop out quick inet6\n");
 
 #undef APPEND

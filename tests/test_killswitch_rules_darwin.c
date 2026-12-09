@@ -102,7 +102,7 @@ assert_icmp6_link_passes(const char *rules, const char *msg)
     for (size_t i = 0; i < sizeof(types) / sizeof(*types); i++) {
         char line[80];
         snprintf(line, sizeof(line),
-                 "pass out quick inet6 proto ipv6-icmp icmp6-type %d\n", types[i]);
+                 "pass out quick inet6 proto ipv6-icmp all icmp6-type %d\n", types[i]);
         const char *at = strstr(rules, line);
         ASSERT_TRUE(at != NULL && block6 != NULL && at < block6, msg);
     }
