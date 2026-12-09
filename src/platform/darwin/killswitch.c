@@ -6,15 +6,15 @@
  * linux/killswitch.c (iptables).
  *
  * Blocks all outbound traffic outside the VPN tunnel via a pf anchor
- * ("com.apple/250.mqvpn") loaded through `pfctl -a <anchor> -f -`. Rule
- * semantics (allow tun / allow lo / allow UDP-to-server / drop rest, with
- * the two-axis IPv4/IPv6 family gating) are copied EXACTLY from
- * setup_killswitch() in linux/killswitch.c — this is a syntax port, not a policy change.
- * In particular the KNOWN gap is inherited as-is: a v4-only tunnel with no
- * v6 config does NOT block native v6 traffic (no utun-inet6 pass rule is
- * ever emitted in that case, so nothing here stops v6 from routing around
- * the tunnel via the host's normal v6 route). Do not fix this unilaterally
- * in a Darwin-only slice — it's a cross-platform follow-up.
+ * ("com.apple/250.mqvpn") loaded through `pfctl -a <anchor> -f -`. The
+ * policy is the one linux/killswitch.c installs, in both inet and inet6:
+ * allow lo0, the tunnel, UDP to the server (the server's address family
+ * only) and, in inet6, the ICMPv6 the link needs; drop the rest. IPv6 is
+ * blocked whether or not the tunnel carries it, so a host with native IPv6
+ * cannot route around an IPv4-only tunnel.
+ *
+ * The inet6 rules (the block on an IPv4-only tunnel, and the ICMPv6 passes)
+ * are NOT yet verified on real macOS; the items below predate them.
  *
  * VERIFIED on real macOS 26.5 (arm64) — three items, each also flagged at
  * its exact use site below:
@@ -58,6 +58,13 @@
 #include <sys/wait.h>
 
 #define MQVPN_PF_ANCHOR "com.apple/250.mqvpn"
+
+/* Without neighbour discovery the host cannot reach its IPv6 router or an
+ * on-link server at all: router solicitation, neighbour solicitation and
+ * advertisement, and the MLD reports a snooping switch needs before it
+ * delivers solicitations to us (RFC 4890 section 4.4.1). The same types as
+ * linux/killswitch.c. */
+static const int KS_ICMP6_LINK[] = {133, 135, 136, 131, 143};
 
 /* ------------------------------------------------------------------ */
 /* exec helpers — twins of routing.c's run_route_cmd / dns.c's         */
@@ -232,41 +239,22 @@ run_pfctl_capture(const char *const argv[], char *out, size_t outlen)
 /* rule text builder                                                    */
 /* ------------------------------------------------------------------ */
 
-/* Builds the pf ruleset text for the anchor, replicating
- * linux/killswitch.c's iptables OUTPUT chain family gating exactly (see
- * the file header). pf's `quick` keyword makes each anchor a first-match-
- * wins list, so every "pass" line for a family MUST precede that family's
- * trailing "block" line; the relative order *among* the pass lines is
- * otherwise inert (lo0/tun/server-udp match disjoint traffic), so this
- * builder always emits them as: lo0 pass, [tun pass], [server pass],
- * block — same shape for both inet and inet6.
+/* Builds the pf ruleset text for the anchor. pf's `quick` keyword makes
+ * the anchor a first-match-wins list, so every "pass" line for a family
+ * precedes that family's trailing "block" line; the pass lines match
+ * disjoint traffic, so their relative order does not matter.
  *
- * inet (v4) is unconditional: lo0 pass, tun pass, [server pass iff the
- * server is v4], block.
- *
- * inet6 is emitted only when `is_v6` (server is v6) or `has_v6` (tunnel
- * carries v6) — this single guarded block is algebraically equivalent to
- * the Linux code's two separately-triggered branches (verified case by
- * case against setup_killswitch() in linux/killswitch.c; see the gating truth table in
- * the task report / commit message):
- *   - the tun pass line is gated on `has_v6` alone (Linux's
- *     "IPv6 data plane TUN rule" block in setup_killswitch());
- *   - the server pass line is gated on `is_v6` alone (Linux's
- *     `else { ip6tables ... }` branch of setup_killswitch());
- *   - lo0 pass + block are gated on `is_v6 || has_v6`: Linux emits them
- *     unconditionally inside the is_v6 branch, and
- *     AGAIN inside the has_v6 branch but only `if (!is_v6)`
- *     — so across all four (is_v6, has_v6)
- *     combinations they appear exactly once whenever is_v6 OR has_v6 is
- *     true, and never when both are false.
+ * Both families are always emitted: lo0 pass, tun pass, server pass, block.
+ * The server pass appears only in the server's family, and the inet6 tun
+ * pass only when the tunnel carries IPv6 (`has_v6`). inet6 also passes the
+ * ICMPv6 in KS_ICMP6_LINK.
  *
  * Uses a plain host match ("to <ip>") rather than Linux's explicit
  * "<ip>/<prefix>" CIDR for the server exception — pf's `to <addr>` with no
- * mask already matches that single host only (default /32 or /128), so
- * this is a syntax simplification, not a policy change.
+ * mask already matches that single host only (default /32 or /128).
  *
- * Returns 0 on success, -1 if `buf` was too small (defensive; ~1024 bytes
- * is generous for the <= 8 lines this ever produces).
+ * Returns 0 on success, -1 if `buf` was too small (defensive; the longest
+ * ruleset is about 600 bytes).
  */
 static int
 build_pf_rules(const platform_ctx_t *p, char *buf, size_t buflen)
@@ -300,14 +288,15 @@ build_pf_rules(const platform_ctx_t *p, char *buf, size_t buflen)
                p->server_port);
     APPEND("block drop out quick inet\n");
 
-    if (is_v6 || p->has_v6) {
-        APPEND("pass out quick on lo0 inet6\n");
-        if (p->has_v6) APPEND("pass out quick on %s inet6\n", p->tun.name);
-        if (is_v6)
-            APPEND("pass out quick inet6 proto udp to %s port = %d\n", p->server_ip_str,
-                   p->server_port);
-        APPEND("block drop out quick inet6\n");
-    }
+    APPEND("pass out quick on lo0 inet6\n");
+    if (p->has_v6) APPEND("pass out quick on %s inet6\n", p->tun.name);
+    if (is_v6)
+        APPEND("pass out quick inet6 proto udp to %s port = %d\n", p->server_ip_str,
+               p->server_port);
+    for (size_t i = 0; i < sizeof(KS_ICMP6_LINK) / sizeof(*KS_ICMP6_LINK); i++)
+        APPEND("pass out quick inet6 proto ipv6-icmp all icmp6-type %d\n",
+               KS_ICMP6_LINK[i]);
+    APPEND("block drop out quick inet6\n");
 
 #undef APPEND
     return 0;
