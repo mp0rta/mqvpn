@@ -907,9 +907,11 @@ warning in the client log and keep their default. Strings are UTF-8. On
 Windows the interface names (`paths`, `backup_paths`, `tun_name`) stay UTF-8
 end to end: any name Windows allows for an adapter, up to 256 UTF-16 code
 units, can be given, whatever the system code page. This API, its events and
-the client log carry the whole name, except the engine's own log lines (those
-marked `[lib]`, such as `handshake stalled … on path[N] (…)`), which
-show at most its first 15 bytes, cut at a character boundary. A name with
+the client log carry the whole name, except two kinds of log line, which show
+a shortened name cut at a character boundary: the engine's own lines (those
+marked `[lib]`, such as `handshake stalled … on path[N] (…)`) show at most
+its first 15 bytes, and the `bind-winsock:` lines at most its first 63. A
+name with
 characters outside the system code page can be given here or in a
 configuration file, but not on the `mqvpn` command line. A name in
 `paths` or `backup_paths` that is longer is not refused here: the start then
