@@ -504,7 +504,8 @@ MQVPN_INTERNAL int mqvpn_client_get_reorder_stats(const mqvpn_client_t *c,
                                                   mqvpn_reorder_stats_t *out);
 
 /* 1 from the handshake watchdog firing until the next connection attempt
- * starts or the tunnel is established; *stalled (may be NULL) is then the
+ * starts or the tunnel is established, unless a failure was already reported
+ * for that connection (it stays 0 then); *stalled (may be NULL) is then the
  * handle of the path the handshake ran on. Reads fields only and drives
  * nothing, so it is safe to call from a callback. The watchdog's close still
  * fires tunnel_closed(MQVPN_ERR_CLOSED), not MQVPN_ERR_TIMEOUT: Android takes
