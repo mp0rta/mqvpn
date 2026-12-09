@@ -35,11 +35,15 @@ client_log(struct mqvpn_client_s *c, mqvpn_log_level_t level, const char *fmt, .
     (void)level;
     (void)fmt;
 }
+/* What the last path event saw: the platform reads the cause from it. */
+static int g_fired;
+static mqvpn_path_fail_t g_fired_fail;
 void
 path_fsm_fire_path_event(struct mqvpn_client_s *c, const path_entry_t *p)
 {
     (void)c;
-    (void)p;
+    g_fired++;
+    g_fired_fail = p->fail;
 }
 
 /* A slot that still owes an ops.release(). Callers that need it to look
@@ -537,6 +541,8 @@ test_entry_init_satisfies_closed_free_invariant(void)
     assert(p.transport_attached == 0);
     assert(p.transport_released == 1);
     assert(p.transport_ctx == NULL);
+    assert(p.fail == MQVPN_PATH_FAIL_NONE &&
+           p.drop_reason == MQVPN_PLATFORM_REASON_UNKNOWN);
     path_invariant_check(&p);
     printf("  test_entry_init_satisfies_closed_free_invariant: OK\n");
 }
@@ -935,6 +941,30 @@ test_conn_reset_frees_released_dropped_slot(void)
     assert(p.recreate_retries == 0);
 }
 
+/* A path that came up has no failure to report: path.active / path.standby
+ * must not carry the cause of an earlier attempt. */
+static void
+test_fail_cleared_before_active_event(void)
+{
+    const path_lifecycle_t target[] = {PATH_LC_ACTIVE, PATH_LC_STANDBY};
+    for (int i = 0; i < 2; i++) {
+        path_entry_t p = {0};
+        p.state = PATH_LC_VALIDATING;
+        p.status = MQVPN_PATH_PENDING;
+        p.transport_attached = 1;
+        p.xquic_path_live = 1;
+        p.fail = MQVPN_PATH_FAIL_SEND;
+        g_fired = 0;
+        g_fired_fail = (mqvpn_path_fail_t)-1;
+        path_event_ctx_t ctx = {.now_us = 1000, .validated_target = target[i]};
+        path_on_event(NULL, &p, PATH_EVENT_VALIDATION_OK, &ctx);
+        assert(p.state == target[i]);
+        assert(g_fired == 1);
+        assert(g_fired_fail == MQVPN_PATH_FAIL_NONE);
+    }
+    printf("  test_fail_cleared_before_active_event: OK\n");
+}
+
 /* Spec sec 6.3: after 30s ACTIVE/STANDBY residency triggers the retry-reset,
  * the timer MUST re-arm to `now` so subsequent 30s windows continue to fire.
  * Pre-fix code wrote `path_stable_since_us = 0` which disarmed the timer
@@ -1043,6 +1073,7 @@ main(void)
     printf("  test_conn_reset_frees_released_dropped_slot: OK\n");
     test_stable_reset_rearms_timer();
     printf("  test_stable_reset_rearms_timer: OK\n");
+    test_fail_cleared_before_active_event();
     printf("PASS\n");
     return 0;
 }

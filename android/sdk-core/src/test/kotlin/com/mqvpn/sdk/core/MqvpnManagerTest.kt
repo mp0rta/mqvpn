@@ -6,6 +6,8 @@ package com.mqvpn.sdk.core
 import android.os.ParcelFileDescriptor
 import com.mqvpn.sdk.core.model.MqvpnConfig
 import com.mqvpn.sdk.core.model.MqvpnState
+import com.mqvpn.sdk.core.model.Negotiated
+import com.mqvpn.sdk.core.model.Negotiation
 import com.mqvpn.sdk.core.model.PathInfo
 import com.mqvpn.sdk.core.model.ReconnectInfo
 import com.mqvpn.sdk.core.model.ReorderStats
@@ -89,12 +91,14 @@ class MqvpnManagerTest {
         SessionStore.state.value = MqvpnState.Reconnecting(ReconnectInfo(3))
         SessionStore.stats.value = VpnStats(bytesTx = 7)
         SessionStore.paths.value = listOf(path)
+        SessionStore.negotiated.value = Negotiated(Negotiation.ON, Negotiation.OFF)
 
         val late = MqvpnManager(RuntimeEnvironment.getApplication())
 
         assertEquals(MqvpnState.Reconnecting(ReconnectInfo(3)), late.vpnState.value)
         assertEquals(VpnStats(bytesTx = 7), late.stats.value)
         assertEquals(listOf(path), late.paths.value)
+        assertEquals(Negotiated(Negotiation.ON, Negotiation.OFF), late.negotiated.value)
     }
 
     private class TestVpnService : MqvpnVpnService() {

@@ -305,6 +305,44 @@ test_status_scheduler_applied_null(void)
 }
 
 static void
+test_status_negotiated(void)
+{
+    puts("test_status_negotiated");
+    mgmt_fake_t f;
+    fake_init(&f);
+    strcpy(f.snap.negotiated_reorder, "refused");
+    strcpy(f.snap.negotiated_hybrid, "on");
+    mgmt_core_t core = {.endpoint_version = "9.9.9-test",
+                        .provider = mgmt_fake_provider(&f)};
+    yyjson_doc *d = status_req(&core);
+    CHECK(d != NULL);
+    if (!d) return;
+    yyjson_val *n = path(result_of(d), "negotiated", NULL);
+    CHECK(yyjson_equals_str(yyjson_obj_get(n, "reorder"), "refused"));
+    CHECK(yyjson_equals_str(yyjson_obj_get(n, "hybrid"), "on"));
+    yyjson_doc_free(d);
+}
+
+/* "" (tunnel not ready, or no client) -> both members null, not absent */
+static void
+test_status_negotiated_null(void)
+{
+    puts("test_status_negotiated_null");
+    mgmt_fake_t f;
+    fake_init(&f);
+    mgmt_core_t core = {.endpoint_version = "9.9.9-test",
+                        .provider = mgmt_fake_provider(&f)};
+    yyjson_doc *d = status_req(&core);
+    CHECK(d != NULL);
+    if (!d) return;
+    yyjson_val *n = path(result_of(d), "negotiated", NULL);
+    CHECK(yyjson_is_obj(n));
+    CHECK(yyjson_is_null(yyjson_obj_get(n, "reorder")));
+    CHECK(yyjson_is_null(yyjson_obj_get(n, "hybrid")));
+    yyjson_doc_free(d);
+}
+
+static void
 test_status_no_provider(void)
 {
     puts("test_status_no_provider");
@@ -599,6 +637,8 @@ main(void)
     test_status_bool_fields();
     test_status_redundant_paused();
     test_status_scheduler_applied_null();
+    test_status_negotiated();
+    test_status_negotiated_null();
     test_status_no_provider();
     test_status_last_error_is_cmp_code();
     test_status_no_secret();

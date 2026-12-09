@@ -9,6 +9,7 @@ import android.net.VpnService
 import androidx.annotation.MainThread
 import com.mqvpn.sdk.core.model.MqvpnConfig
 import com.mqvpn.sdk.core.model.MqvpnState
+import com.mqvpn.sdk.core.model.Negotiated
 import com.mqvpn.sdk.core.model.PathInfo
 import com.mqvpn.sdk.core.model.ReorderStats
 import com.mqvpn.sdk.core.model.VpnStats
@@ -28,6 +29,7 @@ class MqvpnManager(private val context: Context) {
     val stats: StateFlow<VpnStats> = SessionStore.stats.asStateFlow()
     val paths: StateFlow<List<PathInfo>> = SessionStore.paths.asStateFlow()
     val reorderStats: StateFlow<ReorderStats> = SessionStore.reorderStats.asStateFlow()
+    val negotiated: StateFlow<Negotiated> = SessionStore.negotiated.asStateFlow()
 
     /**
      * Prepare VPN permission. Returns null if already granted,

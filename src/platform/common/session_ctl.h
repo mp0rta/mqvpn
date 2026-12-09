@@ -62,10 +62,13 @@ void session_ctl_connect_startup(session_ctl_t *sc);
  * from CLOSED (a new client starts in IDLE, which would read "starting"). */
 void session_ctl_on_state(session_ctl_t *sc, mqvpn_client_state_t old_s,
                           mqvpn_client_state_t new_s);
-/* setup_failed: the platform aborted the tunnel setup (reported as 1003). A
- * requested close records nothing. */
-void session_ctl_on_tunnel_closed(session_ctl_t *sc, mqvpn_error_t reason,
-                                  int setup_failed);
+/* setup_failed: the platform aborted the tunnel setup (reported as 1003).
+ * timeout_msg: NULL, or the message of a handshake that timed out (a
+ * MQVPN_ERR_CLOSED reason is then reported as 1004 with it). A requested
+ * close records nothing. Returns 1 when a failure was recorded (not a
+ * requested close), else 0. */
+int session_ctl_on_tunnel_closed(session_ctl_t *sc, mqvpn_error_t reason,
+                                 int setup_failed, const char *timeout_msg);
 void session_ctl_on_reconnect_scheduled(session_ctl_t *sc, int delay_sec);
 void session_ctl_on_redundant(session_ctl_t *sc, int paused);
 

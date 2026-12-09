@@ -115,6 +115,12 @@ mgmt_obs_on_closed(mgmt_obs_t *o, mqvpn_error_t reason)
 }
 
 void
+mgmt_obs_on_handshake_timeout(mgmt_obs_t *o, const char *message)
+{
+    set_error(o, CMP_E_SERVER_UNREACHABLE, message);
+}
+
+void
 mgmt_obs_session_reset(mgmt_obs_t *o)
 {
     o->s = (mgmt_obs_session_t){0};
@@ -162,19 +168,28 @@ mgmt_obs_on_reconnect_scheduled(mgmt_obs_t *o, int delay_sec, uint64_t mono_ms,
 
 void
 mgmt_obs_on_path_event(mgmt_obs_t *o, mqvpn_path_handle_t handle,
-                       mqvpn_path_status_t status, const char *iface_utf8,
-                       uint64_t wall_ms)
+                       mqvpn_path_status_t status, int changed, const char *iface_utf8,
+                       const mgmt_path_error_t *err, uint64_t wall_ms)
 {
     const char *name = mgmt_path_state_name(status);
     if (!o->events) return;
     char type[MGMT_EVENT_TYPE_MAX], msg[MGMT_EVENT_MSG_MAX];
     snprintf(type, sizeof(type), "path.%s", name);
-    snprintf(msg, sizeof(msg), "Path state changed to %s", name);
+    /* never the reason: consumers append data.last_error.message themselves */
+    if (changed)
+        snprintf(msg, sizeof(msg), "Path state changed to %s", name);
+    else
+        snprintf(msg, sizeof(msg), "Path did not come up");
     yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
     yyjson_mut_val *data = d ? yyjson_mut_obj(d) : NULL;
+    yyjson_mut_val *le;
     if (data && !(yyjson_mut_obj_add_sint(d, data, "handle", handle) &&
                   mgmt_add_str(d, data, "interface", iface_utf8 ? iface_utf8 : "") &&
-                  yyjson_mut_obj_add_str(d, data, "state", name)))
+                  yyjson_mut_obj_add_str(d, data, "state", name) &&
+                  (!err || !err->code ||
+                   ((le = yyjson_mut_obj_add_obj(d, data, "last_error")) &&
+                    yyjson_mut_obj_add_sint(d, le, "code", err->code) &&
+                    mgmt_add_str(d, le, "message", err->message)))))
         data = NULL;
     emit_with(o, wall_ms,
               status == MQVPN_PATH_DEGRADED || status == MQVPN_PATH_CLOSED

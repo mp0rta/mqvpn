@@ -466,6 +466,7 @@ check_row(size_t i, const oracle_row_t *row)
     }
     expect_eq(p.last_residence_warn_at_us, oracle_expected_residence_warn(&pre, &p),
               "last_residence_warn_at_us");
+    expect_eq(p.fail, oracle_expected_fail(&pre, &p), "fail");
     expect(oracle_frame_eq(&pre, &p), "a field outside the FSM changed");
     /* The whole invariant on every post-state, STABLE_TICK's included
      * (path_fsm_tick_confirm_stable does not check it itself). */

@@ -19,6 +19,7 @@
 #include <stdint.h>
 
 struct mgmt_events;
+struct mgmt_path_error; /* mgmt_path_error_t, mgmt_provider.h */
 
 typedef struct { /* everything that belongs to one session */
     uint64_t connected_mono_ms, next_retry_mono_ms;
@@ -57,11 +58,17 @@ void mgmt_obs_on_state(mgmt_obs_t *o, mqvpn_client_state_t old_s,
                        mqvpn_client_state_t new_s, uint64_t mono_ms, uint64_t wall_ms);
 /* Records a non-OK reason as its CMP code and libmqvpn's text for it. */
 void mgmt_obs_on_closed(mgmt_obs_t *o, mqvpn_error_t reason);
+/* The server never answered the handshake: records 1004 with message. */
+void mgmt_obs_on_handshake_timeout(mgmt_obs_t *o, const char *message);
 void mgmt_obs_on_reconnect_scheduled(mgmt_obs_t *o, int delay_sec, uint64_t mono_ms,
                                      uint64_t wall_ms);
-/* Path status change; iface_utf8 may be NULL or not valid UTF-8 (reported as ""). */
+/* Path status change, or with changed = 0 the report of a path that did not
+ * come up in a failed attempt (no state change); iface_utf8 may be NULL or not
+ * valid UTF-8 (reported as "").
+ * err: the path's last_error; NULL or code 0 = none (no data.last_error). */
 void mgmt_obs_on_path_event(mgmt_obs_t *o, mqvpn_path_handle_t handle,
-                            mqvpn_path_status_t status, const char *iface_utf8,
+                            mqvpn_path_status_t status, int changed,
+                            const char *iface_utf8, const struct mgmt_path_error *err,
                             uint64_t wall_ms);
 /* Redundant mode stopped (paused != 0) or resumed copies. Records a
  * multipath.redundant_paused / _resumed event when the value changes. */

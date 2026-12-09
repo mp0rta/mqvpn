@@ -254,6 +254,10 @@ mgmt_status_get(mgmt_call_t *c, yyjson_mut_val **result)
               yyjson_mut_obj_add_sint(d, o, "standby_path_count", cnt.standby) &&
               add_bool_field(d, o, "redundant_paused", sn.redundant_paused));
 
+    o = sub_obj(d, r, "negotiated");
+    OK_OR_OOM(o && mgmt_add_str_or_null(d, o, "reorder", sn.negotiated_reorder) &&
+              mgmt_add_str_or_null(d, o, "hybrid", sn.negotiated_hybrid));
+
     OK_OR_OOM(yyjson_mut_obj_add_val(d, r, "paths", paths));
     *result = r;
     return 0;

@@ -5,6 +5,8 @@ package com.mqvpn.sdk.core
 
 import com.mqvpn.sdk.core.model.MqvpnError
 import com.mqvpn.sdk.core.model.MqvpnState
+import com.mqvpn.sdk.core.model.Negotiated
+import com.mqvpn.sdk.core.model.Negotiation
 import com.mqvpn.sdk.core.model.ReconnectInfo
 import com.mqvpn.sdk.core.model.VpnStats
 import org.junit.Assert.assertEquals
@@ -41,6 +43,19 @@ class SessionStoreTest {
         assertEquals(VpnStats(bytesTx = 7), SessionStore.stats.value)
         assertTrue(SessionStore.publish(replacement) {})
         SessionStore.retire(replacement)
+    }
+
+    @Test
+    fun negotiated_isPublished_thenUnknownAgainWhenTheSessionEnds() {
+        val sampled = Negotiated(Negotiation.ON, Negotiation.REFUSED)
+        SessionStore.claim(old)
+        assertTrue(SessionStore.publish(old) { negotiated.value = sampled })
+        assertEquals(sampled, SessionStore.negotiated.value)
+
+        SessionStore.publish(old) { resetMetrics() } // what Session.close() publishes
+
+        assertEquals(Negotiated(null, null), SessionStore.negotiated.value)
+        SessionStore.retire(old)
     }
 
     @Test

@@ -199,9 +199,9 @@ before a successful hello returns `handshake required` (-32001).
 ## 5. Error Codes
 
 Codes -32700 to -32600 and -32602, -32603 are the JSON-RPC 2.0 codes. Codes -32000 to -32006 are
-protocol errors of CMP. Codes 1000 to 1015 describe the state of the client; they
-are the codes used in `session.last_error` and in the domain errors of
-section 6.
+protocol errors of CMP. Codes 1000 to 1016 describe the state of the client; they
+are the codes used in `session.last_error`, in a path's `last_error` and in the
+domain errors of section 6.
 
 | Code   | Name (`data.name` is `MQVPN_CLIENT_` + this) | Default message |
 |--------|---------------------------|-----------------|
@@ -233,8 +233,9 @@ section 6.
 | 1013   | `PROTOCOL_UNSUPPORTED`    | protocol unsupported |
 | 1014   | `ENGINE_FAILED`           | engine failed |
 | 1015   | `SESSION_ACTIVE`          | session active |
+| 1016   | `PATH_UNUSABLE`           | path unusable |
 
-The table has 28 codes. An endpoint sends only some of them today:
+The table has 29 codes. An endpoint sends only some of them today:
 
 - **Protocol errors sent by the endpoint:** -32700, -32600, -32601, -32602,
   -32603, -32000 (a reply that would exceed 256 KiB is replaced by this error),
@@ -248,9 +249,11 @@ The table has 28 codes. An endpoint sends only some of them today:
 - **1000** is the only domain error of the event methods. The read methods
   return **1000 and 1009** (section 6). The session methods return **1001,
   1002 and 1015** (section 6.14).
-- **1003, 1005, 1006, 1007, 1012, 1013, 1014** appear in `session.last_error`
-  of the current client (section 7). **1004** is reserved for it: the current
-  client does not set it, and a client of this API must still handle it.
+- **1003, 1004, 1005, 1006, 1007, 1012, 1013, 1014** appear in
+  `session.last_error` of the current client (section 7). 1004 is sent when a
+  connection attempt's handshake does not finish in time.
+- **1004 and 1016** appear in a path's `last_error` (section 6.6). 1016
+  appears only there.
 - **1008, 1010, 1011** are defined and not sent by any current client.
 
 ---
@@ -371,7 +374,7 @@ No parameters. The result, taken from a client with two active paths:
     }
   },
   "traffic": {
-    "rx_bytes": 1680,
+    "rx_bytes": 2843,
     "tx_bytes": 9946,
     "dgram_sent": 20,
     "dgram_recv": 20,
@@ -388,6 +391,10 @@ No parameters. The result, taken from a client with two active paths:
     "active_path_count": 2,
     "standby_path_count": 0,
     "redundant_paused": null
+  },
+  "negotiated": {
+    "reorder": "off",
+    "hybrid": "off"
   },
   "paths": [
     {
@@ -452,6 +459,7 @@ Members:
 | `multipath.congestion_control` | Configured congestion controller name. |
 | `multipath.configured_path_count`, `active_path_count`, `standby_path_count` | Number of entries in `paths`, and how many of them are `active` and `standby`. |
 | `multipath.redundant_paused` | `null` when redundant mode (`[Multipath] Redundant`) is off. Otherwise `true` while the client sends each packet once because no path can carry the traffic alone, and `false` while it sends copies on every path. When `session.state` changes to or from `connected`, it returns to `false` with no event (section 8.2). |
+| `negotiated` | `reorder` (the reorder buffer, `[Reorder]`) and `hybrid` (the hybrid TCP lane, `[Hybrid]`) on the current connection, each `"on"`, `"refused"` or `"off"`. `reorder` is `off` when the client did not ask for it, `refused` when it asked and the server did not accept (reorder off on the server, or a server that speaks another version of it), and `on` when the server accepted. `hybrid` is `off` when the connection has no TCP lane: `[Hybrid]` is off, `Tcp = raw`, or the client was built without the lane or could not create it. The TCP lane is not negotiated: `on` means only that the server has not refused it so far. Against a server that does not serve TCP boost, each TCP connection through the lane is reset (the server answers its request with status 501), and `hybrid` reads `refused` from the first one until the connection ends. Both members are `null` unless `session.state` is `tunnel_ready` or `connected`. |
 | `paths` | The same objects as `path.list` (section 6.5). Empty when there is no client. |
 
 A name that is not valid UTF-8 (`server.host`, `tunnel.name`, a path's `interface`) is reported as `""`.
@@ -584,10 +592,14 @@ or the client stops. An empty list is a valid result.
 | `cwnd_bytes`, `bytes_in_flight` | Congestion window and bytes sent but not yet acknowledged. |
 | `rx_bytes`, `tx_bytes` | Bytes received and sent on the path. |
 | `pkt_sent`, `pkt_recv`, `pkt_lost` | Packet counts of the path. |
-| `last_error` | Always `null`. Reserved for a per-path error. |
+| `last_error` | `null`, or `{"code": <number>, "message": "<text>"}`: the reason the path did not come up or was closed. 1004 `SERVER_UNREACHABLE` when the server did not answer on this path in time (message `no answer from the server on this path`), 1016 `PATH_UNUSABLE` when the path could not send or its interface went away (message `could not send on this interface`, `interface is down`, `interface lost its link`, `interface lost its address`, `interface was removed` or `interface is not usable`). Cleared when the path becomes `active` or `standby`; `could not send on this interface` is also cleared when the next connection attempt starts. |
 
 The per-path counters and the session counters of `traffic` are counted
-separately; do not expect them to add up.
+separately. The per-path counters count application packets only and are
+those of the path's QUIC path: a `closed` path stays in the list, but its
+counters read 0 once the QUIC connection has removed that QUIC path, and a
+path that comes back counts from 0 again. So the session counters are at
+least the sum over the paths, and both grow together.
 
 **Errors**
 
@@ -603,7 +615,7 @@ No parameters.
 
 ```json
 {
-  "rx_bytes": 1680,
+  "rx_bytes": 2843,
   "tx_bytes": 9946,
   "dgram_sent": 20,
   "dgram_recv": 20,
@@ -625,6 +637,9 @@ datagrams per send call.
 `rx_bytes`, `tx_bytes`, `dgram_sent`, `dgram_recv`, `dgram_lost` and
 `dgram_acked` are cumulative counters of the session. They are the first six
 members of `stats.get` and the members of `traffic` in `status.get`.
+`rx_bytes` and `tx_bytes` count the UDP payload received from and handed to
+the sockets of every path, for every kind of traffic (datagram, TCP boost,
+handshake and acknowledgements).
 
 ### 6.9 `stats.hybrid`
 
@@ -971,8 +986,9 @@ Each session start has a number, its generation. `session.generation` in
 Each start, by `session.connect` or `session.reconnect`, begins a new session:
 
 - `session.last_error`, `session.reconnect_count`, `session.connected_at`,
-  `session.uptime_seconds`, `session.next_retry_at` and
-  `multipath.scheduler.applied` start again from their empty values.
+  `session.uptime_seconds`, `session.next_retry_at`,
+  `multipath.scheduler.applied` and `negotiated` start again from their empty
+  values.
 - `client_process.uptime_seconds` and the event log (section 8), with its
   `sequence` numbers, carry on.
 
@@ -1028,18 +1044,19 @@ failure, even with reconnection enabled.
 | Code | Cause |
 |------|-------|
 | 1003 `TUN_UNAVAILABLE` | The tunnel could not be set up on this machine (message `tunnel setup failed`). |
+| 1004 `SERVER_UNREACHABLE` | A connection attempt ended because its connection handshake did not finish in time, for example because nothing answers at the server address or no path reaches it (message `handshake timed out: no answer from the server`). When the path the handshake was on could not send or its interface went away, the message is instead `handshake timed out: ` followed by that path's `last_error` message (section 6.6), for example `handshake timed out: interface is down`. With reconnect on, each attempt that ends this way reports it in the `session.reconnecting` that follows. |
 | 1005 `DNS_RESOLUTION_FAILED` | A session start could not resolve the server address (message `could not resolve the server address`). |
 | 1006 `TLS_HANDSHAKE_FAILED` | The server certificate was rejected (the TLS handshake failed). |
 | 1007 `AUTH_FAILED` | The client received the server's 401 or 403 answer to the tunnel request. |
-| 1012 `CONNECTION_CLOSED` | The connection closed with no tunnel request failing first: the server is gone or unreachable, or the handshake never completed. |
+| 1012 `CONNECTION_CLOSED` | The connection closed with no tunnel request failing first: the server closed it, or it stopped answering after the handshake. It does not say that the server is unreachable. |
 | 1013 `PROTOCOL_UNSUPPORTED` | The tunnel request failed with another answer from the server, or the connection closed before the client read the answer. A pre-shared key the server rejects usually ends here: the server closes the connection before the client reads its 401 or 403 answer. |
 | 1014 `ENGINE_FAILED` | Any other failure. For example, the server assigns an IPv6 address and the inner MTU is below 1280 (message `invalid argument`); every library error outside the cases above also reads 1014. A session start that fails for any reason other than an unresolvable server address, before or after the client is created, reads 1014 with the message `session setup failed`: for example the library refuses a configuration value, memory runs out, or an interface in `paths` does not exist. |
 
 - 1003, 1005 and the `session setup failed` case of 1014 are readable in
   persistent mode (section 6.14). In the default mode such a failure ends the
   client process.
-- **Reserved, not set by the current client:** 1004 `SERVER_UNREACHABLE` (the
-  client never reports a timeout; an unreachable server gives 1012).
+- An earlier client reports the case of 1004 as 1012. A client of this API
+  shows 1004 like 1012.
 - A client must treat a code it does not know like 1014, and must not rely on
   1007 to detect a wrong key. New codes can be added in a later release.
 
@@ -1084,8 +1101,8 @@ receives new events with `events.subscribe`.
 | `session.reconnecting` | `warning` | `state`, `previous_state`, `last_error` |
 | `session.closed` | `error` when `last_error` is not null, otherwise `info` (a close that was asked for) | `state`, `previous_state`, `last_error` |
 | `session.reconnect_scheduled` | `info` | `delay_seconds`, `next_retry_at` |
-| `path.adding`, `path.active`, `path.standby` | `info` | `handle`, `interface`, `state` |
-| `path.degraded`, `path.closed` | `warning` | `handle`, `interface`, `state` |
+| `path.adding`, `path.active`, `path.standby` | `info` | `handle`, `interface`, `state`, optional `last_error` |
+| `path.degraded`, `path.closed` | `warning` | `handle`, `interface`, `state`, optional `last_error` |
 | `multipath.redundant_paused` | `warning` | none |
 | `multipath.redundant_resumed` | `info` | none |
 
@@ -1109,7 +1126,18 @@ receives new events with `events.subscribe`.
   after `path.` is the new state, in the words of a path's `state` (section
   6.6). `handle` is the path's `handle`, `interface` the name of its network
   interface (`""` when it is not known or not valid UTF-8), and `state` the
-  new state.
+  new state. `last_error` is the path's `last_error` (section 6.6) at the time
+  of the event; it is absent when that is `null`.
+- When a connection ends with a failure (one that sets `session.last_error`),
+  a `path.*` event is also recorded, with no state change, for each path whose
+  `last_error` says the server did not answer on it or it could not send. Its
+  `state` is the path's current state and its `last_error` the reason. Its
+  `message` says that the path did not come up, not that its state changed;
+  like every `message` it is for display only (section 8.1), and the reason is
+  in `last_error`, not in `message`. It is
+  recorded before the `session.reconnecting` or `session.closed` event of the
+  failure. None is recorded when the tunnel setup failed (1003): that is no
+  path's doing.
 - `multipath.redundant_paused` and `multipath.redundant_resumed` are recorded
   only in redundant mode, when `multipath.redundant_paused` in `status.get`
   (section 6.4) changes to `true` and back to `false`. When `session.state`
@@ -1129,6 +1157,10 @@ Example `data` members:
 
 ```json
 {"handle":2,"interface":"wlan0","state":"closed"}
+```
+
+```json
+{"handle":1,"interface":"eth0","state":"adding","last_error":{"code":1004,"message":"no answer from the server on this path"}}
 ```
 
 ### 8.3 Type patterns
@@ -1219,7 +1251,8 @@ Within one CMP major version (`1.x`):
   of existing members do not change.
 - Adding members to a result, adding methods and adding error codes are
   compatible changes. A client must ignore members it does not know. It must
-  treat a `session.last_error` code it does not know like 1014.
+  treat a `session.last_error` or path `last_error` code it does not know like
+  1014.
 - A new method is announced in `capabilities`.
 - Adding event types, adding members to an event's `data` and adding
   top-level members to an event record are compatible changes. A client must
@@ -1227,7 +1260,11 @@ Within one CMP major version (`1.x`):
   list of types in section 8.2 as complete.
 - A member added after 1.0 is detected by its presence. Added members do not
   change `schema_version`. Added so far: `residence_buckets` in
-  `stats.reorder` (section 6.10).
+  `stats.reorder` (section 6.10); `negotiated` in `status.get` (section 6.4);
+  `last_error` in the `data` of a `path.*` event (section 8.2); a non-null
+  `last_error` in a path object (section 6.6), which was always `null` before;
+  a `path.*` event recorded with no state change, at the end of a failed
+  connection, carrying the path's `last_error` (section 8.2).
 
 A change that breaks these rules uses a new major version. A client uses it
 only when it offers that version in `cmp_versions` (section 4); a client that
@@ -1282,7 +1319,8 @@ the connection. The others:
   prints each notification until the endpoint closes the connection
   (exit code 1). `--follow` has no time limit.
   Without `--json`, each event is one line,
-  `TIMESTAMP SEVERITY TYPE MESSAGE`, followed by ` (INTERFACE)` for a path
+  `TIMESTAMP SEVERITY TYPE MESSAGE`, followed by `: ` and the `message` of
+  `data.last_error` when the event has one, then by ` (INTERFACE)` for a path
   event that has an interface name, and a `stream.overflow` prints `mqvpnctl: N events were dropped` on
   stderr.
 - `connect`, `disconnect` and `reconnect` need a client in persistent mode

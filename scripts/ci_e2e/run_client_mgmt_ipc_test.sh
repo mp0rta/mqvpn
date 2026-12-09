@@ -1051,6 +1051,24 @@ else
     fail "T40 host start" "stderr: $(cat "$TMPD/h40.err")"
 fi
 
+# text: an event's last_error message follows its message (none for null)
+if start_host h40b "$EV" --failed-attempt; then
+    "$CTL" --endpoint "$EV" events >"$TMPD/out" 2>"$TMPD/err"
+    rc=$?
+    got=$(tr -d '\r' <"$TMPD/out" | cut -d' ' -f2-)
+    want='info path.adding Path did not come up: no answer from the server on this path (eth0)
+warning session.reconnecting Session state changed to reconnecting: handshake timed out: no answer from the server
+info session.closed Session state changed to closed'
+    if [ "$rc" -eq 0 ] && [ "$got" = "$want" ]; then
+        pass "T40b events (text): MESSAGE: LAST_ERROR (INTERFACE)"
+    else
+        fail "T40b events (text)" "exit=$rc" "got: $got" "stderr: $(cat "$TMPD/err")"
+    fi
+    stop_host "$HPID"
+else
+    fail "T40b host start" "stderr: $(cat "$TMPD/h40b.err")"
+fi
+
 # ---- status --watch
 if start_host h41 "$EV" --fake-provider --events 1; then
     H41=$HPID
