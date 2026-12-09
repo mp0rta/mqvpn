@@ -88,6 +88,26 @@ init_ctx_v6(platform_ctx_t *p, int has_v6)
     p->server_addr.ss_family = AF_INET6;
 }
 
+/* Neighbour discovery and MLD (the same five types as linux/killswitch.c)
+ * pass, each before the inet6 block, and nothing else of ICMPv6 does. */
+static void
+assert_icmp6_link_passes(const char *rules, const char *msg)
+{
+    static const int types[] = {133, 135, 136, 131, 143};
+    const char *block6 = strstr(rules, "block drop out quick inet6\n");
+    int n = 0;
+    for (const char *s = rules; (s = strstr(s, "ipv6-icmp")) != NULL; s++)
+        n++;
+    ASSERT_EQ_INT(n, 5, msg);
+    for (size_t i = 0; i < sizeof(types) / sizeof(*types); i++) {
+        char line[80];
+        snprintf(line, sizeof(line),
+                 "pass out quick inet6 proto ipv6-icmp icmp6-type %d\n", types[i]);
+        const char *at = strstr(rules, line);
+        ASSERT_TRUE(at != NULL && block6 != NULL && at < block6, msg);
+    }
+}
+
 /* ================================================================
  * 1. build_pf_rules() truth table over (is_v6, has_v6)
  * ================================================================ */
@@ -106,16 +126,19 @@ test_build_pf_rules_truth_table(void)
     char buf[1024];
     platform_ctx_t p;
 
-    /* (is_v6=0, has_v6=0): v4 block only, server pass present (v4 dest),
-     * no v6 block at all. */
+    /* (is_v6=0, has_v6=0): an IPv4-only tunnel still blocks IPv6. Only lo0
+     * and the link's own ICMPv6 pass; there is no tun6 and no server6. */
     init_ctx_v4(&p, 0);
     ASSERT_EQ_INT(build_pf_rules(&p, buf, sizeof(buf)), 0, "truth-table(0,0) rc");
     ASSERT_TRUE(strstr(buf, lo4) != NULL, "truth-table(0,0) lo4");
     ASSERT_TRUE(strstr(buf, tun4) != NULL, "truth-table(0,0) tun4");
     ASSERT_TRUE(strstr(buf, srv4) != NULL, "truth-table(0,0) srv4");
     ASSERT_TRUE(strstr(buf, block4) != NULL, "truth-table(0,0) block4");
-    ASSERT_TRUE(strstr(buf, lo6) == NULL, "truth-table(0,0) no lo6");
-    ASSERT_TRUE(strstr(buf, block6) == NULL, "truth-table(0,0) no block6");
+    ASSERT_TRUE(strstr(buf, lo6) != NULL, "truth-table(0,0) lo6");
+    ASSERT_TRUE(strstr(buf, tun6) == NULL, "truth-table(0,0) no tun6");
+    ASSERT_TRUE(strstr(buf, srv6) == NULL, "truth-table(0,0) no srv6");
+    ASSERT_TRUE(strstr(buf, block6) != NULL, "truth-table(0,0) block6");
+    assert_icmp6_link_passes(buf, "truth-table(0,0)");
 
     /* (is_v6=0, has_v6=1): v4 block unchanged; v6 block present with lo6 +
      * tun6 (has_v6-gated) but NO server6 pass (is_v6-gated). */
@@ -127,6 +150,7 @@ test_build_pf_rules_truth_table(void)
     ASSERT_TRUE(strstr(buf, tun6) != NULL, "truth-table(0,1) tun6");
     ASSERT_TRUE(strstr(buf, srv6) == NULL, "truth-table(0,1) no srv6");
     ASSERT_TRUE(strstr(buf, block6) != NULL, "truth-table(0,1) block6");
+    assert_icmp6_link_passes(buf, "truth-table(0,1)");
 
     /* (is_v6=1, has_v6=0): v4 block present but NO server4 pass (is_v6
      * gates the v4 server-pass off); v6 block has lo6 + server6 pass but
@@ -140,6 +164,7 @@ test_build_pf_rules_truth_table(void)
     ASSERT_TRUE(strstr(buf, tun6) == NULL, "truth-table(1,0) no tun6");
     ASSERT_TRUE(strstr(buf, srv6) != NULL, "truth-table(1,0) srv6");
     ASSERT_TRUE(strstr(buf, block6) != NULL, "truth-table(1,0) block6");
+    assert_icmp6_link_passes(buf, "truth-table(1,0)");
 
     /* (is_v6=1, has_v6=1): v4 block present, no server4 pass; v6 block has
      * all of lo6/tun6/srv6. */
@@ -150,6 +175,7 @@ test_build_pf_rules_truth_table(void)
     ASSERT_TRUE(strstr(buf, tun6) != NULL, "truth-table(1,1) tun6");
     ASSERT_TRUE(strstr(buf, srv6) != NULL, "truth-table(1,1) srv6");
     ASSERT_TRUE(strstr(buf, block6) != NULL, "truth-table(1,1) block6");
+    assert_icmp6_link_passes(buf, "truth-table(1,1)");
 
     /* pf's `quick` first-match-wins semantics require every pass line for
      * a family to precede that family's trailing block line. */
