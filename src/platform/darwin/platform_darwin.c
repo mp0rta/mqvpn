@@ -289,7 +289,11 @@ cb_state_changed(mqvpn_client_state_t old_state, mqvpn_client_state_t new_state,
             p->paths[i].recover_failures = 0;
         if (p->ev_status) event_del(p->ev_status); /* pause — reused on reconnect */
         if (p->ev_recover) event_del(p->ev_recover);
-        cleanup_killswitch(p);
+        /* The kill switch stays through a reconnect: the tunnel being down
+         * is when it matters. Its rules pass UDP to the server on any
+         * interface, so the retry gets out; the next tunnel-up reloads them
+         * for the new utun. */
+        if (new_state == MQVPN_STATE_CLOSED) cleanup_killswitch(p);
         if (p->manage_routes) cleanup_routes(p);
         mqvpn_dns_restore(&p->dns);
         if (p->tun_up) {

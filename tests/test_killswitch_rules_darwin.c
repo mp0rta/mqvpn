@@ -315,6 +315,60 @@ test_enable_no_token(fake_cmd_env_t *e)
                 "enable-no-token: no -X issued (no token to decrement)");
 }
 
+/* ================================================================
+ * 5. setup while still active (tunnel-up after a reconnect) -> the rules
+ *    are replaced for the new utun, pf is not enabled a second time
+ * ================================================================ */
+static void
+test_setup_reloads_when_active(fake_cmd_env_t *e)
+{
+    fake_cmd_reset(e);
+    char stdin_file[FAKE_CMD_PATH_MAX];
+    snprintf(stdin_file, sizeof(stdin_file), "%s/pf_stdin.txt", e->dir);
+    unlink(stdin_file);
+    setenv("MQVPN_FAKE_STDIN_FILE", stdin_file, 1);
+    setenv("MQVPN_FAKE_TOKEN_LINE", "Token : 4242", 1);
+
+    platform_ctx_t p;
+    init_ctx_v4(&p, 0);
+    ASSERT_EQ_INT(setup_killswitch(&p), 0, "reload: first setup rc");
+
+    snprintf(p.tun.name, sizeof(p.tun.name), "utun11");
+    char expected_rules[1024];
+    ASSERT_EQ_INT(build_pf_rules(&p, expected_rules, sizeof(expected_rules)), 0,
+                  "reload: expected rules build");
+
+    fake_cmd_reset(e); /* isolate the second setup's log */
+    ASSERT_EQ_INT(setup_killswitch(&p), 0, "reload: second setup rc");
+    ASSERT_EQ_INT(p.killswitch_active, 1, "reload: still active");
+    ASSERT_EQ_STR(p.ks_pf_token, "4242", "reload: token kept");
+
+    char captured[1024];
+    FILE *fp = fopen(stdin_file, "r");
+    ASSERT_TRUE(fp != NULL, "reload: stdin capture file exists");
+    size_t n = fp ? fread(captured, 1, sizeof(captured) - 1, fp) : 0;
+    if (fp) fclose(fp);
+    captured[n] = '\0';
+    ASSERT_EQ_STR(captured, expected_rules, "reload: rules name the new utun");
+
+    char log[4096];
+    fake_cmd_read_log(e, log, sizeof(log));
+    ASSERT_TRUE(strstr(log, "pfctl|-a|" MQVPN_PF_ANCHOR "|-f|-") != NULL,
+                "reload: logs the -f - load");
+    ASSERT_TRUE(strstr(log, "pfctl|-E") == NULL, "reload: no second -E");
+    ASSERT_TRUE(strstr(log, "|-F|all") == NULL, "reload: no flush in between");
+
+    /* a failed reload leaves the kill switch held for the caller to unwind */
+    fake_cmd_reset(e);
+    fake_cmd_set_fail_substr("-f");
+    ASSERT_EQ_INT(setup_killswitch(&p), -1, "reload-failure rc");
+    ASSERT_EQ_INT(p.killswitch_active, 1, "reload-failure: still active");
+    fake_cmd_clear_fail();
+
+    cleanup_killswitch(&p);
+    unlink(stdin_file);
+}
+
 int
 main(void)
 {
@@ -345,6 +399,7 @@ main(void)
     test_setup_happy(&e);
     test_enable_failure(&e);
     test_enable_no_token(&e);
+    test_setup_reloads_when_active(&e);
 
     fake_cmd_env_cleanup(&e);
 

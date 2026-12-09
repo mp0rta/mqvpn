@@ -309,12 +309,27 @@ build_pf_rules(const platform_ctx_t *p, char *buf, size_t buflen)
 int
 setup_killswitch(platform_ctx_t *p)
 {
-    if (!p->killswitch_enabled || p->killswitch_active) return 0;
+    if (!p->killswitch_enabled) return 0;
 
     char rules[1024];
     if (build_pf_rules(p, rules, sizeof(rules)) < 0) {
         LOG_WRN("failed to build pf kill switch rule text");
         return -1;
+    }
+
+    /* Still loaded from before a reconnect (see cb_state_changed in
+     * platform_darwin.c): the new tunnel can have another utun name, so
+     * replace the rules. `-f -` swaps the anchor's ruleset in one step, and
+     * pf stays enabled under the token already held. */
+    if (p->killswitch_active) {
+        const char *reload_argv[] = {"pfctl", "-a", MQVPN_PF_ANCHOR, "-f", "-", NULL};
+        if (run_pfctl_stdin(reload_argv, rules) < 0) {
+            LOG_WRN("failed to reload pf kill switch rules into anchor %s",
+                    MQVPN_PF_ANCHOR);
+            return -1;
+        }
+        LOG_INF("kill switch rules reloaded for %s", p->tun.name);
+        return 0;
     }
 
     /* `-f -` is a single atomic ruleset replace on the pfctl side (unlike
