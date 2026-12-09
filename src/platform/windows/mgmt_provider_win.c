@@ -20,6 +20,9 @@
 #  include <stdio.h>
 #  include <string.h>
 
+_Static_assert(MGMT_IFACE_UTF8_MAX >= MQVPN_WIN_IFNAME_MAX,
+               "prov_snapshot copies a slot's iface into the snapshot whole");
+
 static int
 prov_client_state(void *ctx, mqvpn_client_state_t *out)
 {
