@@ -82,6 +82,8 @@ typedef struct path_entry_s {
     uint64_t path_stable_since_us;
     uint64_t state_entered_at_us;       /* PR1 — Phase 1 observability */
     uint64_t last_residence_warn_at_us; /* PR1 — residence-warn debounce, used in B10 */
+    uint64_t send_fail_log_at_us;       /* last "send failed" report; 0 = none yet */
+    uint32_t send_fail_unlogged;        /* failures since that report, not logged */
 } path_entry_t;
 
 #endif /* MQVPN_PATH_ENTRY_INTERNAL_H */

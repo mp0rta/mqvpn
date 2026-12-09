@@ -371,7 +371,7 @@ No parameters. The result, taken from a client with two active paths:
     }
   },
   "traffic": {
-    "rx_bytes": 1680,
+    "rx_bytes": 2843,
     "tx_bytes": 9946,
     "dgram_sent": 20,
     "dgram_recv": 20,
@@ -592,7 +592,11 @@ or the client stops. An empty list is a valid result.
 | `last_error` | Always `null`. Reserved for a per-path error. |
 
 The per-path counters and the session counters of `traffic` are counted
-separately; do not expect them to add up.
+separately. The per-path counters count application packets only and are
+those of the path's QUIC path: a `closed` path stays in the list, but its
+counters read 0 once the QUIC connection has removed that QUIC path, and a
+path that comes back counts from 0 again. So the session counters are at
+least the sum over the paths, and both grow together.
 
 **Errors**
 
@@ -608,7 +612,7 @@ No parameters.
 
 ```json
 {
-  "rx_bytes": 1680,
+  "rx_bytes": 2843,
   "tx_bytes": 9946,
   "dgram_sent": 20,
   "dgram_recv": 20,
@@ -630,6 +634,9 @@ datagrams per send call.
 `rx_bytes`, `tx_bytes`, `dgram_sent`, `dgram_recv`, `dgram_lost` and
 `dgram_acked` are cumulative counters of the session. They are the first six
 members of `stats.get` and the members of `traffic` in `status.get`.
+`rx_bytes` and `tx_bytes` count the UDP payload received from and handed to
+the sockets of every path, for every kind of traffic (datagram, TCP boost,
+handshake and acknowledgements).
 
 ### 6.9 `stats.hybrid`
 
