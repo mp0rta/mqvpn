@@ -103,12 +103,17 @@ mgmt_prov_path_error_from(mqvpn_path_fail_t fail, mqvpn_platform_reason_t reason
 {
     const char *msg = "";
     out->code = 0;
-    if (fail == MQVPN_PATH_FAIL_NO_ANSWER) {
+    switch (fail) {
+    case MQVPN_PATH_FAIL_NONE: break;
+    case MQVPN_PATH_FAIL_NO_ANSWER:
         out->code = CMP_E_SERVER_UNREACHABLE;
         msg = "no answer from the server on this path";
-    } else if (fail == MQVPN_PATH_FAIL_SEND || fail == MQVPN_PATH_FAIL_DROPPED) {
+        break;
+    case MQVPN_PATH_FAIL_SEND:
+    case MQVPN_PATH_FAIL_DROPPED:
         out->code = CMP_E_PATH_UNUSABLE;
         msg = unusable_msgs(fail, reason)[0];
+        break;
     }
     snprintf(out->message, sizeof(out->message), "%s", msg);
 }
@@ -116,8 +121,12 @@ mgmt_prov_path_error_from(mqvpn_path_fail_t fail, mqvpn_platform_reason_t reason
 const char *
 mgmt_prov_timeout_text(mqvpn_path_fail_t fail, mqvpn_platform_reason_t reason)
 {
-    if (fail == MQVPN_PATH_FAIL_SEND || fail == MQVPN_PATH_FAIL_DROPPED)
-        return unusable_msgs(fail, reason)[1];
+    switch (fail) {
+    case MQVPN_PATH_FAIL_SEND:
+    case MQVPN_PATH_FAIL_DROPPED: return unusable_msgs(fail, reason)[1];
+    case MQVPN_PATH_FAIL_NONE:
+    case MQVPN_PATH_FAIL_NO_ANSWER: break;
+    }
     return "handshake timed out: no answer from the server";
 }
 
@@ -135,8 +144,14 @@ mgmt_prov_path_error(const mqvpn_client_t *client, mqvpn_path_handle_t h,
 int
 mgmt_prov_fail_reported(mqvpn_path_fail_t fail, int setup_failed)
 {
-    return !setup_failed &&
-           (fail == MQVPN_PATH_FAIL_NO_ANSWER || fail == MQVPN_PATH_FAIL_SEND);
+    if (setup_failed) return 0;
+    switch (fail) {
+    case MQVPN_PATH_FAIL_NO_ANSWER:
+    case MQVPN_PATH_FAIL_SEND: return 1;
+    case MQVPN_PATH_FAIL_NONE:
+    case MQVPN_PATH_FAIL_DROPPED: break;
+    }
+    return 0;
 }
 
 int
