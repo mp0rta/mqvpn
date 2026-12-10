@@ -716,7 +716,7 @@ jobs:
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* && "$GITHUB_REPOSITORY" == mp0rta/mqvpn ]]; then
+          if [[ "$GITHUB_REF" == refs/tags/v* && "$GITHUB_REPOSITORY" =~ ^(mp0rta|mqvpn)/mqvpn$ ]]; then
             if [ -z "$KEYSTORE_B64" ]; then
               # Never let an official tag release fall back to a throwaway key:
               # a wrongly-signed release breaks in-place updates permanently and
