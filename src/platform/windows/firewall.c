@@ -9,7 +9,8 @@
  *   - Loopback
  *   - Traffic to the VPN server (UDP on original interface)
  *   - Traffic on the TUN (Wintun) interface
- *   - DHCP, so the adapters keep their addresses while the block holds
+ *   - DHCP and IPv6 neighbour discovery, so the adapters keep their addresses
+ *     and reach their routers while the block holds
  *
  * All objects are added through a DYNAMIC WFP session. BFE deletes everything
  * a dynamic session added once that session ends, including when the process
@@ -227,6 +228,41 @@ wfp_add_dhcp_permit(platform_win_ctx_t *p)
     return 0;
 }
 
+/* PERMIT the ICMPv6 that keeps an IPv6 link working, the same types as the
+ * Linux and macOS kill switches: router solicitation (133), neighbour
+ * solicitation and advertisement (135, 136) and the MLD reports (131, 143) a
+ * snooping switch needs before it delivers solicitations to us (RFC 4890
+ * section 4.4.1). Without them the router's address cannot be resolved and no
+ * IPv6 packet leaves, the ones to the server included. At the ALE layers the
+ * ICMP type is matched as the local port (fwpmu.h: FWPM_CONDITION_ICMP_TYPE),
+ * and conditions on one field are ORed. */
+static int
+wfp_add_icmp6_permit(platform_win_ctx_t *p)
+{
+    static const UINT16 types[] = {133, 135, 136, 131, 143};
+    enum { N_TYPES = sizeof(types) / sizeof(*types) };
+
+    FWPM_FILTER0 f;
+    wfp_filter_base(&f, &FWPM_LAYER_ALE_AUTH_CONNECT_V6, &p->wfp_sublayer_key,
+                    L"mqvpn: permit ICMPv6 neighbour discovery", 12, FWP_ACTION_PERMIT);
+
+    FWPM_FILTER_CONDITION0 conds[1 + N_TYPES];
+    conds[0].fieldKey = FWPM_CONDITION_IP_PROTOCOL;
+    conds[0].matchType = FWP_MATCH_EQUAL;
+    conds[0].conditionValue.type = FWP_UINT8;
+    conds[0].conditionValue.uint8 = IPPROTO_ICMPV6;
+    for (int i = 0; i < N_TYPES; i++) {
+        conds[1 + i].fieldKey = FWPM_CONDITION_ICMP_TYPE;
+        conds[1 + i].matchType = FWP_MATCH_EQUAL;
+        conds[1 + i].conditionValue.type = FWP_UINT16;
+        conds[1 + i].conditionValue.uint16 = types[i];
+    }
+
+    f.filterCondition = conds;
+    f.numFilterConditions = 1 + N_TYPES;
+    return add_filter(p, &f, NULL);
+}
+
 /* The TUN permits match the adapter's LUID, and a reconnect creates a new
  * adapter. Swap them in one transaction; everything else, the block included,
  * stays as it is. */
@@ -349,10 +385,10 @@ win_setup_killswitch(platform_win_ctx_t *p)
     p->n_wfp_filters = 0;
 
     /* Add filters: permit loopback → permit TUN → permit server → permit DHCP
-     * → block all */
+     * and ICMPv6 neighbour discovery → block all */
     if (wfp_add_loopback_permit(p) < 0 || wfp_add_iface_permit(p) < 0 ||
         wfp_add_server_permit(p) < 0 || wfp_add_dhcp_permit(p) < 0 ||
-        wfp_add_block_all(p) < 0) {
+        wfp_add_icmp6_permit(p) < 0 || wfp_add_block_all(p) < 0) {
         FwpmTransactionAbort0(p->wfp_engine);
         FwpmEngineClose0(p->wfp_engine);
         p->wfp_engine = NULL;
