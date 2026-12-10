@@ -1,7 +1,7 @@
 # xquic MASQUE API Audit — mqvpn M1
 
 Audit date: 2026-02-21
-Branch: `mp0rta/xquic` `feature/masque`
+Branch: `mqvpn/xquic` `feature/masque`
 Pinned commit: `0677b6c835c5f284ac167c89f8bc1622be47fa95`
 
 ## Summary

@@ -339,7 +339,7 @@ WLB はトランスポートの実測値からパス重みを自動更新しま�
 
 ## ベンチマーク
 
-非対称デュアルパス環境（300 Mbps + 80 Mbps、netem によるエミュレーション）でのフェイルオーバーおよび帯域集約の計測結果は、[ベンチマークレポート](https://github.com/mp0rta/mqvpn/blob/main/docs/benchmarks_netns.md)を参照してください。
+非対称デュアルパス環境（300 Mbps + 80 Mbps、netem によるエミュレーション）でのフェイルオーバーおよび帯域集約の計測結果は、[ベンチマークレポート](https://github.com/mqvpn/mqvpn/blob/main/docs/benchmarks_netns.md)を参照してください。
 
 ## プロトコル標準
 

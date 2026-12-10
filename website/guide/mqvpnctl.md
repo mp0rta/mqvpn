@@ -200,7 +200,7 @@ Shows the version of `mqvpnctl` and of the client, and which parts of the API th
 
 ## For scripts
 
-Add `--json` to print the result as one line of JSON. The field names are described in the [client management API reference](https://github.com/mp0rta/mqvpn/blob/main/docs/client-mgmt-api.md).
+Add `--json` to print the result as one line of JSON. The field names are described in the [client management API reference](https://github.com/mqvpn/mqvpn/blob/main/docs/client-mgmt-api.md).
 
 ```
 $ mqvpnctl stats --json

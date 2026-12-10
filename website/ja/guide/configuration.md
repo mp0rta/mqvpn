@@ -315,7 +315,7 @@ JSON でも同様に設定できます。`reorder` オブジェクトは上記 I
 
 ### プロファイルプリセット
 
-各プロファイルは実測でチューニングした `(MaxWaitMs, CapPackets)` のプリセットを持ちます。これらの値は 16 種類のリンク環境にわたる `netem` マルチパス実測スイープから選定したもので、手法と環境別データの詳細は[reorder-only マルチパス実測レポート](https://github.com/mp0rta/mqvpn/blob/main/docs/report/2026-06-18-reorder-only-datagram-multipath-connect-ip-en.md)にあります。
+各プロファイルは実測でチューニングした `(MaxWaitMs, CapPackets)` のプリセットを持ちます。これらの値は 16 種類のリンク環境にわたる `netem` マルチパス実測スイープから選定したもので、手法と環境別データの詳細は[reorder-only マルチパス実測レポート](https://github.com/mqvpn/mqvpn/blob/main/docs/report/2026-06-18-reorder-only-datagram-multipath-connect-ip-en.md)にあります。
 
 | プロファイル | `MaxWaitMs` | `CapPackets` | 備考 |
 |--------------|------------:|-------------:|------|

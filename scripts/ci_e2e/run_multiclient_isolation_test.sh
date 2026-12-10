@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 mp0rta and mqvpn contributors
 # run_multiclient_isolation_test.sh — one client's backpressure must not stall
-# the others (mp0rta/mqvpn#446)
+# the others (mqvpn/mqvpn#446)
 #
 # 1 server + 2 client netns, one path each, shaped with netem both ways:
 #   client 1: 10 Mbit, 40 ms; receives a 30 Mbit UDP flood, so its QUIC send

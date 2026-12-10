@@ -6,7 +6,7 @@ ARG REVISION=unknown
 
 LABEL org.opencontainers.image.title="mqvpn" \
       org.opencontainers.image.description="mqvpn multipath QUIC VPN server" \
-      org.opencontainers.image.source="https://github.com/mp0rta/mqvpn" \
+      org.opencontainers.image.source="https://github.com/mqvpn/mqvpn" \
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${REVISION}"

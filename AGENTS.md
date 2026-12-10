@@ -27,8 +27,8 @@ rules belong here, reasons there.
   (wire constants and errors shared with the CLI), `src/cli/` (`mqvpnctl`)
 - `src/platform/{linux,windows,darwin,android,posix}/` — platform layers
 - `src/hybrid/` — hybrid TCP lane on lwIP
-- `third_party/xquic` — fork `mp0rta/xquic`, branch `mqvpn-main`;
-  `third_party/lwip` — fork `mp0rta/heiher-lwip`, branch `mqvpn-main`
+- `third_party/xquic` — fork `mqvpn/xquic`, branch `mqvpn-main`;
+  `third_party/lwip` — fork `mqvpn/heiher-lwip`, branch `mqvpn-main`
   (`git submodule update --init --recursive` after checkout)
 - `third_party/yyjson` — vendored yyjson 0.13.0 (JSON parse/serialize;
   included only via `src/json_util.h`)

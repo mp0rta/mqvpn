@@ -2,7 +2,7 @@
 Description=mqvpn VPN Server
 After=network-online.target
 Wants=network-online.target
-Documentation=https://github.com/mp0rta/mqvpn
+Documentation=https://github.com/mqvpn/mqvpn
 StartLimitIntervalSec=60
 StartLimitBurst=3
 

@@ -2,7 +2,7 @@ mqvpn
 Copyright (c) 2026 mp0rta and mqvpn contributors
 
 This product includes software developed as part of the mqvpn project
-(https://github.com/mp0rta/mqvpn). Licensed under the Apache License,
+(https://github.com/mqvpn/mqvpn). Licensed under the Apache License,
 Version 2.0; see the LICENSE file.
 
 Third-party software included:
@@ -11,7 +11,7 @@ Third-party software included:
     Copyright (c) 2022, Alibaba Group Holding Limited
     Apache License 2.0 — see third_party/xquic/LICENSE
 
-  * lwIP (mp0rta/heiher-lwip fork of lwip/lwip)
+  * lwIP (mqvpn/heiher-lwip fork of lwip/lwip)
     Copyright (c) 2001, 2002 Swedish Institute of Computer Science
     BSD-3-Clause — see third_party/lwip/LICENSE
 

@@ -5,14 +5,14 @@ This project pins a forked `xquic` as a git submodule.
 ## Fixed Upstream
 
 - Submodule path: `third_party/xquic`
-- Fork repository: `https://github.com/mp0rta/xquic.git`
+- Fork repository: `https://github.com/mqvpn/xquic.git`
 - Branch: `feature/masque`
 - Pinned commit hash: `0677b6c835c5f284ac167c89f8bc1622be47fa95`
 
 ## Reproducible Checkout
 
 ```bash
-git clone --recurse-submodules https://github.com/mp0rta/mqvpn.git
+git clone --recurse-submodules https://github.com/mqvpn/mqvpn.git
 cd mqvpn
 git submodule update --init --recursive --checkout
 git submodule status

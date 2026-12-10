@@ -10,7 +10,7 @@
  * round) when xquic can take them again. Over the byte limit, packets are
  * dropped from the head of the flow holding the most bytes, so a flow sending
  * more than the paths carry loses its own packets, and a small flow only
- * waits for one round. mp0rta/mqvpn#447.
+ * waits for one round. mqvpn/mqvpn#447.
  */
 #ifndef MQVPN_DGRAM_FQ_H
 #define MQVPN_DGRAM_FQ_H

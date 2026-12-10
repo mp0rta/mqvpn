@@ -141,4 +141,4 @@ Notes and limitations
     utunN (shown in the logs), not as the --tun-name default mqvpn0.
     Pass --tun-name utunN to request a specific unit.
 
-For full documentation: https://github.com/mp0rta/mqvpn
+For full documentation: https://github.com/mqvpn/mqvpn

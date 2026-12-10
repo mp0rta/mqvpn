@@ -939,7 +939,7 @@ jobs:
       - name: Download the mqvpn 0.19.2 deb
         run: |
           mkdir -p old-deb && cd old-deb
-          base=https://github.com/mp0rta/mqvpn/releases/download/v0.19.2
+          base=https://github.com/mqvpn/mqvpn/releases/download/v0.19.2
           curl -fsSL --retry 3 -o mqvpn_0.19.2_amd64.deb "$base/mqvpn_0.19.2_amd64.deb"
           curl -fsSL --retry 3 -o SHA256SUMS "$base/SHA256SUMS"
           grep -F '  mqvpn_0.19.2_amd64.deb' SHA256SUMS | sha256sum -c --strict
