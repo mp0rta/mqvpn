@@ -10,7 +10,6 @@ How to build the mqvpn client on Windows using MSVC.
 |------|---------|---------|
 | Visual Studio 2022 Build Tools | C/C++ compiler (MSVC) | `winget install Microsoft.VisualStudio.2022.BuildTools` (select C++ workload) |
 | CMake >= 3.22 | Build system | `winget install Kitware.CMake` |
-| Go | Required by BoringSSL | `winget install GoLang.Go` |
 | NASM | Required by BoringSSL (assembly) | `winget install NASM.NASM` |
 | Perl (Strawberry Perl) | Required by BoringSSL | `winget install StrawberryPerl.StrawberryPerl` |
 | vcpkg | Install libevent | `git clone https://github.com/microsoft/vcpkg && .\vcpkg\bootstrap-vcpkg.bat` |

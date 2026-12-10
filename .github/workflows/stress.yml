@@ -24,7 +24,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake clang libevent-dev golang iptables iproute2 iperf3
+          sudo apt-get install -y cmake clang libevent-dev iptables iproute2 iperf3
 
       # Cache keys end with -vN; bump on CMake-flag/compiler changes.
       # Note: BoringSSL here uses -DBUILD_TESTING=OFF (different from the

@@ -4,4 +4,4 @@
 # Keep Build-Depends on one line: ci.yml and release.yml read it with that sed.
 # build-essential brings dpkg-dev (dpkg-shlibdeps); CPack also needs file.
 Source: mqvpn
-Build-Depends: build-essential, cmake (>= 3.10), file, git, golang, libevent-dev
+Build-Depends: build-essential, cmake (>= 3.10), file, git, libevent-dev
