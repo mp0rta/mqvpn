@@ -420,7 +420,11 @@ cb_state_changed(mqvpn_client_state_t old_state, mqvpn_client_state_t new_state,
         if (p->ev_recover) event_del(p->ev_recover);
         for (int i = 0; i < p->n_paths; i++)
             p->paths[i].recover_failures = 0;
-        win_cleanup_killswitch(p);
+        /* The kill switch stays through a reconnect: the tunnel being down
+         * is when it matters. It permits UDP to the server on any adapter,
+         * so the retry gets out; the next tunnel-up moves its TUN permits to
+         * the new adapter. */
+        if (new_state == MQVPN_STATE_CLOSED) win_cleanup_killswitch(p);
         if (p->manage_routes) win_cleanup_routes(p);
         win_cleanup_dns(p);
         if (p->tun_up) {

@@ -119,6 +119,7 @@ struct platform_win_ctx {
     HANDLE wfp_engine;
     GUID wfp_sublayer_key;
     int n_wfp_filters;
+    UINT64 wfp_tun_filter_ids[2]; /* the TUN permits, replaced on reconnect */
     int killswitch_active;
     int killswitch_enabled;
     /* FwpmEngineClose0 failed: the dynamic session may still hold its

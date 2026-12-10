@@ -38,13 +38,15 @@ typedef struct _DNS_INTERFACE_SETTINGS {
 } DNS_INTERFACE_SETTINGS;
 
 #    define DNS_INTERFACE_SETTINGS_VERSION1 1
-#    define DNS_SETTING_NAMESERVER          0x0004
+#    define DNS_SETTING_NAMESERVER          0x0002 /* 0x0004 is the search list */
 #  endif
 
-typedef DWORD(WINAPI *SetInterfaceDnsSettings_fn)(REFGUID InterfaceGuid,
+/* The GUID goes by value, as netioapi.h declares it: x64 passes a 16-byte
+ * struct by reference either way, arm64 passes it in two registers. */
+typedef DWORD(WINAPI *SetInterfaceDnsSettings_fn)(GUID Interface,
                                                   const DNS_INTERFACE_SETTINGS *Settings);
 
-typedef DWORD(WINAPI *GetInterfaceDnsSettings_fn)(REFGUID InterfaceGuid,
+typedef DWORD(WINAPI *GetInterfaceDnsSettings_fn)(GUID Interface,
                                                   DNS_INTERFACE_SETTINGS *Settings);
 
 static SetInterfaceDnsSettings_fn pSetInterfaceDnsSettings = NULL;
@@ -171,7 +173,7 @@ win_setup_dns(platform_win_ctx_t *p)
         settings.Flags = DNS_SETTING_NAMESERVER;
         settings.NameServer = ns;
 
-        err = pSetInterfaceDnsSettings(&if_guid, &settings);
+        err = pSetInterfaceDnsSettings(if_guid, &settings);
         if (err != NO_ERROR) {
             LOG_WRN("SetInterfaceDnsSettings: error %lu, trying netsh", err);
             goto fallback;
@@ -209,7 +211,7 @@ win_cleanup_dns(platform_win_ctx_t *p)
             settings.Flags = DNS_SETTING_NAMESERVER;
             settings.NameServer = L"";
 
-            pSetInterfaceDnsSettings(&if_guid, &settings);
+            pSetInterfaceDnsSettings(if_guid, &settings);
         }
     } else {
         clear_dns_netsh(p->tun.name);
