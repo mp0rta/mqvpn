@@ -38,7 +38,7 @@ typedef struct _DNS_INTERFACE_SETTINGS {
 } DNS_INTERFACE_SETTINGS;
 
 #    define DNS_INTERFACE_SETTINGS_VERSION1 1
-#    define DNS_SETTING_NAMESERVER          0x0004
+#    define DNS_SETTING_NAMESERVER          0x0002 /* 0x0004 is the search list */
 #  endif
 
 /* The GUID goes by value, as netioapi.h declares it: x64 passes a 16-byte
