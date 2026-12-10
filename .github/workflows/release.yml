@@ -969,7 +969,7 @@ jobs:
       id-token: write
       attestations: write
     env:
-      IMAGE: ghcr.io/mp0rta/mqvpn
+      IMAGE: ghcr.io/mqvpn/mqvpn
     steps:
       - name: Download the images
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
@@ -1031,10 +1031,10 @@ jobs:
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
       - name: Attest the image
-        # Verify with: gh attestation verify oci://ghcr.io/mp0rta/mqvpn:<tag> --owner mp0rta
+        # Verify with: gh attestation verify oci://ghcr.io/mqvpn/mqvpn:<tag> --repo mqvpn/mqvpn
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
-          subject-name: ghcr.io/mp0rta/mqvpn
+          subject-name: ghcr.io/mqvpn/mqvpn
           subject-digest: ${{ steps.manifest.outputs.digest }}
           push-to-registry: true
 

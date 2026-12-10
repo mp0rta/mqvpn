@@ -79,7 +79,7 @@ docker run -d --name mqvpn --restart unless-stopped \
   --sysctl net.ipv4.ip_forward=1 --sysctl net.ipv6.conf.all.forwarding=1 \
   --sysctl net.ipv4.conf.all.accept_local=1 \
   -p 443:443/udp -v mqvpn-data:/etc/mqvpn \
-  ghcr.io/mp0rta/mqvpn
+  ghcr.io/mqvpn/mqvpn
 ```
 
 | Option | What it does |
@@ -144,7 +144,7 @@ The settings stay in the volume.
 To update, pull the image again and create the container again.
 
 ```bash
-docker pull ghcr.io/mp0rta/mqvpn
+docker pull ghcr.io/mqvpn/mqvpn
 docker rm -f mqvpn
 # run the docker run command above again
 ```
@@ -180,7 +180,7 @@ The file holds the auth key, so it is stored readable by its owner only.
 
 ```bash
 docker run --rm -v mqvpn-data:/etc/mqvpn -v "$PWD/server.conf:/in/server.conf:ro" \
-  ghcr.io/mp0rta/mqvpn install -m 600 /in/server.conf /etc/mqvpn/server.conf
+  ghcr.io/mqvpn/mqvpn install -m 600 /in/server.conf /etc/mqvpn/server.conf
 ```
 
 ##### Compose
