@@ -171,4 +171,4 @@ Notes and limitations
     an upstream CMake issue at the pinned version). VPN throughput on
     ARM64 may be lower than on amd64 for AES-heavy workloads.
 
-For full documentation: https://github.com/mp0rta/mqvpn
+For full documentation: https://github.com/mqvpn/mqvpn

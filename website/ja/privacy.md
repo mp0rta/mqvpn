@@ -78,4 +78,4 @@ iOS:
 ## 連絡先
 
 本ポリシーに関する質問: contact@vortric.com、または
-[github.com/mp0rta/mqvpn](https://github.com/mp0rta/mqvpn) の issue へ。
+[github.com/mqvpn/mqvpn](https://github.com/mqvpn/mqvpn) の issue へ。

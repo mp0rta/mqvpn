@@ -131,14 +131,14 @@ https://github.com/user-attachments/assets/9862b717-a00f-4faf-a098-0e10d912b8a5
 
 #### Debian and Ubuntu (deb packages)
 
-The `mqvpn` deb contains the VPN program for both client and server; `mqvpn-server` adds the server service, NAT setup, and first-run configuration. Download the `mqvpn` and `mqvpn-server` debs of the same version from [Releases](https://github.com/mp0rta/mqvpn/releases/latest), then install both:
+The `mqvpn` deb contains the VPN program for both client and server; `mqvpn-server` adds the server service, NAT setup, and first-run configuration. Download the `mqvpn` and `mqvpn-server` debs of the same version from [Releases](https://github.com/mqvpn/mqvpn/releases/latest), then install both:
 
 ```bash
 # Latest release version and the architecture of this machine
-V=$(curl -fsSL https://api.github.com/repos/mp0rta/mqvpn/releases/latest \
+V=$(curl -fsSL https://api.github.com/repos/mqvpn/mqvpn/releases/latest \
   | grep -Po '"tag_name": "v\K[^"]+')
 A=$(dpkg --print-architecture)
-B=https://github.com/mp0rta/mqvpn/releases/download/v$V
+B=https://github.com/mqvpn/mqvpn/releases/download/v$V
 curl -fLO $B/mqvpn_${V}_$A.deb -fLO $B/mqvpn-server_${V}_$A.deb
 sudo apt install ./mqvpn_${V}_$A.deb ./mqvpn-server_${V}_$A.deb
 ```
@@ -172,26 +172,26 @@ More details, including all settings: `/usr/share/doc/mqvpn-server/README.Debian
 #### Other Linux distributions (install script)
 
 ```bash
-curl -fsSL https://github.com/mp0rta/mqvpn/releases/latest/download/install.sh | sudo bash
+curl -fsSL https://github.com/mqvpn/mqvpn/releases/latest/download/install.sh | sudo bash
 ```
 
 This downloads the latest release, installs the binary to `/usr/local`, and generates the same certificate, auth key, and server config as the deb. It also installs `mqvpn-server-info` and runs it at the end, to print the connection link and QR code. Add `--start` to start the server and register it for automatic startup on boot:
 
 ```bash
-curl -fsSL https://github.com/mp0rta/mqvpn/releases/latest/download/install.sh \
+curl -fsSL https://github.com/mqvpn/mqvpn/releases/latest/download/install.sh \
     | sudo bash -s -- --start
 ```
 
 Options can be combined:
 
 ```bash
-curl -fsSL https://github.com/mp0rta/mqvpn/releases/latest/download/install.sh \
+curl -fsSL https://github.com/mqvpn/mqvpn/releases/latest/download/install.sh \
     | sudo bash -s -- --start --port 10020 --subnet 10.8.0.0/24
 ```
 
 Uninstall: re-run the install script with `--uninstall`.
 ```bash
-curl -fsSL https://github.com/mp0rta/mqvpn/releases/latest/download/install.sh \
+curl -fsSL https://github.com/mqvpn/mqvpn/releases/latest/download/install.sh \
     | sudo bash -s -- --uninstall
 ```
 
@@ -215,24 +215,24 @@ Show the connection link and QR code with `docker exec -it mqvpn mqvpn-server-in
 
 ### Client (Debian and Ubuntu)
 
-Download the latest `mqvpn` deb from [Releases](https://github.com/mp0rta/mqvpn/releases/latest):
+Download the latest `mqvpn` deb from [Releases](https://github.com/mqvpn/mqvpn/releases/latest):
 
 ```bash
 # Latest release version and the architecture of this machine
-V=$(curl -fsSL https://api.github.com/repos/mp0rta/mqvpn/releases/latest \
+V=$(curl -fsSL https://api.github.com/repos/mqvpn/mqvpn/releases/latest \
   | grep -Po '"tag_name": "v\K[^"]+')
 A=$(dpkg --print-architecture)
-curl -fLO https://github.com/mp0rta/mqvpn/releases/download/v$V/mqvpn_${V}_$A.deb
+curl -fLO https://github.com/mqvpn/mqvpn/releases/download/v$V/mqvpn_${V}_$A.deb
 sudo apt install ./mqvpn_${V}_$A.deb
 ```
 
 ### Windows client
 
-Pre-built binaries are shipped for Windows amd64 and arm64. Download `mqvpn_<VERSION>_windows_<ARCH>.zip` from [Releases](https://github.com/mp0rta/mqvpn/releases/latest), extract, and follow the bundled `README.txt` (admin PowerShell required).
+Pre-built binaries are shipped for Windows amd64 and arm64. Download `mqvpn_<VERSION>_windows_<ARCH>.zip` from [Releases](https://github.com/mqvpn/mqvpn/releases/latest), extract, and follow the bundled `README.txt` (admin PowerShell required).
 
 ### macOS client
 
-Pre-built binaries are shipped for Apple silicon (arm64). Download `mqvpn_<VERSION>_darwin_arm64.tar.gz` from [Releases](https://github.com/mp0rta/mqvpn/releases/latest), extract, and follow the bundled `README.txt` (sudo required).
+Pre-built binaries are shipped for Apple silicon (arm64). Download `mqvpn_<VERSION>_darwin_arm64.tar.gz` from [Releases](https://github.com/mqvpn/mqvpn/releases/latest), extract, and follow the bundled `README.txt` (sudo required).
 
 ### Verifying downloads
 
@@ -241,8 +241,11 @@ signed via Sigstore. To verify a download was built by this repository's
 release workflow:
 
 ```bash
-gh attestation verify mqvpn_<VERSION>_<ARCH>.deb --owner mp0rta
+gh attestation verify mqvpn_<VERSION>_<ARCH>.deb --repo mqvpn/mqvpn
 ```
+
+Releases up to v0.23.0 were built before the repository moved to the `mqvpn`
+organization; verify those with `--owner mp0rta` instead.
 
 A `SHA256SUMS` file is also attached to each release.
 
@@ -741,7 +744,7 @@ Full report with all numbers: [`docs/report/2026-08-11-rtmp-direct-vs-mqvpn-bond
 Requirements: Linux, CMake 3.22+, GCC/Clang (C11), libevent 2.x
 
 ```bash
-git clone --recurse-submodules https://github.com/mp0rta/mqvpn.git
+git clone --recurse-submodules https://github.com/mqvpn/mqvpn.git
 cd mqvpn
 # Debian/Ubuntu: install the build dependencies (packaging/build-deps.control)
 sudo apt-get satisfy "$(sed -n 's/^Build-Depends: *//p' packaging/build-deps.control)"
@@ -865,13 +868,13 @@ mqvpn [--config PATH] --mode client|server [options]
 - [x] v0.4.0 — Experimental backup_fec scheduler, Windows client, server control API support
 - [x] Performance: GSO/GRO, sendmmsg, TUN offload
 - [ ] Android: read the TUN in native code, as the UDP sockets already are
-- [ ] Site router use (the client as the gateway for a whole LAN): fixes from a production deployment ([#434](https://github.com/mp0rta/mqvpn/issues/434)), LAN prefixes routed behind a client without NAT ([#327](https://github.com/mp0rta/mqvpn/issues/327))
-- [ ] Dropping duplicate packets at the tunnel ([#519](https://github.com/mp0rta/mqvpn/issues/519))
-- [ ] Hole punching for a server behind NAT ([#516](https://github.com/mp0rta/mqvpn/issues/516))
-- [ ] HTTP/2 over TCP fallback where UDP is blocked ([#374](https://github.com/mp0rta/mqvpn/issues/374))
-- [ ] Link-layer and L4S ECN hints to cut latency spikes ([#535](https://github.com/mp0rta/mqvpn/issues/535))
-- [ ] Evaluation: reorder buffer with TCP ([#481](https://github.com/mp0rta/mqvpn/issues/481))
-- [ ] Evaluation: no congestion control on a single path ([#99](https://github.com/mp0rta/mqvpn/issues/99))
+- [ ] Site router use (the client as the gateway for a whole LAN): fixes from a production deployment ([#434](https://github.com/mqvpn/mqvpn/issues/434)), LAN prefixes routed behind a client without NAT ([#327](https://github.com/mqvpn/mqvpn/issues/327))
+- [ ] Dropping duplicate packets at the tunnel ([#519](https://github.com/mqvpn/mqvpn/issues/519))
+- [ ] Hole punching for a server behind NAT ([#516](https://github.com/mqvpn/mqvpn/issues/516))
+- [ ] HTTP/2 over TCP fallback where UDP is blocked ([#374](https://github.com/mqvpn/mqvpn/issues/374))
+- [ ] Link-layer and L4S ECN hints to cut latency spikes ([#535](https://github.com/mqvpn/mqvpn/issues/535))
+- [ ] Evaluation: reorder buffer with TCP ([#481](https://github.com/mqvpn/mqvpn/issues/481))
+- [ ] Evaluation: no congestion control on a single path ([#99](https://github.com/mqvpn/mqvpn/issues/99))
 - [ ] Interop testing: mqvpn against other CONNECT-IP implementations (masque-go, Google QUICHE), and multipath against picoquic and noq
 
 ## Protocol Standards

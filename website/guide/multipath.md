@@ -343,7 +343,7 @@ Each path is a separate UDP socket bound to a specific network interface. Multip
 
 ## Benchmarks
 
-For failover and bandwidth aggregation measurements in a simulated dual-path environment (300 Mbps + 80 Mbps with netem), see the [benchmark report](https://github.com/mp0rta/mqvpn/blob/main/docs/benchmarks_netns.md).
+For failover and bandwidth aggregation measurements in a simulated dual-path environment (300 Mbps + 80 Mbps with netem), see the [benchmark report](https://github.com/mqvpn/mqvpn/blob/main/docs/benchmarks_netns.md).
 
 ## Protocol Standards
 

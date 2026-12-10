@@ -5,7 +5,7 @@
 Do not report security problems in public issues, discussions or pull
 requests. Send them privately through GitHub: on the **Security** tab of
 this repository, click **Report a vulnerability**, or go directly to
-<https://github.com/mp0rta/mqvpn/security/advisories/new>.
+<https://github.com/mqvpn/mqvpn/security/advisories/new>.
 
 Please include as much of this as you can:
 

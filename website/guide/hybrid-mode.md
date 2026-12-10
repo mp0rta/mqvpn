@@ -73,7 +73,7 @@ Two kinds of IPv6 address carry an IPv4 address inside them, and that IPv4 addre
 
 ## Monitoring
 
-The control API's `get_stats` exposes the lane's runtime counters on both client and server: `tcp_flows_active`, `tcp_flows_total`, `tcp_flows_rejected`, plus per-lane packet counters (`pkts_lane_*`). See [docs/control-api.md §5.4](https://github.com/mp0rta/mqvpn/blob/main/docs/control-api.md) for field semantics.
+The control API's `get_stats` exposes the lane's runtime counters on both client and server: `tcp_flows_active`, `tcp_flows_total`, `tcp_flows_rejected`, plus per-lane packet counters (`pkts_lane_*`). See [docs/control-api.md §5.4](https://github.com/mqvpn/mqvpn/blob/main/docs/control-api.md) for field semantics.
 
 ## iOS builds
 
@@ -88,7 +88,7 @@ server, a TCP connection whose receiver stops reading stops its sender, so unrea
 not pile up without limit.
 The full budget arithmetic and measured
 numbers are in
-[docs/hybrid_h2_memory_budget.md §5](https://github.com/mp0rta/mqvpn/blob/main/docs/hybrid_h2_memory_budget.md).
+[docs/hybrid_h2_memory_budget.md §5](https://github.com/mqvpn/mqvpn/blob/main/docs/hybrid_h2_memory_budget.md).
 
 ## Known limitations
 
