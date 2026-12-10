@@ -33,4 +33,4 @@ jobs:
       # that is the merge commit, so the pull request's commits are included.
       - name: Scan
         run: |
-          "$RUNNER_TEMP/gitleaks" git --redact --no-banner --log-opts=HEAD .
+          "$RUNNER_TEMP/gitleaks" git --redact --verbose --no-banner --log-opts=HEAD .
