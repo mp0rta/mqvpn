@@ -9,6 +9,7 @@
  *   - Loopback
  *   - Traffic to the VPN server (UDP on original interface)
  *   - Traffic on the TUN (Wintun) interface
+ *   - DHCP, so the adapters keep their addresses while the block holds
  *
  * All objects are added through a DYNAMIC WFP session. BFE deletes everything
  * a dynamic session added once that session ends, including when the process
@@ -42,11 +43,11 @@ wfp_filter_base(FWPM_FILTER0 *f, const GUID *layer, const GUID *sublayer,
     f->action.type = action;
 }
 
-/* Add a single WFP filter */
+/* Add a single WFP filter; `id` (may be NULL) receives its runtime id */
 static int
-add_filter(platform_win_ctx_t *p, const FWPM_FILTER0 *filter)
+add_filter(platform_win_ctx_t *p, const FWPM_FILTER0 *filter, UINT64 *id)
 {
-    DWORD err = FwpmFilterAdd0(p->wfp_engine, filter, NULL, NULL);
+    DWORD err = FwpmFilterAdd0(p->wfp_engine, filter, NULL, id);
     if (err != ERROR_SUCCESS) {
         LOG_ERR("FwpmFilterAdd0: error %lu", err);
         return -1;
@@ -82,7 +83,7 @@ wfp_add_loopback_permit(platform_win_ctx_t *p)
 
         f.filterCondition = &cond;
         f.numFilterConditions = 1;
-        if (add_filter(p, &f) < 0) return -1;
+        if (add_filter(p, &f, NULL) < 0) return -1;
     }
     return 0;
 }
@@ -113,9 +114,19 @@ wfp_add_iface_permit(platform_win_ctx_t *p)
 
         f.filterCondition = &cond;
         f.numFilterConditions = 1;
-        if (add_filter(p, &f) < 0) return -1;
+        if (add_filter(p, &f, &p->wfp_tun_filter_ids[i]) < 0) return -1;
     }
     return 0;
+}
+
+/* Match UDP only */
+static void
+wfp_cond_udp(FWPM_FILTER_CONDITION0 *c)
+{
+    c->fieldKey = FWPM_CONDITION_IP_PROTOCOL;
+    c->matchType = FWP_MATCH_EQUAL;
+    c->conditionValue.type = FWP_UINT8;
+    c->conditionValue.uint8 = IPPROTO_UDP;
 }
 
 /* PERMIT UDP to VPN server (IPv4 or IPv6, based on server_addr family) */
@@ -127,7 +138,7 @@ wfp_add_server_permit(platform_win_ctx_t *p)
         wfp_filter_base(&f, &FWPM_LAYER_ALE_AUTH_CONNECT_V4, &p->wfp_sublayer_key,
                         L"mqvpn: permit server UDP v4", 13, FWP_ACTION_PERMIT);
 
-        FWPM_FILTER_CONDITION0 conds[2];
+        FWPM_FILTER_CONDITION0 conds[3];
 
         conds[0].fieldKey = FWPM_CONDITION_IP_REMOTE_ADDRESS;
         conds[0].matchType = FWP_MATCH_EQUAL;
@@ -140,9 +151,11 @@ wfp_add_server_permit(platform_win_ctx_t *p)
         conds[1].conditionValue.type = FWP_UINT16;
         conds[1].conditionValue.uint16 = (UINT16)p->server_port;
 
+        wfp_cond_udp(&conds[2]);
+
         f.filterCondition = conds;
-        f.numFilterConditions = 2;
-        return add_filter(p, &f);
+        f.numFilterConditions = 3;
+        return add_filter(p, &f, NULL);
     }
 
     if (p->server_addr.ss_family == AF_INET6) {
@@ -150,7 +163,7 @@ wfp_add_server_permit(platform_win_ctx_t *p)
         wfp_filter_base(&f, &FWPM_LAYER_ALE_AUTH_CONNECT_V6, &p->wfp_sublayer_key,
                         L"mqvpn: permit server UDP v6", 13, FWP_ACTION_PERMIT);
 
-        FWPM_FILTER_CONDITION0 conds[2];
+        FWPM_FILTER_CONDITION0 conds[3];
 
         conds[0].fieldKey = FWPM_CONDITION_IP_REMOTE_ADDRESS;
         conds[0].matchType = FWP_MATCH_EQUAL;
@@ -163,12 +176,92 @@ wfp_add_server_permit(platform_win_ctx_t *p)
         conds[1].conditionValue.type = FWP_UINT16;
         conds[1].conditionValue.uint16 = (UINT16)p->server_port;
 
+        wfp_cond_udp(&conds[2]);
+
         f.filterCondition = conds;
-        f.numFilterConditions = 2;
-        return add_filter(p, &f);
+        f.numFilterConditions = 3;
+        return add_filter(p, &f, NULL);
     }
 
     return 0; /* unknown family — skip */
+}
+
+/* PERMIT the DHCP client (v4 68 -> 67, v6 546 -> 547). The block holds while
+ * the session reconnects, which is when an adapter joins a new network: with
+ * no lease it gets no address, and the retry never leaves. */
+static int
+wfp_add_dhcp_permit(platform_win_ctx_t *p)
+{
+    static const GUID *layers[] = {
+        &FWPM_LAYER_ALE_AUTH_CONNECT_V4,
+        &FWPM_LAYER_ALE_AUTH_CONNECT_V6,
+    };
+    static const wchar_t *names[] = {
+        L"mqvpn: permit DHCP v4",
+        L"mqvpn: permit DHCP v6",
+    };
+    static const UINT16 ports[2][2] = {{68, 67}, {546, 547}}; /* local, remote */
+
+    for (int i = 0; i < 2; i++) {
+        FWPM_FILTER0 f;
+        wfp_filter_base(&f, layers[i], &p->wfp_sublayer_key, names[i], 12,
+                        FWP_ACTION_PERMIT);
+
+        FWPM_FILTER_CONDITION0 conds[3];
+        wfp_cond_udp(&conds[0]);
+
+        conds[1].fieldKey = FWPM_CONDITION_IP_LOCAL_PORT;
+        conds[1].matchType = FWP_MATCH_EQUAL;
+        conds[1].conditionValue.type = FWP_UINT16;
+        conds[1].conditionValue.uint16 = ports[i][0];
+
+        conds[2].fieldKey = FWPM_CONDITION_IP_REMOTE_PORT;
+        conds[2].matchType = FWP_MATCH_EQUAL;
+        conds[2].conditionValue.type = FWP_UINT16;
+        conds[2].conditionValue.uint16 = ports[i][1];
+
+        f.filterCondition = conds;
+        f.numFilterConditions = 3;
+        if (add_filter(p, &f, NULL) < 0) return -1;
+    }
+    return 0;
+}
+
+/* The TUN permits match the adapter's LUID, and a reconnect creates a new
+ * adapter. Swap them in one transaction; everything else, the block included,
+ * stays as it is. */
+static int
+wfp_rekey_tun(platform_win_ctx_t *p)
+{
+    DWORD err = FwpmTransactionBegin0(p->wfp_engine, 0);
+    if (err != ERROR_SUCCESS) {
+        LOG_ERR("FwpmTransactionBegin0: error %lu", err);
+        return -1;
+    }
+
+    int n = p->n_wfp_filters;
+    for (int i = 0; i < 2; i++) {
+        err = FwpmFilterDeleteById0(p->wfp_engine, p->wfp_tun_filter_ids[i]);
+        if (err != ERROR_SUCCESS && err != FWP_E_FILTER_NOT_FOUND) {
+            LOG_ERR("FwpmFilterDeleteById0: error %lu", err);
+            goto rollback;
+        }
+    }
+    p->n_wfp_filters -= 2;
+    if (wfp_add_iface_permit(p) < 0) goto rollback;
+
+    err = FwpmTransactionCommit0(p->wfp_engine);
+    if (err != ERROR_SUCCESS) {
+        LOG_ERR("FwpmTransactionCommit0: error %lu", err);
+        goto rollback;
+    }
+    LOG_INF("kill switch follows the new TUN");
+    return 0;
+
+rollback:
+    FwpmTransactionAbort0(p->wfp_engine);
+    p->n_wfp_filters = n;
+    return -1;
 }
 
 /* BLOCK all other outbound (IPv4 + IPv6) */
@@ -189,7 +282,7 @@ wfp_add_block_all(platform_win_ctx_t *p)
         wfp_filter_base(&f, layers[i], &p->wfp_sublayer_key, names[i], 1,
                         FWP_ACTION_BLOCK);
         f.numFilterConditions = 0;
-        if (add_filter(p, &f) < 0) return -1;
+        if (add_filter(p, &f, NULL) < 0) return -1;
     }
     return 0;
 }
@@ -210,7 +303,7 @@ win_setup_killswitch(platform_win_ctx_t *p)
         return -1;
     }
 
-    if (p->killswitch_active) return 0;
+    if (p->killswitch_active) return wfp_rekey_tun(p);
 
     DWORD err;
 
@@ -255,9 +348,11 @@ win_setup_killswitch(platform_win_ctx_t *p)
 
     p->n_wfp_filters = 0;
 
-    /* Add filters: permit loopback → permit TUN → permit server → block all */
+    /* Add filters: permit loopback → permit TUN → permit server → permit DHCP
+     * → block all */
     if (wfp_add_loopback_permit(p) < 0 || wfp_add_iface_permit(p) < 0 ||
-        wfp_add_server_permit(p) < 0 || wfp_add_block_all(p) < 0) {
+        wfp_add_server_permit(p) < 0 || wfp_add_dhcp_permit(p) < 0 ||
+        wfp_add_block_all(p) < 0) {
         FwpmTransactionAbort0(p->wfp_engine);
         FwpmEngineClose0(p->wfp_engine);
         p->wfp_engine = NULL;
