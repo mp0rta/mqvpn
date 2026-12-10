@@ -187,45 +187,63 @@ wfp_add_server_permit(platform_win_ctx_t *p)
     return 0; /* unknown family — skip */
 }
 
-/* PERMIT the DHCP client (v4 68 -> 67, v6 546 -> 547). The block holds while
- * the session reconnects, which is when an adapter joins a new network: with
- * no lease it gets no address, and the retry never leaves. */
+/* Match UDP from one local port to one remote port */
+static void
+wfp_cond_udp_ports(FWPM_FILTER_CONDITION0 *c, UINT16 local, UINT16 remote)
+{
+    wfp_cond_udp(&c[0]);
+
+    c[1].fieldKey = FWPM_CONDITION_IP_LOCAL_PORT;
+    c[1].matchType = FWP_MATCH_EQUAL;
+    c[1].conditionValue.type = FWP_UINT16;
+    c[1].conditionValue.uint16 = local;
+
+    c[2].fieldKey = FWPM_CONDITION_IP_REMOTE_PORT;
+    c[2].matchType = FWP_MATCH_EQUAL;
+    c[2].conditionValue.type = FWP_UINT16;
+    c[2].conditionValue.uint16 = remote;
+}
+
+/* PERMIT the DHCP client's requests. The block holds while the session
+ * reconnects, which is when an adapter joins a new network: with no lease it
+ * gets no address, and the retry never leaves. As wireguard-windows, only
+ * the broadcast and multicast requests pass, so the ports are no way out to
+ * an arbitrary host; a v4 renewal the block stops falls back to the
+ * broadcast rebind. */
 static int
 wfp_add_dhcp_permit(platform_win_ctx_t *p)
 {
-    static const GUID *layers[] = {
-        &FWPM_LAYER_ALE_AUTH_CONNECT_V4,
-        &FWPM_LAYER_ALE_AUTH_CONNECT_V6,
+    /* All_DHCP_Relay_Agents_and_Servers and All_DHCP_Servers (RFC 8415 7.1) */
+    static FWP_BYTE_ARRAY16 dhcp6_dst[2] = {
+        {{0xff, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x01, 0, 0x02}},
+        {{0xff, 0x05, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x01, 0, 0x03}},
     };
-    static const wchar_t *names[] = {
-        L"mqvpn: permit DHCP v4",
-        L"mqvpn: permit DHCP v6",
-    };
-    static const UINT16 ports[2][2] = {{68, 67}, {546, 547}}; /* local, remote */
+    FWPM_FILTER0 f;
+    FWPM_FILTER_CONDITION0 conds[5];
 
-    for (int i = 0; i < 2; i++) {
-        FWPM_FILTER0 f;
-        wfp_filter_base(&f, layers[i], &p->wfp_sublayer_key, names[i], 12,
-                        FWP_ACTION_PERMIT);
+    wfp_filter_base(&f, &FWPM_LAYER_ALE_AUTH_CONNECT_V4, &p->wfp_sublayer_key,
+                    L"mqvpn: permit DHCP v4", 12, FWP_ACTION_PERMIT);
+    wfp_cond_udp_ports(conds, 68, 67);
+    conds[3].fieldKey = FWPM_CONDITION_IP_REMOTE_ADDRESS;
+    conds[3].matchType = FWP_MATCH_EQUAL;
+    conds[3].conditionValue.type = FWP_UINT32;
+    conds[3].conditionValue.uint32 = 0xffffffff;
+    f.filterCondition = conds;
+    f.numFilterConditions = 4;
+    if (add_filter(p, &f, NULL) < 0) return -1;
 
-        FWPM_FILTER_CONDITION0 conds[3];
-        wfp_cond_udp(&conds[0]);
-
-        conds[1].fieldKey = FWPM_CONDITION_IP_LOCAL_PORT;
-        conds[1].matchType = FWP_MATCH_EQUAL;
-        conds[1].conditionValue.type = FWP_UINT16;
-        conds[1].conditionValue.uint16 = ports[i][0];
-
-        conds[2].fieldKey = FWPM_CONDITION_IP_REMOTE_PORT;
-        conds[2].matchType = FWP_MATCH_EQUAL;
-        conds[2].conditionValue.type = FWP_UINT16;
-        conds[2].conditionValue.uint16 = ports[i][1];
-
-        f.filterCondition = conds;
-        f.numFilterConditions = 3;
-        if (add_filter(p, &f, NULL) < 0) return -1;
+    wfp_filter_base(&f, &FWPM_LAYER_ALE_AUTH_CONNECT_V6, &p->wfp_sublayer_key,
+                    L"mqvpn: permit DHCP v6", 12, FWP_ACTION_PERMIT);
+    wfp_cond_udp_ports(conds, 546, 547);
+    for (int i = 0; i < 2; i++) { /* the same field twice is an OR */
+        conds[3 + i].fieldKey = FWPM_CONDITION_IP_REMOTE_ADDRESS;
+        conds[3 + i].matchType = FWP_MATCH_EQUAL;
+        conds[3 + i].conditionValue.type = FWP_BYTE_ARRAY16_TYPE;
+        conds[3 + i].conditionValue.byteArray16 = &dhcp6_dst[i];
     }
-    return 0;
+    f.filterCondition = conds;
+    f.numFilterConditions = 5;
+    return add_filter(p, &f, NULL);
 }
 
 /* PERMIT the ICMPv6 that keeps an IPv6 link working, the same types as the
