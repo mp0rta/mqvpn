@@ -3186,6 +3186,7 @@ mqvpn_path_state_label(int state)
     }
 }
 
+#ifdef XQC_ENABLE_FEC
 /* Derive an operator-readable mp_state label by walking the per-path metrics
  * xquic populated. The raw xqc_conn_stats_t.mp_state field only distinguishes
  * "no multipath / not validated / validated" (values 0/2/1, see
@@ -3238,6 +3239,7 @@ derive_mp_state_label(const xqc_conn_stats_t *st)
     if (standby > 0) return "standby_only"; /* available == 0 */
     return "active_only";                   /* standby == 0 */
 }
+#endif /* XQC_ENABLE_FEC */
 
 int
 mqvpn_server_get_client_fec_stats(const mqvpn_server_t *s, const char *user,
