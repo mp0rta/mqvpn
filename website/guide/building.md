@@ -63,6 +63,7 @@ mkdir -p build && cd build
 cmake -DCMAKE_BUILD_TYPE=Release \
       -DXQUIC_BUILD_DIR=../third_party/xquic/build ..
 make -j$(nproc)
+cd ..
 ```
 
 ### Testing
@@ -129,6 +130,7 @@ mkdir build && cd build
 cmake -G "Visual Studio 17 2022" -A x64 -DBUILD_SHARED_LIBS=0 ..
 cmake --build . --target ssl --config Release
 cmake --build . --target crypto --config Release
+cd ..\..\..\..\..
 ```
 
 #### 3. Build xquic
@@ -144,6 +146,7 @@ cmake -G "Visual Studio 17 2022" -A x64 ^
   -DXQC_ENABLE_FEC=ON ^
   -DXQC_ENABLE_XOR=ON ..
 cmake --build . --config Release
+cd ..\..\..
 ```
 
 #### 4. Build mqvpn
@@ -159,6 +162,7 @@ cmake -G "Visual Studio 17 2022" -A x64 ^
   -DCMAKE_TOOLCHAIN_FILE=%VCPKG_ROOT%\scripts\buildsystems\vcpkg.cmake ^
   -DVCPKG_TARGET_TRIPLET=x64-windows-static ..
 cmake --build . --config Release
+cd ..
 ```
 
 The binary is at `build\Release\mqvpn.exe`.
@@ -209,7 +213,7 @@ android/
 ## iOS
 
 ::: info
-iOS support is client-only and in development: the app and PacketTunnel extension live under `ios/app/`. CI cross-builds the full chain and compiles the app unsigned; running on a device requires your own signing identity.
+iOS support is client-only and experimental: the app and PacketTunnel extension live under `ios/app/`. CI cross-builds the full chain and compiles the app unsigned; running on a device requires your own signing identity.
 :::
 
 ### Prerequisites

@@ -85,7 +85,7 @@ const filteredUdpSweepRows = computed(() => {
 
 ## Failover
 
-<p class="section-desc">Symmetric bandwidth (150Mbps + 150Mbps), asymmetric delay (10ms + 30ms RTT). Path A fault then Path B fault in sequence.</p>
+<p class="section-desc">Symmetric bandwidth (150Mbps + 150Mbps), asymmetric delay (10ms + 30ms one way; 20ms + 60ms RTT). Path A fault then Path B fault in sequence.</p>
 
 <div v-if="failoverRows.length === 0">No data.</div>
 <template v-else>
@@ -165,7 +165,7 @@ const filteredUdpSweepRows = computed(() => {
 
 ## UDP Rate Sweep
 
-<p class="section-desc">Path A: 300Mbps/10ms, Path B: 80Mbps/30ms. Sweeps UDP send rate from 200-380 Mbps to find the saturation point (loss > 5%). Payload: 1100B, DL direction.</p>
+<p class="section-desc">Path A: 300Mbps/10ms, Path B: 80Mbps/30ms. Sweeps UDP send rate from 200-380 Mbps to find the saturation point (the highest rate with loss under 5%). Payload: 1100B, DL direction.</p>
 
 <div v-if="udpSweepSummaryRows.length === 0">No data.</div>
 <template v-else>

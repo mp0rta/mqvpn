@@ -3,7 +3,7 @@
 mqvpn uses [Multipath QUIC](https://datatracker.ietf.org/doc/rfc10069/) to send traffic over multiple network paths simultaneously. This enables:
 
 - **Seamless failover** — If one path goes down, traffic continues on the remaining paths to minimize disruption during path changes.
-- **Bandwidth aggregation** — Combine bandwidth from multiple interfaces (e.g., WiFi + LTE). Aggregation works best with multiple concurrent flows; to aggregate a single TCP flow, use [hybrid mode](./hybrid-mode).
+- **Bandwidth aggregation** — Combine bandwidth from multiple interfaces (e.g., WiFi + LTE). Aggregation works best with multiple concurrent flows; to aggregate a single TCP flow, use [TCP boost](./hybrid-mode).
 
 ## Setting Up Multipath
 
@@ -26,7 +26,7 @@ Path = wlan0
 ```
 
 ::: tip
-Without any `--path` flags or `Path` entries, mqvpn uses the default interface (single path mode).
+Without any `--path` flags or `Path` entries, mqvpn on Linux uses the default interface (single path mode). On Windows, at least one path is required.
 :::
 
 ## Schedulers
@@ -37,8 +37,8 @@ The scheduler decides how to distribute packets across paths. mqvpn supports the
 
 WLB combines path weighting and flow-aware scheduling for QUIC datagrams:
 
-- Estimates each path's throughput from live metrics (loss, RTT, cwnd) and uses the result as a traffic distribution ratio
-- Uses deficit-based WRR to distribute traffic across active paths
+- Learns each path's weight from the rate of data acknowledged on it, and uses the weights as the traffic distribution ratio
+- Uses smooth weighted round-robin to distribute traffic across active paths
 - Pins inner TCP flows (by flow hash) to a path to reduce reordering in VPN tunnels
 - Uses soft pinning when the pinned path is temporarily cwnd-blocked (spillover without permanent re-pin)
 - Falls back to MinRTT for non-datagram/control packets and when no active schedulable path is available
@@ -162,10 +162,10 @@ throughput vs WLB across loss rates 1%–10%.
 
 | Scenario | Recommended |
 |----------|-------------|
-| General use, bandwidth aggregation | **WLB + [Hybrid Mode](./hybrid-mode)** |
+| General use, bandwidth aggregation | **WLB + [TCP boost](./hybrid-mode)** |
 | Inner UDP needing single-path delivery | **`wlb_udp_pin`** |
 | Latency-sensitive applications | MinRTT (trades off bandwidth aggregation; for live streams, consider [redundant mode](#redundant-mode)) |
-| Combinations of poor-quality links | MinRTT + [Hybrid Mode](./hybrid-mode) (consider adding Reinjection or the reorder buffer as needed) |
+| Combinations of poor-quality links | MinRTT + [TCP boost](./hybrid-mode) (consider adding Reinjection or the reorder buffer as needed) |
 | Metered or slow backup, used only when the primary fails | `failover` |
 | Lossy primary + reliable standby (experimental) | `backup_fec` |
 
@@ -188,7 +188,7 @@ Reinjection = deadline
 
 | Mode | What gets copied | Use it for |
 |------|------------------|------------|
-| `deadline` | Stream-lane (TCP-side) data still awaiting delivery confirmation that is running late, plus everything sent on a link judged unhealthy | Insurance for tunnels running [Hybrid Mode](./hybrid-mode), which carries TCP over QUIC streams: does nothing (and costs nothing) most of the time, and minimizes the hiccup at the moment a link suddenly goes bad |
+| `deadline` | Stream-lane (TCP-side) data still awaiting delivery confirmation that is running late, plus everything sent on a link judged unhealthy | Insurance for tunnels running [TCP boost](./hybrid-mode), which carries TCP over QUIC streams: does nothing (and costs nothing) most of the time, and minimizes the hiccup at the moment a link suddenly goes bad |
 | `idle` | Recent still-unconfirmed stream data (TCP side only), in moments when the tunnel has nothing else to send | Low-cost smoothing of occasional hiccups in interactive use (SSH, browsing). No tuning needed |
 
 **Why a hiccup can happen at all**: when a link goes bad, the scheduler does
@@ -313,10 +313,10 @@ A config file that still says `dgram` prints a warning and runs with
 WLB automatically updates path weights from live transport metrics. You do not need to configure weights manually.
 
 How it works:
-- **Loss, RTT, and cwnd** are used to estimate each path's throughput, which becomes its traffic distribution weight
-- Deficit WRR uses those weights to assign packets/flows across available paths
+- The **rate of acknowledged data** on each path becomes its traffic distribution weight
+- Smooth weighted round-robin uses those weights to assign packets/flows across available paths
 - Existing TCP flow pins are reused, and stale pins are evicted on idle/loss/path failure
-- Weights and deficits are refreshed at round boundaries and on path recovery events
+- Weights are refreshed at round boundaries and on path recovery events
 
 This means asymmetric paths (e.g., 300 Mbps wired + 80 Mbps wireless) are utilized efficiently without any manual tuning.
 
@@ -347,7 +347,7 @@ Context IDs on the datagrams (RFC 9484):
 | 2 | An IP packet with a sequence number in front, for the [reorder buffer](./configuration#reorder) | Both ends turned the reorder buffer on |
 | 4 | A redundant-mode copy with a sequence number in front, so the server can drop the duplicates | Client to server only, when both ends support redundant-mode dedup |
 
-With [TCP boost](./hybrid-mode), TCP does not travel in these datagrams: it goes over HTTP/3 request streams.
+The TCP that [TCP boost](./hybrid-mode) carries does not travel in these datagrams: it goes over HTTP/3 request streams.
 
 Each path is a separate UDP socket bound to a specific network interface. Multipath QUIC manages the paths at the QUIC layer — the server sees a single QUIC connection with multiple paths.
 

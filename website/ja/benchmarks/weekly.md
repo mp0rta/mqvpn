@@ -70,7 +70,7 @@ const filteredUdpSweepRows = computed(() => {
 
 ## フェイルオーバー
 
-<p class="section-desc">対称帯域 (150Mbps + 150Mbps)、非対称遅延 (10ms + 30ms RTT)。Path A → Path B の順に障害注入。</p>
+<p class="section-desc">対称帯域 (150Mbps + 150Mbps)、非対称遅延 (片道 10ms + 30ms、RTT は 20ms + 60ms)。Path A → Path B の順に障害注入。</p>
 
 <div v-if="failoverRows.length === 0">データなし。</div>
 <template v-else>
@@ -138,7 +138,7 @@ const filteredUdpSweepRows = computed(() => {
 
 ## UDP レートスイープ
 
-<p class="section-desc">Path A: 300Mbps/10ms, Path B: 80Mbps/30ms。UDP 送信レートを 200〜380 Mbps でスイープし、飽和点（ロス > 5%）を特定。ペイロード: 1100B、DL 方向。</p>
+<p class="section-desc">Path A: 300Mbps/10ms, Path B: 80Mbps/30ms。UDP 送信レートを 200〜380 Mbps でスイープし、飽和点（ロスが 5% 未満に収まる最大レート）を特定。ペイロード: 1100B、DL 方向。</p>
 
 <div v-if="udpSweepSummaryRows.length === 0">データなし。</div>
 <template v-else>

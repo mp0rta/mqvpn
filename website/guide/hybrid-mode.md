@@ -1,12 +1,12 @@
 # TCP boost
 
-The apps call this feature **TCP boost**. In config files it is the `[Hybrid]` section, and this page calls the design hybrid mode.
+The apps show this feature as **TCP boost**. It is configured in the `[Hybrid]` section, and the implementation also calls it hybrid mode.
 
 Hybrid mode terminates inner TCP connections locally on the client (via an embedded [lwIP](https://savannah.nongnu.org/projects/lwip/) stack) and relays them over a dedicated HTTP/3 request **stream** instead of the datagram CONNECT-IP path.
 
 Why: raw multipath spreads a flow's datagrams across paths, and a single inner TCP flow interprets the resulting cross-path reordering as loss and backs off. The TCP stream lane removes the inner TCP end-to-end assumption — the QUIC stream layer restores ordering — so **even a single TCP flow aggregates the bandwidth of all paths**. In our benchmark a single `iperf3` flow goes from 96 Mbps (raw) to ~187 Mbps (hybrid) on a 2×100 Mbps bond — see [Benchmarks](../benchmarks/#hybrid-tcp-lane-aggregation-v0-9-0).
 
-The trade-off is a small per-flow overhead (local TCP termination + stream framing) and that the server, not the far endpoint, answers the TCP handshake for relayed flows.
+The trade-off is a small per-flow overhead (local TCP termination + stream framing) and that the client, not the far endpoint, answers the TCP handshake for relayed flows: a connection the server then fails to open reaches the application as a later reset.
 
 ## How packets are classified
 
@@ -75,7 +75,7 @@ Two kinds of IPv6 address carry an IPv4 address inside them, and that IPv4 addre
 
 ## Monitoring
 
-The control API's `get_stats` exposes the lane's runtime counters on both client and server: `tcp_flows_active`, `tcp_flows_total`, `tcp_flows_rejected`, plus per-lane packet counters (`pkts_lane_*`). See [docs/control-api.md §5.4](https://github.com/mqvpn/mqvpn/blob/main/docs/control-api.md) for field semantics.
+On the client, use `mqvpnctl stats hybrid` or the client management API's `stats.hybrid`. On the server, the control API's `get_stats` has the TCP-flow counters: `tcp_flows_active`, `tcp_flows_total`, `tcp_flows_rejected`. The per-lane packet counters (`pkts_lane_*`) count the client's classification and stay 0 on the server. See [docs/control-api.md §5.4](https://github.com/mqvpn/mqvpn/blob/main/docs/control-api.md) for field semantics.
 
 ## iOS builds
 
@@ -95,6 +95,6 @@ numbers are in
 ## Known limitations
 
 - **TCP to private targets needs an explicit `EgressAllow`.** The client cannot see the server's ACL, so lwIP answers the inner SYN locally before the server's egress `connect()` is attempted; an ACL denial surfaces to the app as a later RST rather than an immediate connection refusal.
-- **Client-address pools wider than `/24` can deny intra-VPN TCP between clients.** The client exempts only its own `/24` (and the server address it connected to) from the TCP lane; with a wider pool, add an `EgressAllow` covering the pool (the server logs a startup warning for this case).
+- **Client-address pools wider than `/24` can deny intra-VPN TCP between clients.** The client exempts only its own `/24` (and the server address it connected to) from the TCP lane; with a wider pool, narrow it to `/24` or smaller, or set `Tcp = raw` on the client that opens the connection. An `EgressAllow` does not help: the server refuses the tunnel subnet before it reads `EgressAllow`. The server logs a startup warning for this case.
 - A handful of IPv6 forms lwIP cannot deliver (v4-mapped, multicast, unspecified source) are routed to the raw lane instead of the TCP lane.
 - **TCP to the server address the client connected to uses the ordinary tunnel path.** It stays out of the TCP lane, so it does not use more than one link at a time, and no `EgressAllow` on the server changes that.

@@ -70,7 +70,7 @@ const filteredAggregateRows = computed(() => {
 
 ## Failover
 
-<p class="section-desc">Symmetric bandwidth (150Mbps + 150Mbps), asymmetric delay (10ms + 30ms RTT). Path A fault then Path B fault in sequence.</p>
+<p class="section-desc">Symmetric bandwidth (150Mbps + 150Mbps), asymmetric delay (10ms + 30ms one way; 20ms + 60ms RTT). Path A fault then Path B fault in sequence.</p>
 
 <div v-if="failoverRows.length === 0">No data yet.</div>
 <template v-else>
