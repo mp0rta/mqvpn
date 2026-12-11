@@ -20,7 +20,7 @@ curl -fLO $B/mqvpn_${V}_$A.deb -fLO $B/mqvpn-server_${V}_$A.deb
 sudo apt install ./mqvpn_${V}_$A.deb ./mqvpn-server_${V}_$A.deb
 ```
 
-The install generates a certificate, auth key, and server config, then starts the server and registers it for automatic startup on boot. It keeps a certificate or config that already exists. The generated config turns on hybrid mode and the reorder buffer on the server side; each takes effect only for clients that also turn it on. It also sets `AllowClientScheduler = true`, so a client can ask for its own download scheduler.
+The install generates a certificate, auth key, and server config, then starts the server and registers it for automatic startup on boot. It keeps a certificate or config that already exists. The generated config turns on TCP boost (`[Hybrid]`) and the reorder buffer on the server side; each takes effect only for clients that also turn it on. It also sets `AllowClientScheduler = true`, so a client can ask for its own download scheduler.
 
 The install prints the auth key and a connection link with a QR code (see [Quick Start](#quick-start)). Run `sudo mqvpn-server-info` to show them again.
 
@@ -273,7 +273,7 @@ sudo mqvpn --mode client --server YOUR_SERVER:443 \
 `--pin` (or `Pin` in the `[Server]` section of a config file) is the pin from the link. Leave it out if the server has a certificate from a certificate authority. `--insecure` (or `Insecure = true`) means "do not check the server at all"; it is for testing only; it cannot be combined with a pin, and mqvpn refuses to start if both are set.
 
 ::: tip
-Without `--path`, the client uses the default interface (single path). Multipath requires two or more `--path` flags. See [Multipath](./multipath) for details.
+On Linux, without `--path` the client uses the default interface (single path). On Windows, `--path` is always required, for example `--path "Ethernet"`. Multipath requires two or more `--path` flags. See [Multipath](./multipath) for details.
 :::
 
 ::: warning
@@ -312,7 +312,7 @@ mqvpn --mode client|server [options]
   --subnet6 CIDR         Client IPv6 pool (server)
   --cert PATH            TLS certificate (server)
   --key PATH             TLS private key (server)
-  --scheduler SCHED      Multipath scheduler: minrtt|wlb|wlb_udp_pin|backup_fec
+  --scheduler SCHED      Multipath scheduler: minrtt|wlb|wlb_udp_pin|failover|backup_fec
                          (default: wlb)
   --cc ALGO              Congestion control: bbr2|bbr|cubic|none (default: bbr2)
   --mtu N                TUN MTU (1280-9000, default: auto)

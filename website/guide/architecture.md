@@ -34,7 +34,7 @@ On Apple platforms the two entry points differ: the macOS CLI uses the Darwin pl
 
 ### Why Sans-I/O?
 
-- **Portability** — Each platform provides its own event loop (libevent on Linux, macOS and Windows, a `poll()` reactor on a dedicated engine thread on Android, a dedicated RunLoop thread in the iOS Network Extension). The library doesn't force a threading model.
+- **Portability** — Each platform provides its own event loop (libevent on Linux, macOS and Windows, a `poll()` reactor on a dedicated engine thread on Android, a dedicated RunLoop thread in the iOS Network Extension). The platform chooses the event loop, but all library calls must run on one thread (the tick thread).
 - **Testability** — The `tick()` function drives state transitions synchronously, making unit tests deterministic with no timing issues.
 - **Power efficiency** — The platform controls when to wake the CPU. The library reports idle state via `interest.is_idle`.
 - **Dependency separation** — The library itself does not own an event loop implementation; the platform layer owns libevent and OS-specific dependencies (including pthreads on Linux).
@@ -113,7 +113,7 @@ All callbacks, transport ops included, fire on the same thread that called `tick
 | Server engine | `mqvpn_server.c` | Multi-client handling, address assignment |
 | Config builder | `mqvpn_config.c` | Opaque config with setter functions, ABI-safe |
 | Path state machine | `path_state_machine.c` | Per-path lifecycle: validation, retries, drop and slot reuse |
-| Flow scheduler | `flow_sched.c` | WLB and MinRTT packet scheduling |
+| Flow hashing | `flow_sched.c` | IPv4/IPv6 flow hashes that xquic uses to pin flows to paths |
 | Address pool | `addr_pool.c` | Server-side IP address allocation |
 | Auth | `auth.c` | PSK authentication over TLS 1.3 |
 | Bundled transports | `bind/posix.c`, `bind/winsock.c` | Transport ops for ordinary UDP sockets (POSIX, Winsock) |

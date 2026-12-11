@@ -66,6 +66,7 @@ mkdir -p build && cd build
 cmake -DCMAKE_BUILD_TYPE=Release \
       -DXQUIC_BUILD_DIR=../third_party/xquic/build ..
 make -j$(nproc)
+cd ..
 ```
 
 ### テスト
@@ -133,6 +134,7 @@ mkdir build && cd build
 cmake -G "Visual Studio 17 2022" -A x64 -DBUILD_SHARED_LIBS=0 ..
 cmake --build . --target ssl --config Release
 cmake --build . --target crypto --config Release
+cd ..\..\..\..\..
 ```
 
 #### 3. xquic のビルド
@@ -148,6 +150,7 @@ cmake -G "Visual Studio 17 2022" -A x64 ^
   -DXQC_ENABLE_FEC=ON ^
   -DXQC_ENABLE_XOR=ON ..
 cmake --build . --config Release
+cd ..\..\..
 ```
 
 #### 4. mqvpn のビルド
@@ -163,6 +166,7 @@ cmake -G "Visual Studio 17 2022" -A x64 ^
   -DCMAKE_TOOLCHAIN_FILE=%VCPKG_ROOT%\scripts\buildsystems\vcpkg.cmake ^
   -DVCPKG_TARGET_TRIPLET=x64-windows-static ..
 cmake --build . --config Release
+cd ..
 ```
 
 バイナリは `build\Release\mqvpn.exe` に生成されます。
@@ -213,7 +217,7 @@ android/
 ## iOS
 
 ::: info
-iOS 対応はクライアントのみで開発中です。アプリと PacketTunnel 拡張は `ios/app/` 配下にあります。CI はフルチェーンのクロスビルドとアプリの未署名ビルドを行いますが、実機での実行には各自の署名 ID が必要です。
+iOS 対応はクライアントのみで、実験的な段階です。アプリと PacketTunnel 拡張は `ios/app/` 配下にあります。CI はフルチェーンのクロスビルドとアプリの未署名ビルドを行いますが、実機での実行には各自の署名 ID が必要です。
 :::
 
 ### 前提条件

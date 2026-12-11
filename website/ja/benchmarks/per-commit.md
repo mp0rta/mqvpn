@@ -70,7 +70,7 @@ const filteredAggregateRows = computed(() => {
 
 ## フェイルオーバー
 
-<p class="section-desc">対称帯域 (150Mbps + 150Mbps)、非対称遅延 (10ms + 30ms RTT)。Path A → Path B の順に障害注入。</p>
+<p class="section-desc">対称帯域 (150Mbps + 150Mbps)、非対称遅延 (片道 10ms + 30ms、RTT は 20ms + 60ms)。Path A → Path B の順に障害注入。</p>
 
 <div v-if="failoverRows.length === 0">データがありません。</div>
 <template v-else>

@@ -20,7 +20,7 @@ curl -fLO $B/mqvpn_${V}_$A.deb -fLO $B/mqvpn-server_${V}_$A.deb
 sudo apt install ./mqvpn_${V}_$A.deb ./mqvpn-server_${V}_$A.deb
 ```
 
-インストール時に証明書・認証キー・設定ファイルを生成し、サーバーを起動して OS 起動時の自動起動も登録します。証明書や設定ファイルがすでにある場合は、そのまま使います。生成される設定ではサーバー側のハイブリッドモードと reorder バッファが有効になっており、クライアント側でも有効にしたときだけ動作します。`AllowClientScheduler = true` も設定されるので、クライアントは自分のダウンロード方向のスケジューラを指定できます。
+インストール時に証明書・認証キー・設定ファイルを生成し、サーバーを起動して OS 起動時の自動起動も登録します。証明書や設定ファイルがすでにある場合は、そのまま使います。生成される設定ではサーバー側の TCP boost（`[Hybrid]`）と reorder バッファが有効になっており、クライアント側でも有効にしたときだけ動作します。`AllowClientScheduler = true` も設定されるので、クライアントは自分のダウンロード方向のスケジューラを指定できます。
 
 インストール時に認証キーと、QR コード付きの接続リンクが表示されます（[クイックスタート](#クイックスタート)を参照）。あとから `sudo mqvpn-server-info` で再表示できます。
 
@@ -273,7 +273,7 @@ sudo mqvpn --mode client --server YOUR_SERVER:443 \
 `--pin`（設定ファイルでは `[Server]` セクションの `Pin`）はリンクに入っているピンです。サーバーが認証局の証明書を使っている場合は省略してください。`--insecure`（または `Insecure = true`）は「サーバーを一切確認しない」という意味で、テスト専用です。ピンとは併用できず、両方を指定すると mqvpn は起動しません。
 
 ::: tip
-`--path` を指定しない場合、クライアントはデフォルトインターフェースを使います（シングルパス）。マルチパスには2つ以上の `--path` が必要です。詳しくは[マルチパス](./multipath)を参照してください。
+Linux では、`--path` を指定しない場合、クライアントはデフォルトインターフェースを使います（シングルパス）。Windows では `--path "Ethernet"` のように必ず指定します。マルチパスには2つ以上の `--path` が必要です。詳しくは[マルチパス](./multipath)を参照してください。
 :::
 
 ::: warning
@@ -312,7 +312,7 @@ mqvpn --mode client|server [options]
   --subnet6 CIDR         クライアント IPv6 プール（サーバー）
   --cert PATH            TLS 証明書（サーバー）
   --key PATH             TLS 秘密鍵（サーバー）
-  --scheduler SCHED      マルチパススケジューラ: minrtt|wlb|wlb_udp_pin|backup_fec
+  --scheduler SCHED      マルチパススケジューラ: minrtt|wlb|wlb_udp_pin|failover|backup_fec
                          （デフォルト: wlb）
   --cc ALGO              輻輳制御アルゴリズム: bbr2|bbr|cubic|none（デフォルト: bbr2）
   --mtu N                TUN MTU（1280-9000、デフォルト: auto）
