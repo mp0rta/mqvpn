@@ -1,4 +1,6 @@
-# Hybrid Mode (TCP Lane)
+# TCP boost
+
+The apps call this feature **TCP boost**. In config files it is the `[Hybrid]` section, and this page calls the design hybrid mode.
 
 Hybrid mode terminates inner TCP connections locally on the client (via an embedded [lwIP](https://savannah.nongnu.org/projects/lwip/) stack) and relays them over a dedicated HTTP/3 request **stream** instead of the datagram CONNECT-IP path.
 

@@ -1,6 +1,6 @@
 # Multipath
 
-mqvpn uses [Multipath QUIC](https://datatracker.ietf.org/doc/draft-ietf-quic-multipath/) to send traffic over multiple network paths simultaneously. This enables:
+mqvpn uses [Multipath QUIC](https://datatracker.ietf.org/doc/rfc10069/) to send traffic over multiple network paths simultaneously. This enables:
 
 - **Seamless failover** — If one path goes down, traffic continues on the remaining paths to minimize disruption during path changes.
 - **Bandwidth aggregation** — Combine bandwidth from multiple interfaces (e.g., WiFi + LTE). Aggregation works best with multiple concurrent flows; to aggregate a single TCP flow, use [hybrid mode](./hybrid-mode).
@@ -323,21 +323,31 @@ This means asymmetric paths (e.g., 300 Mbps wired + 80 Mbps wireless) are utiliz
 ## How It Works
 
 ```
-┌─────────────────┐                          ┌─────────────────┐
-│   Application   │                          │    Internet     │
-├─────────────────┤                          ├─────────────────┤
-│   TUN (mqvpn0)  │                          │   TUN (mqvpn0)  │
-├─────────────────┤                          ├─────────────────┤
-│  MASQUE         │    HTTP Datagrams        │  MASQUE         │
-│  CONNECT-IP     │◄──(Context ID = 0)──────►│  CONNECT-IP     │
-├─────────────────┤                          ├─────────────────┤
-│  Multipath QUIC │◄── Path A (eth0)  ─────►│  Multipath QUIC │
-│                 │◄── Path B (wlan0) ─────►│                 │
-├─────────────────┤                          ├─────────────────┤
-│  UDP (eth0/wlan)│                          │   UDP (eth0)    │
-└─────────────────┘                          └─────────────────┘
++-----------------+                          +-----------------+
+|   Application   |                          |    Internet     |
++-----------------+                          +-----------------+
+|   TUN (mqvpn0)  |                          |   TUN (mqvpn0)  |
++-----------------+                          +-----------------+
+|  MASQUE         |    HTTP Datagrams        |  MASQUE         |
+|  CONNECT-IP     |<--(Context IDs 0, 2, 4)->|  CONNECT-IP     |
++-----------------+                          +-----------------+
+|  Multipath QUIC |<-- Path A (eth0)  ------>|  Multipath QUIC |
+|                 |<-- Path B (wlan0) ------>|                 |
++-----------------+                          +-----------------+
+|  UDP (eth0/wlan)|                          |   UDP (eth0)    |
++-----------------+                          +-----------------+
      Client                                      Server
 ```
+
+Context IDs on the datagrams (RFC 9484):
+
+| ID | Carries | Used when |
+|---|---|---|
+| 0 | An IP packet | Always |
+| 2 | An IP packet with a sequence number in front, for the [reorder buffer](./configuration#reorder) | Both ends turned the reorder buffer on |
+| 4 | A redundant-mode copy with a sequence number in front, so the server can drop the duplicates | Client to server only, when both ends support redundant-mode dedup |
+
+With [TCP boost](./hybrid-mode), TCP does not travel in these datagrams: it goes over HTTP/3 request streams.
 
 Each path is a separate UDP socket bound to a specific network interface. Multipath QUIC manages the paths at the QUIC layer — the server sees a single QUIC connection with multiple paths.
 
@@ -352,5 +362,5 @@ For failover and bandwidth aggregation measurements in a simulated dual-path env
 | MASQUE CONNECT-IP | [RFC 9484](https://www.rfc-editor.org/rfc/rfc9484) |
 | HTTP Datagrams | [RFC 9297](https://www.rfc-editor.org/rfc/rfc9297) |
 | QUIC Datagrams | [RFC 9221](https://www.rfc-editor.org/rfc/rfc9221) |
-| Multipath QUIC | [draft-ietf-quic-multipath](https://datatracker.ietf.org/doc/draft-ietf-quic-multipath/) |
+| Multipath QUIC | [RFC 10069](https://datatracker.ietf.org/doc/rfc10069/) |
 | HTTP/3 | [RFC 9114](https://www.rfc-editor.org/rfc/rfc9114) |

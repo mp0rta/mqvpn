@@ -7,27 +7,27 @@ mqvpn は **[sans-I/O](https://sans-io.readthedocs.io/) C ライブラリ**（`l
 ライブラリはプラットフォーム固有のイベントループやデバイス管理を内包せず、トンネルが使う UDP ソケットを送受信のどちらの方向でも持ちません。`tick()` と入力注入 API で駆動され、受信した UDP データグラムや TUN パケットは `on_socket_recv()` / `on_tun_packet()` で注入されます。UDP の送信はすべて、プラットフォームがパスごとに登録するトランスポート ops（サーバーでは共有の 1 つ）を通ります。例外はサーバー側の[ハイブリッド TCP レーン](./hybrid-mode)で、中継する TCP 接続はライブラリ自身が開きます。通常の UDP ソケット向けには、その ops の実装が 2 つ同梱されています。POSIX 版（Linux の GSO / `sendmmsg` バッチ送信を含む）と Winsock 版です。プラットフォームはソケットを作成・バインド・クローズし、読み取り可能になったらトランスポートに読ませます。
 
 ```
-┌──────────────────────────────────────────────────────────────────┐
-│  Platform Layer (owns I/O and the UDP sockets)                   │
-│ ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐ │
-│ │Linux CLI │ │macOS CLI │ │ Android  │ │ iOS (NE) │ │ Windows  │ │
-│ │(libevent)│ │(libevent)│ │ (poll)   │ │(RunLoop) │ │(libevent)│ │
-│ └────┬─────┘ └────┬─────┘ └────┬─────┘ └────┬─────┘ └────┬─────┘ │
-│      │ tick()     │ tick()     │ tick()     │ tick()     │ tick()│
-├──────┴────────────┴────────────┴────────────┴────────────┴───────┤
-│  libmqvpn (event-loop agnostic, owns no UDP socket)              │
-│  ┌──────────────────────────────────┐ ┌────────────────────────┐ │
-│  │ core engine                      │ │ bundled transports     │ │
-│  │ mqvpn_client.c / mqvpn_server.c  │ │ bind/posix.c           │ │
-│  │ mqvpn_config.c / auth.c          │ │ bind/winsock.c         │ │
-│  │ path_state_machine.c             │ │ (transport ops for     │ │
-│  │ flow_sched.c / addr_pool.c       │ │  UDP sockets)          │ │
-│  └────┬─────────────────────────────┘ └────────────────────────┘ │
-│       │ xquic callbacks                                          │
-├───────┴──────────────────────────────────────────────────────────┤
-│  xquic (QUIC / HTTP/3 / MASQUE engine)                           │
-│  BoringSSL (TLS 1.3)                                             │
-└──────────────────────────────────────────────────────────────────┘
++------------------------------------------------------------------+
+|  Platform Layer (owns I/O and the UDP sockets)                   |
+| +----------+ +----------+ +----------+ +----------+ +----------+ |
+| |Linux CLI | |macOS CLI | | Android  | | iOS (NE) | | Windows  | |
+| |(libevent)| |(libevent)| | (poll)   | |(RunLoop) | |(libevent)| |
+| +----+-----+ +----+-----+ +----+-----+ +----+-----+ +----+-----+ |
+|      | tick()     | tick()     | tick()     | tick()     | tick()|
++------+------------+------------+------------+------------+-------+
+|  libmqvpn (event-loop agnostic, owns no UDP socket)              |
+|  +----------------------------------+ +------------------------+ |
+|  | core engine                      | | bundled transports     | |
+|  | mqvpn_client.c / mqvpn_server.c  | | bind/posix.c           | |
+|  | mqvpn_config.c / auth.c          | | bind/winsock.c         | |
+|  | path_state_machine.c             | | (transport ops for     | |
+|  | flow_sched.c / addr_pool.c       | |  UDP sockets)          | |
+|  +----+-----------------------------+ +------------------------+ |
+|       | xquic callbacks                                          |
++-------+----------------------------------------------------------+
+|  xquic (QUIC / HTTP/3 / MASQUE engine)                           |
+|  BoringSSL (TLS 1.3)                                             |
++------------------------------------------------------------------+
 ```
 
 Apple プラットフォームでは 2 つのエントリポイントが異なる構成を取ります。macOS CLI は Darwin プラットフォーム層（`src/platform/darwin/`、libevent イベントループ + `utun` デバイス）を使います。一方、iOS Network Extension は sans-I/O コアを Swift で直接ラップします。RunLoop タイマーで駆動する専用の tick スレッドを使い、パケットは `NEPacketTunnelFlow` 経由でやり取りします（libevent も独自の `utun` 操作も使いません）。

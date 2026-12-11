@@ -7,27 +7,27 @@ mqvpn is built as a **[sans-I/O](https://sans-io.readthedocs.io/) C library** (`
 The library does not embed a platform event loop or device management, and it owns none of the UDP sockets the tunnel runs over, in either direction. It is driven via `tick()` and data-injection APIs: received UDP datagrams and TUN packets are pushed in via `on_socket_recv()` / `on_tun_packet()`, and every UDP send goes out through the transport ops the platform installs for each path (one shared table on the server). The one exception is the server side of the [hybrid TCP lane](./hybrid-mode), which opens the relayed TCP connections itself. For ordinary UDP sockets the library ships two implementations of those ops — a POSIX one (including Linux GSO / `sendmmsg` batching) and a Winsock one — so the platform creates, binds and closes its sockets and lets the transport read them when they become readable.
 
 ```
-┌──────────────────────────────────────────────────────────────────┐
-│  Platform Layer (owns I/O and the UDP sockets)                   │
-│ ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐ │
-│ │Linux CLI │ │macOS CLI │ │ Android  │ │ iOS (NE) │ │ Windows  │ │
-│ │(libevent)│ │(libevent)│ │ (poll)   │ │(RunLoop) │ │(libevent)│ │
-│ └────┬─────┘ └────┬─────┘ └────┬─────┘ └────┬─────┘ └────┬─────┘ │
-│      │ tick()     │ tick()     │ tick()     │ tick()     │ tick()│
-├──────┴────────────┴────────────┴────────────┴────────────┴───────┤
-│  libmqvpn (event-loop agnostic, owns no UDP socket)              │
-│  ┌──────────────────────────────────┐ ┌────────────────────────┐ │
-│  │ core engine                      │ │ bundled transports     │ │
-│  │ mqvpn_client.c / mqvpn_server.c  │ │ bind/posix.c           │ │
-│  │ mqvpn_config.c / auth.c          │ │ bind/winsock.c         │ │
-│  │ path_state_machine.c             │ │ (transport ops for     │ │
-│  │ flow_sched.c / addr_pool.c       │ │  UDP sockets)          │ │
-│  └────┬─────────────────────────────┘ └────────────────────────┘ │
-│       │ xquic callbacks                                          │
-├───────┴──────────────────────────────────────────────────────────┤
-│  xquic (QUIC / HTTP/3 / MASQUE engine)                           │
-│  BoringSSL (TLS 1.3)                                             │
-└──────────────────────────────────────────────────────────────────┘
++------------------------------------------------------------------+
+|  Platform Layer (owns I/O and the UDP sockets)                   |
+| +----------+ +----------+ +----------+ +----------+ +----------+ |
+| |Linux CLI | |macOS CLI | | Android  | | iOS (NE) | | Windows  | |
+| |(libevent)| |(libevent)| | (poll)   | |(RunLoop) | |(libevent)| |
+| +----+-----+ +----+-----+ +----+-----+ +----+-----+ +----+-----+ |
+|      | tick()     | tick()     | tick()     | tick()     | tick()|
++------+------------+------------+------------+------------+-------+
+|  libmqvpn (event-loop agnostic, owns no UDP socket)              |
+|  +----------------------------------+ +------------------------+ |
+|  | core engine                      | | bundled transports     | |
+|  | mqvpn_client.c / mqvpn_server.c  | | bind/posix.c           | |
+|  | mqvpn_config.c / auth.c          | | bind/winsock.c         | |
+|  | path_state_machine.c             | | (transport ops for     | |
+|  | flow_sched.c / addr_pool.c       | |  UDP sockets)          | |
+|  +----+-----------------------------+ +------------------------+ |
+|       | xquic callbacks                                          |
++-------+----------------------------------------------------------+
+|  xquic (QUIC / HTTP/3 / MASQUE engine)                           |
+|  BoringSSL (TLS 1.3)                                             |
++------------------------------------------------------------------+
 ```
 
 On Apple platforms the two entry points differ: the macOS CLI uses the Darwin platform layer (`src/platform/darwin/`, libevent event loop + `utun` device), while the iOS Network Extension wraps the sans-I/O core directly in Swift — a dedicated tick thread driven by a RunLoop timer, with packets exchanged through `NEPacketTunnelFlow` (no libevent, no `utun` handling of its own).
