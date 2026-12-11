@@ -107,7 +107,7 @@ How traffic is spread over the paths is set by the [scheduler](#schedulers). The
 |---|---|---|
 | Bandwidth aggregation | Traffic is split to match what each connection can carry, so their speeds add up | on with two or more paths |
 | [TCP boost](#tcp-boost) | Even a single TCP connection uses every path | off ¹ |
-| [Reorder buffer](#reorder-buffer-datagram-lane) | Even a single UDP or QUIC connection uses every path | off ¹ |
+| [Reorder buffer](#reorder-buffer-datagram-lane) | Puts packets back in order, so a single QUIC or other UDP flow keeps its speed over paths with different latency | off ¹ |
 
 ¹ A server set up by the installer already has it on. To use it, turn it on at the client.
 
