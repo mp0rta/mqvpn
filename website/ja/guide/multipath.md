@@ -1,6 +1,6 @@
 # マルチパス
 
-mqvpn は [Multipath QUIC](https://datatracker.ietf.org/doc/draft-ietf-quic-multipath/) を使用して、複数のネットワークパスで同時にトラフィックを転送します。これにより以下が可能になります。
+mqvpn は [Multipath QUIC](https://datatracker.ietf.org/doc/rfc10069/) を使用して、複数のネットワークパスで同時にトラフィックを転送します。これにより以下が可能になります。
 
 - **シームレスなフェイルオーバー**: あるパスがダウンしても、残りのパスでトラフィックが継続します。切り替え中に短い遅延が発生する場合があります。
 - **帯域集約**: 複数インターフェースの帯域幅を組み合わせます（例: WiFi + LTE）。複数の同時フローがある場合に最も効果的です。単一の TCP フローで集約したい場合はhybrid modeを使用してください。
@@ -319,21 +319,31 @@ WLB はトランスポートの実測値からパス重みを自動更新しま�
 ## 仕組み
 
 ```
-┌─────────────────┐                          ┌─────────────────┐
-│   Application   │                          │    Internet     │
-├─────────────────┤                          ├─────────────────┤
-│   TUN (mqvpn0)  │                          │   TUN (mqvpn0)  │
-├─────────────────┤                          ├─────────────────┤
-│  MASQUE         │    HTTP Datagrams        │  MASQUE         │
-│  CONNECT-IP     │◄──(Context ID = 0)──────►│  CONNECT-IP     │
-├─────────────────┤                          ├─────────────────┤
-│  Multipath QUIC │◄── Path A (eth0)  ──────►│  Multipath QUIC │
-│                 │◄── Path B (wlan0) ──────►│                 │
-├─────────────────┤                          ├─────────────────┤
-│  UDP (eth0/wlan)│                          │   UDP (eth0)    │
-└─────────────────┘                          └─────────────────┘
++-----------------+                          +-----------------+
+|   Application   |                          |    Internet     |
++-----------------+                          +-----------------+
+|   TUN (mqvpn0)  |                          |   TUN (mqvpn0)  |
++-----------------+                          +-----------------+
+|  MASQUE         |    HTTP Datagrams        |  MASQUE         |
+|  CONNECT-IP     |<--(Context IDs 0, 2, 4)->|  CONNECT-IP     |
++-----------------+                          +-----------------+
+|  Multipath QUIC |<-- Path A (eth0)  ------>|  Multipath QUIC |
+|                 |<-- Path B (wlan0) ------>|                 |
++-----------------+                          +-----------------+
+|  UDP (eth0/wlan)|                          |   UDP (eth0)    |
++-----------------+                          +-----------------+
      Client                                      Server
 ```
+
+データグラムの Context ID(RFC 9484):
+
+| ID | 運ぶもの | 使われる条件 |
+|---|---|---|
+| 0 | IP パケット | 常に |
+| 2 | 先頭にシーケンス番号を付けた IP パケット(reorder バッファ用) | 両側で reorder バッファを有効にしたとき |
+| 4 | 先頭にシーケンス番号を付けた redundant mode のコピー(サーバーが重複を捨てるため) | クライアントからサーバーへの方向のみ。両側が redundant mode の重複排除に対応しているとき |
+
+[TCP boost](./hybrid-mode) を使うと、TCP はこのデータグラムではなく HTTP/3 のリクエストストリームで運ばれます。
 
 各パスは特定のネットワークインターフェースにバインドされた個別の UDP ソケットです。Multipath QUIC が QUIC レイヤーでパスを管理し、サーバーからは複数のパスを持つ単一の QUIC 接続として認識されます。
 
@@ -348,5 +358,5 @@ WLB はトランスポートの実測値からパス重みを自動更新しま�
 | MASQUE CONNECT-IP | [RFC 9484](https://www.rfc-editor.org/rfc/rfc9484) |
 | HTTP Datagrams | [RFC 9297](https://www.rfc-editor.org/rfc/rfc9297) |
 | QUIC Datagrams | [RFC 9221](https://www.rfc-editor.org/rfc/rfc9221) |
-| Multipath QUIC | [draft-ietf-quic-multipath](https://datatracker.ietf.org/doc/draft-ietf-quic-multipath/) |
+| Multipath QUIC | [RFC 10069](https://datatracker.ietf.org/doc/rfc10069/) |
 | HTTP/3 | [RFC 9114](https://www.rfc-editor.org/rfc/rfc9114) |

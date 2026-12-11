@@ -1,4 +1,6 @@
-# ハイブリッドモード（TCP レーン）
+# TCP boost
+
+アプリではこの機能を **TCP boost** と呼びます。設定ファイルでは `[Hybrid]` セクションで、このページでは仕組みをハイブリッドモードと呼びます。
 
 ハイブリッドモードは内側 TCP 接続をクライアント上でローカル終端し（組み込みの [lwIP](https://savannah.nongnu.org/projects/lwip/) スタックを使用）、datagram の CONNECT-IP パスの代わりに専用の HTTP/3 リクエスト**ストリーム**で中継します。
 
