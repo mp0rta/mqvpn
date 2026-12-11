@@ -766,19 +766,19 @@ Full report with all numbers: [`docs/report/2026-08-11-rtmp-direct-vs-mqvpn-bond
 ## Architecture
 
 ```
-┌─────────────────┐                          ┌─────────────────┐
-│   Application   │                          │    Internet     │
-├─────────────────┤                          ├─────────────────┤
-│   TUN (mqvpn0)  │                          │   TUN (mqvpn0)  │
-├─────────────────┤                          ├─────────────────┤
-│  MASQUE         │    HTTP Datagrams        │  MASQUE         │
-│  CONNECT-IP     │◄──(Context IDs 0, 2, 4)─►│  CONNECT-IP     │
-├─────────────────┤                          ├─────────────────┤
-│  Multipath QUIC │◄── Path A ──────────────►│  Multipath QUIC │
-│                 │◄── Path B ──────────────►│                 │
-├─────────────────┤                          ├─────────────────┤
-│  UDP (eth0/wlan)│                          │   UDP (eth0)    │
-└─────────────────┘                          └─────────────────┘
++-----------------+                          +-----------------+
+|   Application   |                          |    Internet     |
++-----------------+                          +-----------------+
+|   TUN (mqvpn0)  |                          |   TUN (mqvpn0)  |
++-----------------+                          +-----------------+
+|  MASQUE         |    HTTP Datagrams        |  MASQUE         |
+|  CONNECT-IP     |<--(Context IDs 0, 2, 4)->|  CONNECT-IP     |
++-----------------+                          +-----------------+
+|  Multipath QUIC |<-- Path A -------------->|  Multipath QUIC |
+|                 |<-- Path B -------------->|                 |
++-----------------+                          +-----------------+
+|  UDP (eth0/wlan)|                          |   UDP (eth0)    |
++-----------------+                          +-----------------+
      Client                                      Server
 ```
 
