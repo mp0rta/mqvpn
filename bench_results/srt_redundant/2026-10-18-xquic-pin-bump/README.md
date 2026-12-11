@@ -2,7 +2,7 @@
 
 The redundant acceptance suite (`scripts/benchmark_srt.sh`,
 `SRT_BENCH_SUITE=redundant`) on the xquic pin before and after the bump from
-`561aa74` to `be5ae2ad` (mp0rta/xquic#83, #85, #86, #87, #88). Both builds are
+`561aa74` to `be5ae2ad` (mqvpn/xquic#83, #85, #86, #87, #88). Both builds are
 mqvpn `03a3749c` in Release; only the xquic pin differs. `Redundant = on` (arm
 `mq-wlb-redundant`) against `Redundant = off` (`mq-wlb-off`), client and server
 scheduler WLB, SRT latency 120 ms, 60 s per run, 3 runs per cell, arms

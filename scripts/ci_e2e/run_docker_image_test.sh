@@ -183,7 +183,7 @@ case_image_contents() {
     lic=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.licenses"}}' "$IMAGE")
     ver=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$IMAGE")
     rev=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE")
-    assert_eq "label source" "$src" "https://github.com/mp0rta/mqvpn"
+    assert_eq "label source" "$src" "https://github.com/mqvpn/mqvpn"
     assert_eq "label licenses" "$lic" "Apache-2.0"
     if [ -z "$ver" ]; then fail "label version is empty"; fi
     if [ -z "$rev" ]; then fail "label revision is empty"; fi

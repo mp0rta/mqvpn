@@ -1769,7 +1769,7 @@ if(DPKG_CMD)
     set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
     set(CPACK_DEBIAN_PACKAGE_ARCHITECTURE "${DPKG_ARCH}")
     set(CPACK_DEBIAN_PACKAGE_MAINTAINER "mp0rta")
-    set(CPACK_DEBIAN_PACKAGE_HOMEPAGE "https://github.com/mp0rta/mqvpn")
+    set(CPACK_DEBIAN_PACKAGE_HOMEPAGE "https://github.com/mqvpn/mqvpn")
     set(CPACK_DEBIAN_PACKAGE_SECTION "net")
     # Policy modes: 0755 for maintainer scripts, 0644 for templates.
     set(CPACK_DEBIAN_PACKAGE_CONTROL_STRICT_PERMISSION TRUE)

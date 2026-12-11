@@ -78,4 +78,4 @@ no data, changes are expected only to reflect new app functionality.
 ## Contact
 
 Questions about this policy: contact@vortric.com or open an issue at
-[github.com/mp0rta/mqvpn](https://github.com/mp0rta/mqvpn).
+[github.com/mqvpn/mqvpn](https://github.com/mqvpn/mqvpn).

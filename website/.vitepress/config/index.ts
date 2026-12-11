@@ -23,7 +23,7 @@ export default defineConfig({
     },
     siteTitle: false,
     socialLinks: [
-      { icon: 'github', link: 'https://github.com/mp0rta/mqvpn' },
+      { icon: 'github', link: 'https://github.com/mqvpn/mqvpn' },
     ],
 
     search: {

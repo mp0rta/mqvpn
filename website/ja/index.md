@@ -14,7 +14,7 @@ hero:
       link: /ja/guide/getting-started
     - theme: alt
       text: GitHub で見る
-      link: https://github.com/mp0rta/mqvpn
+      link: https://github.com/mqvpn/mqvpn
 
 features:
   - icon: 🔄

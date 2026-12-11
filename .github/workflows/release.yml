@@ -1109,7 +1109,7 @@ jobs:
       - name: Attest build provenance
         # Signs Sigstore provenance (SLSA) for every released binary artifact.
         # Users verify with:
-        #   gh attestation verify <file> --owner mp0rta
+        #   gh attestation verify <file> --repo mqvpn/mqvpn
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-path: |

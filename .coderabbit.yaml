@@ -120,9 +120,9 @@ knowledge_base:
   learnings:
     scope: "local"
   linked_repositories:
-    - repository: "mp0rta/xquic"
+    - repository: "mqvpn/xquic"
       instructions: >-
-        mp0rta/xquic is the QUIC/HTTP3 fork pinned as submodule
+        mqvpn/xquic is the QUIC/HTTP3 fork pinned as submodule
         third_party/xquic; this repository's AGENTS.md (Git section)
         describes its branches. Its default branch mqvpn-main is the pinned
         line. mqvpn includes only the public headers xquic/xquic.h,
@@ -137,9 +137,9 @@ knowledge_base:
         When reviewing mqvpn: flag any xqc_* symbol, settings field, enum
         value or callback signature absent on mqvpn-main; flag code that
         assumes xquic behaviour the fork does not implement.
-    - repository: "mp0rta/heiher-lwip"
+    - repository: "mqvpn/heiher-lwip"
       instructions: >-
-        mp0rta/heiher-lwip is the lwIP fork pinned as submodule
+        mqvpn/heiher-lwip is the lwIP fork pinned as submodule
         third_party/lwip on branch mqvpn-main (main mirrors upstream
         heiher/lwip). mqvpn's hybrid TCP lane (src/hybrid/lwip_glue.c,
         tcp_lane.c, tcp_lane_uplink.c) builds lwIP with

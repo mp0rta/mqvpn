@@ -200,7 +200,7 @@ State: connected
 
 ## スクリプトから使う
 
-`--json` を付けると、結果を 1 行の JSON で出力します。項目名は[クライアント管理 API リファレンス](https://github.com/mp0rta/mqvpn/blob/main/docs/client-mgmt-api.md)にあります（英語）。
+`--json` を付けると、結果を 1 行の JSON で出力します。項目名は[クライアント管理 API リファレンス](https://github.com/mqvpn/mqvpn/blob/main/docs/client-mgmt-api.md)にあります（英語）。
 
 ```
 $ mqvpnctl stats --json

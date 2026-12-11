@@ -53,7 +53,7 @@ TUNNEL_IP="10.0.0.1"
 IPERF_PORT=5216
 CTRL_PORT=9216
 
-# B sends no data, probe or keep-alive while A works (mp0rta/xquic#133);
+# B sends no data, probe or keep-alive while A works (mqvpn/xquic#133);
 # the margin allows a few stray packets. Anything near the iperf3 rate means
 # B carried data.
 B_IDLE_MAX=65536

@@ -105,7 +105,7 @@ Bonding two weak or lossy links turns an unwatchable SRT feed into a stable one.
 
 <p class="section-desc">VMAF: perceptual video quality score, 0–100 (higher is better).</p>
 
-Full report and comparison videos: [`bench_results/srt/`](https://github.com/mp0rta/mqvpn/tree/main/bench_results/srt)
+Full report and comparison videos: [`bench_results/srt/`](https://github.com/mqvpn/mqvpn/tree/main/bench_results/srt)
 
 ## RTMP live streaming
 
@@ -121,7 +121,7 @@ RTMP runs over a single TCP connection and cannot bond links by itself. Through 
 | Bursty mobile-style loss | repeated disconnects, barely delivers | **stable, no disconnects** |
 | One link cut for 30 s | stream drops until the link returns | **keeps streaming** |
 
-Full report with all numbers: [RTMP bonding benchmark](https://github.com/mp0rta/mqvpn/blob/main/docs/report/2026-08-11-rtmp-direct-vs-mqvpn-bonding-en.md) — data and videos: [`bench_results/rtmp/`](https://github.com/mp0rta/mqvpn/tree/main/bench_results/rtmp)
+Full report with all numbers: [RTMP bonding benchmark](https://github.com/mqvpn/mqvpn/blob/main/docs/report/2026-08-11-rtmp-direct-vs-mqvpn-bonding-en.md) — data and videos: [`bench_results/rtmp/`](https://github.com/mqvpn/mqvpn/tree/main/bench_results/rtmp)
 
 <style scoped>
 .page-desc {
