@@ -91,13 +91,13 @@ mqvpn works with every app on the device, and nothing changes in the apps.
 
 - **When one connection is too slow** — Wi-Fi, cellular, Starlink and lines from several ISPs, in any combination, become one faster connection. Downloads, uploads and browsing use all of them.
 - **When a connection keeps dropping** — on a train, in a car or on congested Wi-Fi, what you are doing carries on over the other connections when one drops.
-- **When you stream live** — a stream that one uplink cannot carry goes out over several. Any streaming protocol works (SRT, RTMP, RTP and others), with the encoder and the streaming service unchanged.
+- **When you stream live** — a stream that one uplink cannot carry goes out over several. Any streaming protocol works (SRT, RTMP, RTP and others), with the encoder and the streaming service unchanged. A TCP-based protocol such as RTMP needs [TCP boost](#tcp-boost) to use more than one uplink.
 
 Measurements for each: [Benchmarks](#benchmarks).
 
 ## Features
 
-mqvpn carries all of a device's traffic over several connections at once. The tunnel is MASQUE CONNECT-IP (RFC 9484) over Multipath QUIC. The optional extensions (TCP boost, reorder, redundant-mode dedup) are negotiated in-band, and the per-packet ones use RFC 9484 Context IDs.
+mqvpn carries all of a device's traffic over several connections at once. The tunnel is MASQUE CONNECT-IP (RFC 9484) over Multipath QUIC. The reorder and redundant-mode dedup extensions are negotiated in-band and use RFC 9484 Context IDs. TCP boost must be enabled on both client and server.
 
 How traffic is spread over the paths is set by the [scheduler](#schedulers). The default, `wlb`, adds up the speeds of the connections; the others favor latency, keep a backup connection idle, or add FEC.
 
@@ -107,9 +107,9 @@ How traffic is spread over the paths is set by the [scheduler](#schedulers). The
 |---|---|---|
 | Bandwidth aggregation | Traffic is split to match what each connection can carry, so their speeds add up | on with two or more paths |
 | [TCP boost](#tcp-boost) | Even a single TCP connection uses every path | off ¹ |
-| [Reorder buffer](#reorder-buffer-datagram-lane) | Puts packets back in order, so a single QUIC or other UDP flow keeps its speed over paths with different latency | off ¹ |
+| [Reorder buffer](#reorder-buffer-datagram-lane) | Can speed up bulk QUIC transfers by reducing out-of-order delivery across paths, at the cost of buffering delay | off ¹ |
 
-¹ A server set up by the installer already has it on. To use it, turn it on at the client.
+¹ A server newly set up by the installer already has it on. To use it, turn it on at the client.
 
 ### More reliable
 
@@ -117,8 +117,8 @@ How traffic is spread over the paths is set by the [scheduler](#schedulers). The
 |---|---|---|
 | Seamless failover | When a connection drops, traffic carries on over the rest | on with two or more paths |
 | Automatic reconnection | The client reconnects after it loses the server | on |
-| [Redundant mode](https://docs.mqvpn.org/guide/multipath#redundant-mode) | Copies of UDP packets go out on more than one path, so a live stream survives a connection that drops for a few seconds | off |
-| [Reinjection](#reinjection-speculative-duplication) | Data that runs late is sent again on another path, which shortens the stall when a connection suddenly goes bad | off |
+| [Redundant mode](https://docs.mqvpn.org/guide/multipath#redundant-mode) | Copies of outgoing UDP packets go out on more than one path, so a live stream survives a connection that drops for a few seconds | off |
+| [Reinjection](#reinjection-speculative-duplication) | Can shorten TCP boost stalls caused by packet loss or a failing path | off |
 
 ### Private and secure
 
@@ -430,7 +430,7 @@ Client example:
     "reconnect": true,
     "reconnect_interval": 5,
     "kill_switch": false,
-    "manage_routes": false,
+    "manage_routes": true,
     "scheduler": "wlb",
     "cc": "bbr2"
 }
@@ -441,7 +441,7 @@ Notes:
 - `auth_key` remains supported as a single legacy/global key.
 - `mode` is optional if it can be inferred (`listen` implies server).
 - `manage_routes` defaults to `true`; set it to `false` on router/embedded integrations where an external orchestrator owns the host routing table and mqvpn should only bring up the TUN.
-- **[mqvpn-prometheus-exporter](https://github.com/mqvpn/mqvpn-prometheus-exporter) requires per-user keys.** Using mqvpn-prometheus-exporter, you can correct and visualize mqvpn metrics. If you use it, sharing a single `auth_key` across
+- **[mqvpn-prometheus-exporter](https://github.com/mqvpn/mqvpn-prometheus-exporter) requires per-user keys.** Using mqvpn-prometheus-exporter, you can collect and visualize mqvpn metrics. If you use it, sharing a single `auth_key` across
   multiple clients works for the VPN data plane, but the control API
   surfaces those sessions as `user="(global)"` and the Prometheus exporter
   cannot distinguish them — series labels collide and the scrape is
@@ -531,8 +531,8 @@ ReinjectionHardDeadlineMs = 500
 ReinjectionDeadlineLowerBoundMs = 20
 ```
 
-- `deadline` — insurance for bonded tunnels running [TCP boost](#tcp-boost). Most of the time it does nothing and costs nothing. When a link suddenly goes bad, data already sent on it must be recovered before in-order delivery lets anything behind it through — even data that already arrived via the healthy link — which in bad cases stalls transfers for up to a second; `deadline` resends the late data on the healthy link right away, shrinking that stall to a barely noticeable blip. Protects stream (TCP-lane) traffic only — with the hybrid lane disabled its effect is limited to control streams and a warning is logged. Protects TCP/stream traffic only — with the hybrid lane disabled its effect is limited to control streams and a warning is logged.
-- `idle` — low-cost smoothing for interactive use (SSH, browsing): whenever the tunnel has nothing else to send, it uses that spare moment to send a copy of recent still-unconfirmed data over another link, shaving off occasional hiccups. No tuning needed.
+- `deadline` — insurance for bonded tunnels running [TCP boost](#tcp-boost). Most of the time it does nothing and costs nothing. When a link suddenly goes bad, data already sent on it must be recovered before in-order delivery lets anything behind it through — even data that already arrived via the healthy link — which in bad cases stalls transfers for up to a second; `deadline` resends the late data on the healthy link right away, shrinking that stall to a barely noticeable blip. Protects stream (TCP-lane) traffic only — with the hybrid lane disabled its effect is limited to control streams and a warning is logged.
+- `idle` — with TCP boost, copies recent unacknowledged stream data onto another path when the tunnel has nothing else to send. This can reduce occasional stalls in SSH or browsing. No tuning needed.
 
 The former `dgram` value was removed. To keep live UDP streams alive across a dropped link, use redundant mode, which covers client uploads (`[Multipath] Redundant = true`; see the [website guide](https://docs.mqvpn.org/guide/multipath#redundant-mode)); every link should be able to carry the stream on its own (recommended).
 
@@ -596,7 +596,7 @@ sudo systemctl enable --now mqvpn-client@home
 
 A running server can be managed at runtime over a TCP port using newline-delimited JSON.
 
-Control API: see [docs/control-api.md](docs/control-api.md) for the full wire-protocol reference (all 8 commands, request/response schemas, error strings).
+Control API: see [docs/control-api.md](docs/control-api.md) for the full wire-protocol reference (all commands, request/response schemas, error strings).
 
 ### Enable
 
@@ -790,7 +790,7 @@ Context IDs on the datagrams (RFC 9484):
 | 2 | An IP packet with a sequence number in front, for the [reorder buffer](#reorder-buffer-datagram-lane) | Both ends turned the reorder buffer on |
 | 4 | A redundant-mode copy with a sequence number in front, so the server can drop the duplicates | Client to server only, when both ends support redundant-mode dedup |
 
-With [TCP boost](#tcp-boost), TCP does not travel in these datagrams: it goes over HTTP/3 request streams.
+The TCP that [TCP boost](#tcp-boost) carries does not travel in these datagrams: it goes over HTTP/3 request streams.
 
 ## Building
 
@@ -875,10 +875,10 @@ android/
 ## Testing
 
 ```bash
-cd build && ctest --output-on-failure       # C library unit tests
+(cd build && ctest --output-on-failure)     # C library unit tests
 sudo scripts/ci_e2e/run_test.sh             # E2E (netns, requires root)
 sudo scripts/run_multipath_test.sh          # multipath failover
-cd android && ./gradlew test                # Android SDK unit tests
+(cd android && ./gradlew test)              # Android SDK unit tests
 ```
 
 ## Usage
