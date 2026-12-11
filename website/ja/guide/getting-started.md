@@ -79,7 +79,7 @@ docker run -d --name mqvpn --restart unless-stopped \
   --sysctl net.ipv4.ip_forward=1 --sysctl net.ipv6.conf.all.forwarding=1 \
   --sysctl net.ipv4.conf.all.accept_local=1 \
   -p 443:443/udp -v mqvpn-data:/etc/mqvpn \
-  ghcr.io/mp0rta/mqvpn
+  ghcr.io/mqvpn/mqvpn
 ```
 
 | オプション | 役割 |
@@ -144,7 +144,7 @@ docker rm -f mqvpn
 更新するときは、イメージを取り直してコンテナを作り直します。
 
 ```bash
-docker pull ghcr.io/mp0rta/mqvpn
+docker pull ghcr.io/mqvpn/mqvpn
 docker rm -f mqvpn
 # 上の docker run をもう一度実行します
 ```
@@ -180,7 +180,7 @@ IPv6 を無効にしているホストでは、`--sysctl net.ipv6.conf.all.forwa
 
 ```bash
 docker run --rm -v mqvpn-data:/etc/mqvpn -v "$PWD/server.conf:/in/server.conf:ro" \
-  ghcr.io/mp0rta/mqvpn install -m 600 /in/server.conf /etc/mqvpn/server.conf
+  ghcr.io/mqvpn/mqvpn install -m 600 /in/server.conf /etc/mqvpn/server.conf
 ```
 
 ##### Compose
