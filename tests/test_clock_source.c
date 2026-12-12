@@ -7,7 +7,8 @@
  * does not build:
  *   - the clock reads Unix time at its first reading and does not follow a
  *     step of the wall clock after it (simulated sources);
- *   - on the real sources it reads Unix time and never goes back.
+ *   - on the real sources it reads Unix time, never goes back and moves in
+ *     steps under a millisecond.
  * Own checks, not assert(): the Windows CI build is Release.
  */
 
@@ -83,6 +84,24 @@ test_real_sources(void)
     CHECK(!back, "the clock never goes back");
 }
 
+/* xquic measures RTTs and paces packets with this clock; a clock that moves
+ * in 10-16 ms ticks (GetTickCount64) blurs both. */
+static void
+test_resolution(void)
+{
+    printf("resolution:\n");
+    mqvpn_clock_test_sources(NULL, NULL);
+    /* The smallest step seen: one step can include a scheduling delay. */
+    uint64_t step = UINT64_MAX, t0 = mqvpn_clock_us();
+    time_t deadline = time(NULL) + 2;
+    while (step >= 1000 && time(NULL) <= deadline) {
+        uint64_t t1 = mqvpn_clock_us();
+        if (t1 != t0 && t1 - t0 < step) step = t1 - t0;
+        t0 = t1;
+    }
+    CHECK(step < 1000, "the clock moves in steps under a millisecond");
+}
+
 int
 main(void)
 {
@@ -90,6 +109,7 @@ main(void)
     printf("test_clock_source: mqvpn_clock_us\n");
     test_wall_step();
     test_real_sources();
+    test_resolution();
     printf(g_failed ? "test_clock_source: FAIL\n" : "test_clock_source: PASS\n");
     return g_failed;
 }
