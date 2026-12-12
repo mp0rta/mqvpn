@@ -90,7 +90,6 @@ Windows ではクライアントのみサポートされています。サーバ
 |--------|------|-------------|
 | Visual Studio 2022 Build Tools | C/C++ コンパイラ (MSVC) | `winget install Microsoft.VisualStudio.2022.BuildTools`（C++ ワークロードを選択） |
 | CMake >= 3.22 | ビルドシステム | `winget install Kitware.CMake` |
-| Go | BoringSSL に必要 | `winget install GoLang.Go` |
 | NASM | BoringSSL に必要（アセンブリ） | `winget install NASM.NASM` |
 | Perl (Strawberry Perl) | BoringSSL に必要 | `winget install StrawberryPerl.StrawberryPerl` |
 | vcpkg | libevent のインストール | `git clone https://github.com/microsoft/vcpkg && .\vcpkg\bootstrap-vcpkg.bat` |

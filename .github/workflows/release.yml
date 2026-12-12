@@ -389,12 +389,6 @@ jobs:
         if: matrix.os == 'windows'
         uses: ilammy/setup-nasm@72793074d3c8cdda771dba85f6deafe00623038b # v1
 
-      - name: Setup Go (Windows, BoringSSL build)
-        if: matrix.os == 'windows'
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
-        with:
-          go-version: 'stable'
-
       - name: Install libevent via vcpkg (Windows)
         if: matrix.os == 'windows'
         run: vcpkg install libevent:${{ matrix.arch == 'amd64' && 'x64-windows-static' || 'arm64-windows-static' }}

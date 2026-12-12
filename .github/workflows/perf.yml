@@ -2,7 +2,7 @@ name: Performance Tests
 
 # Security: only push to main and manual trigger.
 # Never runs on PRs — prevents fork code execution on self-hosted runner.
-# Runner requires: cmake gcc make git libevent-dev golang iptables
+# Runner requires: cmake gcc make git libevent-dev iptables
 #                  iproute2 iperf3 python3 jq openssl
 
 on:
@@ -34,7 +34,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake libevent-dev golang iptables iproute2 iperf3 python3 jq openssl
+          sudo apt-get install -y cmake libevent-dev iptables iproute2 iperf3 python3 jq openssl
 
       - name: Cleanup stale state
         run: |
