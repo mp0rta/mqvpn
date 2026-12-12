@@ -91,11 +91,15 @@ test_resolution(void)
 {
     printf("resolution:\n");
     mqvpn_clock_test_sources(NULL, NULL);
-    uint64_t t0 = mqvpn_clock_us(), t1 = t0;
+    /* The smallest step seen: one step can include a scheduling delay. */
+    uint64_t step = UINT64_MAX, t0 = mqvpn_clock_us();
     time_t deadline = time(NULL) + 2;
-    while (t1 == t0 && time(NULL) <= deadline)
-        t1 = mqvpn_clock_us();
-    CHECK(t1 != t0 && t1 - t0 < 1000, "the clock moves in steps under a millisecond");
+    while (step >= 1000 && time(NULL) <= deadline) {
+        uint64_t t1 = mqvpn_clock_us();
+        if (t1 != t0 && t1 - t0 < step) step = t1 - t0;
+        t0 = t1;
+    }
+    CHECK(step < 1000, "the clock moves in steps under a millisecond");
 }
 
 int
