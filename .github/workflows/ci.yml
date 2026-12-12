@@ -202,7 +202,7 @@ jobs:
           path: |
             third_party/xquic/build
             third_party/xquic/include/xquic/xqc_configure.h
-          key: xquic-${{ steps.xqsha.outputs.sha }}-linux-armhf-gcc-release-bssl-${{ steps.bssl-pin.outputs.sha }}-v1-${{ hashFiles('scripts/xquic-cmake-flags') }}
+          key: xquic-${{ steps.xqsha.outputs.sha }}-linux-armhf-gcc-release-bssl-${{ steps.bssl-pin.outputs.sha }}-v2-${{ hashFiles('scripts/xquic-cmake-flags') }}
 
       # shortcut: the fork is not 32-bit warning-clean (xqc_log.c prints a
       # 64-bit tv_usec with %ld, xqc_send_ctl.c casts a pointer to a packet
@@ -215,7 +215,7 @@ jobs:
           mkdir -p build && cd build
           cmake $XC -DCMAKE_BUILD_TYPE=Release \
                 $(cat "$GITHUB_WORKSPACE/scripts/xquic-cmake-flags") \
-                -DCMAKE_C_FLAGS="-Wno-dangling-pointer -Wno-error=format -Wno-error=pointer-to-int-cast" ..
+                -DCMAKE_C_FLAGS="-Wno-error=format -Wno-error=pointer-to-int-cast" ..
           make -j$(nproc)
 
       # -Werror catches 32-bit-only warnings (printf widths, pointer casts);

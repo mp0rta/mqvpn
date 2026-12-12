@@ -113,8 +113,7 @@ jobs:
           cd third_party/xquic
           mkdir -p build && cd build
           cmake -DCMAKE_BUILD_TYPE=Release \
-                $(cat "$GITHUB_WORKSPACE/scripts/xquic-cmake-flags") \
-                -DCMAKE_C_FLAGS="-Wno-dangling-pointer" ..
+                $(cat "$GITHUB_WORKSPACE/scripts/xquic-cmake-flags") ..
           make -j$(nproc)
 
       - name: Build mqvpn

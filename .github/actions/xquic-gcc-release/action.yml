@@ -31,8 +31,9 @@ runs:
           third_party/xquic/include/xquic/xqc_configure.h
         # v5: libxquic.so statically absorbs BoringSSL (hidden-visibility
         # symbols), so a cached xquic build outlives a BoringSSL flag change
-        # unless this key moves with it.
-        key: xquic-${{ steps.xqsha.outputs.sha }}-linux-gcc-release-bssl-${{ steps.bssl-pin.outputs.sha }}-v5-${{ hashFiles('scripts/xquic-cmake-flags') }}
+        # unless this key moves with it. v6: built without
+        # -Wno-dangling-pointer.
+        key: xquic-${{ steps.xqsha.outputs.sha }}-linux-gcc-release-bssl-${{ steps.bssl-pin.outputs.sha }}-v6-${{ hashFiles('scripts/xquic-cmake-flags') }}
 
     - name: Build xquic
       if: steps.xquic-cache.outputs.cache-hit != 'true'
@@ -41,6 +42,5 @@ runs:
         cd third_party/xquic
         mkdir -p build && cd build
         cmake -DCMAKE_BUILD_TYPE=Release \
-              $(cat "$GITHUB_WORKSPACE/scripts/xquic-cmake-flags") \
-              -DCMAKE_C_FLAGS="-Wno-dangling-pointer" ..
+              $(cat "$GITHUB_WORKSPACE/scripts/xquic-cmake-flags") ..
         make -j$(nproc)
